@@ -12,8 +12,12 @@ degrading silently.
 from __future__ import annotations
 
 import importlib
+from contextlib import contextmanager
+from pathlib import Path
+import os
+import shutil
 import sys
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 
 class HostPlatform(Protocol):
@@ -28,6 +32,19 @@ class HostPlatform(Protocol):
 
     def release_lease_lock(self, handle: Any) -> None:
         """Release the lock taken by ``acquire_lease_lock`` on the same handle."""
+
+    def create_private_directory(self, *, prefix: str, short_path: bool = False,
+                                 parent: Path | None = None) -> Path:
+        """Allocate verified private state before its caller writes material."""
+
+    def protected_read_roots(self) -> tuple[Path, ...]:
+        """Host roots excluded by supported permission descriptions."""
+
+    def credential_locations(self) -> tuple[Path, ...]:
+        """Known provider and OS credential locations; no content inspection."""
+
+    def provider_environment(self, source: Mapping[str, str], allowed_keys) -> dict[str, str]:
+        """Filter existing allowed keys and host startup variables."""
 
 
 class UnsupportedHostError(RuntimeError):
@@ -49,6 +66,18 @@ class UnsupportedHostPlatform:
 
     def release_lease_lock(self, handle: Any) -> None:
         raise UnsupportedHostError(_UNSUPPORTED_LEASE_MESSAGE)
+
+    def create_private_directory(self, **kwargs):
+        raise UnsupportedHostError("Private directories are unsupported on this host")
+
+    def protected_read_roots(self):
+        raise UnsupportedHostError("Protected locations are unsupported on this host")
+
+    def credential_locations(self):
+        raise UnsupportedHostError("Credential locations are unsupported on this host")
+
+    def provider_environment(self, *args, **kwargs):
+        raise UnsupportedHostError("Provider environment is unsupported on this host")
 
 
 _WINDOWS_PLATFORM = "win32"
@@ -74,6 +103,21 @@ def select_host_platform(platform: str) -> HostPlatform:
 
 
 HOST_PLATFORM: HostPlatform = select_host_platform(sys.platform)
+
+
+@contextmanager
+def private_temporary_directory(*, prefix: str, short_path: bool = False, parent: Path | None = None):
+    """Allocate through the host and clean only the same owned directory."""
+    directory = HOST_PLATFORM.create_private_directory(prefix=prefix, short_path=short_path, parent=parent)
+    identity = directory.stat()
+    try:
+        yield directory
+    finally:
+        if os.path.lexists(directory):
+            current = directory.lstat()
+            if directory.is_symlink() or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+                raise OSError("Runtime private directory was replaced; cleanup retained it")
+            shutil.rmtree(directory)
 
 
 __all__: list[str] = []

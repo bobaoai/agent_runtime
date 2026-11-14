@@ -67,7 +67,7 @@ def test_unsupported_credential_does_not_create_state(tmp_path, credential, monk
         path.mkdir()
     elif bad_source == "symlink":
         path.symlink_to(credential)
-    monkeypatch.setattr(private.tempfile, "mkdtemp", lambda **kwargs: pytest.fail("no state for bad credentials"))
+    monkeypatch.setattr(private.HOST_PLATFORM, "create_private_directory", lambda **kwargs: pytest.fail("no state for bad credentials"))
     with pytest.raises(FileNotFoundError):
         with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=path,
                                                source_environment={}):
@@ -77,15 +77,15 @@ def test_unsupported_credential_does_not_create_state(tmp_path, credential, monk
 def test_state_inside_workspace_cleanup_tree_is_rejected_before_linking(tmp_path, credential, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    original = private.tempfile.mkdtemp
+    original = private.HOST_PLATFORM.create_private_directory
     created = []
 
     def create(**kwargs):
-        state = original(**kwargs, dir=workspace)
+        state = original(**kwargs, parent=workspace)
         created.append(Path(state))
         return state
 
-    monkeypatch.setattr(private.tempfile, "mkdtemp", create)
+    monkeypatch.setattr(private.HOST_PLATFORM, "create_private_directory", create)
     with pytest.raises(ValueError, match="cleanup tree"):
         with private.prepare_codex_environment(workspace_root=workspace, auth_file=credential,
                                                source_environment={}):
@@ -161,7 +161,7 @@ def test_reference_cleanup_oserror_always_reports_retained_state(tmp_path, crede
 def test_configuration_is_pure_and_contains_no_host_auth_or_model_defaults(tmp_path, monkeypatch):
     compiled = cases.native._compile_native_module(tmp_path, executor_adapter_revision="v4",
                                                    model_id="explicit-model", reasoning_profile="xhigh")
-    monkeypatch.setattr(private.tempfile, "mkdtemp", lambda **kw: pytest.fail("pure check created resources"))
+    monkeypatch.setattr(private.HOST_PLATFORM, "create_private_directory", lambda **kw: pytest.fail("pure check created resources"))
     profile = compiled.execution_profile
     expected = codex._execution_expectation(profile)
     assert expected.executor_adapter_revision == "v4"

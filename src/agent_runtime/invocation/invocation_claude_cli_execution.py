@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
+
 import hashlib
 from .invocation_process_execution import invocation_deadline, invocation_budget_expired, preflight_timeout
 
@@ -11,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 from typing import Callable
 
 from jsonschema import Draft202012Validator, ValidationError
@@ -540,7 +541,7 @@ class ClaudeAdapter:
                    if request.self_test_binding_ref is not None else {}),
             })
             with lease_attempt_workspace(attempt):
-                temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="crt-", dir="/tmp"))
+                temporary = cleanup.enter_context(private_temporary_directory(prefix="crt-", short_path=True))
                 work = attempt / "work"
                 materials = work / "materials"
                 scratch = work / "scratch"
@@ -611,7 +612,7 @@ class ClaudeAdapter:
                                           local_commands=local_commands, provider_tools=provider_tools)
                 # One filtered environment serves the preflight and the real call, so host
                 # secrets such as a definition-store DSN never reach any Claude CLI process.
-                environment = {key: value for key, value in os.environ.items() if key in _ENVIRONMENT_KEYS}
+                environment = HOST_PLATFORM.provider_environment(os.environ, _ENVIRONMENT_KEYS)
                 bins = [str(dep / "bin") for dep in self._dependencies if (dep / "bin").is_dir()]
                 python_bins = [str(python.parent)] if python is not None else []
                 environment.update(PATH=os.pathsep.join(dict.fromkeys([*python_bins, *bins, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])),

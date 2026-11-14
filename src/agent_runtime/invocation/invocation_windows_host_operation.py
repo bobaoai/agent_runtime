@@ -1,6 +1,6 @@
 """Windows implementation of Runtime host operations.
 
-This module imports only the standard library; it is selected by
+This module uses the standard library and its native directory helper; it is selected by
 ``invocation_host_platform_selection`` and must not import it back.
 """
 
@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import msvcrt
 import os
+from pathlib import Path
+import tempfile
 from typing import Any
+
+from .invocation_windows_directory_preparation import create_private_directory
 
 
 # Windows locks are mandatory byte-range locks on explicit offsets, not on the
@@ -41,6 +45,33 @@ class WindowsHostPlatform:
 
         os.lseek(handle.fileno(), WINDOWS_LEASE_LOCK_OFFSET, os.SEEK_SET)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def create_private_directory(self, *, prefix, short_path=False, parent=None):
+        return create_private_directory(prefix=prefix, parent=parent)
+
+    def protected_read_roots(self):
+        profile = Path.home().resolve()
+        container = profile.parent if profile.parent != Path(profile.anchor) else profile
+        roots = [container, Path(tempfile.gettempdir()).resolve()]
+        if os.environ.get("SystemRoot"):
+            roots.append(Path(os.environ["SystemRoot"]) / "Temp")
+        return tuple(dict.fromkeys(roots))
+
+    def credential_locations(self):
+        home = Path.home().resolve()
+        roots = [home / ".codex", home / ".claude", home / ".claude.json"]
+        for name in ("LOCALAPPDATA", "APPDATA"):
+            if os.environ.get(name):
+                base = Path(os.environ[name]) / "Microsoft"
+                roots.extend(base / child for child in ("Credentials", "Vault", "Protect"))
+        return tuple(dict.fromkeys(path.resolve() for path in roots))
+
+    def provider_environment(self, source, allowed_keys):
+        allowed = {key.upper() for key in allowed_keys} | {
+            "SYSTEMROOT", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+            "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
+        }
+        return {key: value for key, value in source.items() if key.upper() in allowed}
 
 
 HOST_PLATFORM_IMPLEMENTATION = WindowsHostPlatform

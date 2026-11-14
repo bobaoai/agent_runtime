@@ -1,9 +1,9 @@
 """Request-scoped callback tools served by Runtime, not a sandboxed command."""
 import copy
+from .invocation_host_platform_selection import HOST_PLATFORM
 import json
 from pathlib import Path
 import shutil
-import tempfile
 import threading
 
 from jsonschema import Draft202012Validator, ValidationError
@@ -37,7 +37,7 @@ class ProviderToolSessionBridge:
             from importlib.util import find_spec
             if find_spec("mcp") is None:
                 raise ImportError("callback tools require agent-runtime-core[cli_tools]")
-            self._private = Path(tempfile.mkdtemp(prefix="runtime-tools-")).resolve()
+            self._private = HOST_PLATFORM.create_private_directory(prefix="runtime-tools-")
             self._endpoint = self._private / "tools.sock"
             self._server, self._thread = start_tool_server(self._endpoint, self._dispatch, max_request_bytes=4 * 1024 * 1024)
             proxy = Path(__file__).with_name("invocation_local_command_mcp.py")

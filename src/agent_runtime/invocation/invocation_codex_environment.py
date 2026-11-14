@@ -5,8 +5,9 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
-import tempfile
 from typing import Iterator, Mapping
+
+from .invocation_host_platform_selection import HOST_PLATFORM
 
 
 _ENVIRONMENT_KEYS = frozenset({
@@ -54,7 +55,7 @@ def prepare_codex_environment(
     if source.is_symlink() or not source.is_file():
         raise FileNotFoundError("Codex file credential source is unavailable; provide one regular auth_file")
 
-    state = Path(tempfile.mkdtemp(prefix="agent-runtime-codex-state-")).resolve()
+    state = HOST_PLATFORM.create_private_directory(prefix="agent-runtime-codex-state-")
     if state.is_relative_to(Path(workspace_root).resolve()):
         state.rmdir()  # No credential reference has been installed yet.
         raise ValueError("Codex private state must be outside the workspace cleanup tree")
@@ -63,7 +64,7 @@ def prepare_codex_environment(
     try:
         reference.symlink_to(source)
         mounted = True
-        environment = {key: value for key, value in source_environment.items() if key in _ENVIRONMENT_KEYS}
+        environment = HOST_PLATFORM.provider_environment(source_environment, _ENVIRONMENT_KEYS)
         environment["CODEX_HOME"] = str(state)
         yield environment
     finally:

@@ -1,6 +1,8 @@
 """Execute declared local commands using live Runtime resources, not domain grants."""
 from __future__ import annotations
 
+from .invocation_host_platform_selection import HOST_PLATFORM
+
 import copy
 import errno
 import hashlib
@@ -13,7 +15,6 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from typing import Callable
@@ -109,7 +110,7 @@ class LocalCommandSession:
                 or host.read_authorized_input(control[0].local_handle) != resources_body):
             raise SelfTestResourceUnavailableError("Local commands are not the exact authorized resource input")
         self._verify_materials()
-        self._private = Path(tempfile.mkdtemp(prefix="rc-", dir="/tmp")).resolve()
+        self._private = HOST_PLATFORM.create_private_directory(prefix="rc-", short_path=True)
         try:
             dependencies = (*self._python_roots, *self._dependencies)
             readable = (self._source, self._scratch, *dependencies)

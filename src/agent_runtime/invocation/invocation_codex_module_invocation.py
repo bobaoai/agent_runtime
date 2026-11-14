@@ -15,6 +15,8 @@ Runtime finalization.
 
 from __future__ import annotations
 
+from .invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
+
 from .invocation_process_execution import invocation_deadline, invocation_budget_expired, preflight_timeout
 
 from contextlib import ExitStack
@@ -205,8 +207,7 @@ def _workspace_execution_expectation(profile: ExecutionProfileRelease) -> Invoca
 
 PERMISSION_PROFILE_NAME = "runtime_attempt"
 # Fixed roots no workspace Attempt may read; resolved protected locations are added per call.
-_DENIED_ROOTS = (Path("/Users"), Path("/Volumes"), Path("/tmp"), Path("/private/tmp"),
-                 Path("/private/var/folders"), Path("/var/folders"))
+_DENIED_ROOTS = HOST_PLATFORM.protected_read_roots()
 # Codex permission profiles start from the built-in read-only base; readable
 # system directories outside the denied roots are this recorded isolation gap.
 ISOLATION_GAPS = ("system_directories_readable",)
@@ -236,9 +237,7 @@ def codex_auth_directories(auth_reference: Path) -> tuple[Path, ...]:
 
 
 def _credential_locations() -> tuple[Path, ...]:
-    home = Path.home()
-    return tuple(path.resolve() for path in (home / ".codex", home / ".claude", home / ".claude.json",
-                                             home / "Library/Keychains"))
+    return HOST_PLATFORM.credential_locations()
 
 
 def _overlaps(left: Path, right: Path) -> bool:
@@ -851,8 +850,8 @@ class _CodexCliExecutorBase:
             schema_path = None
             if profile.output_constraint_mode == NATIVE_STRUCTURED_OUTPUT:
                 stage = "native_schema_file"
-                schema_directory = Path(cleanup.enter_context(tempfile.TemporaryDirectory(
-                    prefix=f".{request.attempt_id}_schema_", dir=self._workspace_root,
+                schema_directory = Path(cleanup.enter_context(private_temporary_directory(
+                    prefix=f".{request.attempt_id}_schema_", parent=self._workspace_root,
                 )))
                 schema_path = schema_directory / "output_schema.json"
                 schema_path.write_text(json.dumps(projected_output_schema, ensure_ascii=False,

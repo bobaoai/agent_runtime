@@ -7,6 +7,8 @@ This module imports only the standard library; it is selected by
 from __future__ import annotations
 
 import fcntl
+from pathlib import Path
+import tempfile
 from typing import Any
 
 
@@ -24,6 +26,22 @@ class PosixHostPlatform:
 
     def release_lease_lock(self, handle: Any) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    def create_private_directory(self, *, prefix, short_path=False, parent=None):
+        directory = parent if parent is not None else ("/tmp" if short_path else None)
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=directory)).resolve()
+
+    def protected_read_roots(self):
+        return tuple(Path(value) for value in (
+            "/Users", "/Volumes", "/tmp", "/private/tmp", "/private/var/folders", "/var/folders"))
+
+    def credential_locations(self):
+        home = Path.home()
+        return tuple(path.resolve() for path in (
+            home / ".codex", home / ".claude", home / ".claude.json", home / "Library/Keychains"))
+
+    def provider_environment(self, source, allowed_keys):
+        return {key: value for key, value in source.items() if key in allowed_keys}
 
 
 HOST_PLATFORM_IMPLEMENTATION = PosixHostPlatform
