@@ -79,6 +79,28 @@ class WindowsHostPlatform:
     def private_directory_identity(self, directory):
         return directory_identity(directory)
 
+    def remove_private_directory(self, directory, identity):
+        """Dispose the allocation through one held, identity-verified root handle.
+
+        The root is opened at its allocated path without following a final reparse
+        point and must still be the ordinary directory with its allocation-time
+        volume/file identity. Descendants are enumerated, opened, re-verified and
+        deleted only relative to held directory handles, so a later path replacement
+        or reparse point cannot redirect disposal. A normal return means this call
+        removed the allocation. A missing or replaced root, a reparse, multiply linked
+        or read-only entry, a concurrent change, or any failed open, query, delete or
+        close raises OSError naming the allocated location and leaves what remains;
+        entries already removed are not restored. Moved directories are not searched
+        for and access control is never changed to force removal.
+        """
+        try:
+            with held_private_directory(directory, identity) as root:
+                remove_held_directory(root, identity)
+        except OSError as failure:
+            # The cause keeps any in-flight caller exception in its own displayed context.
+            raise OSError(f"Runtime private directory at {directory} could not be confirmed disposed; "
+                          f"its remaining state was retained: {failure}") from failure
+
     def mount_codex_credential(self, source, target):
         copy_authentication(source, target)
 

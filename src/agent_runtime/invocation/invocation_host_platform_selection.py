@@ -14,8 +14,6 @@ from __future__ import annotations
 import importlib
 from contextlib import contextmanager
 from pathlib import Path
-import os
-import shutil
 import sys
 from typing import Any, Mapping, Protocol
 
@@ -48,6 +46,18 @@ class HostPlatform(Protocol):
 
     def private_directory_identity(self, directory: Path) -> Any:
         """Identity of a newly allocated private directory, compared again before disposal."""
+
+    def remove_private_directory(self, directory: Path, identity: Any) -> None:
+        """Dispose the private directory allocated at ``directory`` with ``identity``.
+
+        The guarantee is host-specific, not a cross-platform promise. Windows
+        binds disposal to the allocated directory object through held handles:
+        a normal return means this call removed it, and a missing, replaced or
+        unsafe allocation, or any disposal it cannot confirm, raises ``OSError``
+        and leaves what remains. POSIX keeps its existing standard-library
+        cleanup, in which an absent path is left alone and a replaced or
+        symlinked path raises ``OSError`` and is retained.
+        """
 
     def mount_codex_credential(self, source: Path, target: Path) -> None:
         """Mount this host's selected opaque authentication source."""
@@ -100,6 +110,9 @@ class UnsupportedHostPlatform:
     def private_directory_identity(self, *args, **kwargs):
         raise UnsupportedHostError("Private directory identity is unsupported on this host")
 
+    def remove_private_directory(self, *args, **kwargs):
+        raise UnsupportedHostError("Private directory disposal is unsupported on this host")
+
     def mount_codex_credential(self, *args, **kwargs):
         raise UnsupportedHostError("Codex credential mounting is unsupported on this host")
 
@@ -134,17 +147,26 @@ HOST_PLATFORM: HostPlatform = select_host_platform(sys.platform)
 
 @contextmanager
 def private_temporary_directory(*, prefix: str, short_path: bool = False, parent: Path | None = None):
-    """Allocate through the host and clean only the same owned directory."""
+    """Allocate through the host, yield it, then have the host dispose that same allocation.
+
+    The host captures the allocation identity before the caller receives the
+    directory. If it cannot, nothing is yielded, no recursive cleanup is tried
+    and the allocation is retained behind an ``OSError`` that names it.
+    Disposal is ``HOST_PLATFORM.remove_private_directory`` with that identity;
+    this shared code neither interprets identities nor deletes by path, and the
+    cleanup guarantee is the selected host's. A disposal ``OSError`` keeps an
+    in-flight caller exception in its displayed chain.
+    """
     directory = HOST_PLATFORM.create_private_directory(prefix=prefix, short_path=short_path, parent=parent)
-    identity = directory.stat()
+    try:
+        identity = HOST_PLATFORM.private_directory_identity(directory)
+    except OSError as failure:
+        raise OSError(f"Runtime private directory identity could not be captured; "
+                      f"the allocation at {directory} was retained") from failure
     try:
         yield directory
     finally:
-        if os.path.lexists(directory):
-            current = directory.lstat()
-            if directory.is_symlink() or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
-                raise OSError("Runtime private directory was replaced; cleanup retained it")
-            shutil.rmtree(directory)
+        HOST_PLATFORM.remove_private_directory(directory, identity)
 
 
 __all__: list[str] = []

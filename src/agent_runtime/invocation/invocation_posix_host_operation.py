@@ -49,6 +49,20 @@ class PosixHostPlatform:
         current = directory.stat()
         return current.st_dev, current.st_ino
 
+    def remove_private_directory(self, directory, identity):
+        """Keep the accepted POSIX cleanup of a common private directory.
+
+        An absent path is left alone. A symlink, or a directory whose device and
+        inode differ from ``identity``, raises OSError and is retained. Otherwise
+        ``shutil.rmtree`` removes the tree; no new race-resistance claim is made.
+        """
+        if not os.path.lexists(directory):
+            return
+        current = directory.lstat()
+        if directory.is_symlink() or (current.st_dev, current.st_ino) != identity:
+            raise OSError("Runtime private directory was replaced; cleanup retained it")
+        shutil.rmtree(directory)
+
     def mount_codex_credential(self, source, target):
         target.symlink_to(source)
 
