@@ -167,7 +167,8 @@ def test_posix_state_disposal_keeps_identity_contract_without_native_posix(monke
     assert (state / "nested" / "synthetic").read_text() == "owned"
     host.remove_codex_state(None, state, identity, mounted=False, process_stopped=True)
     assert not state.exists() and other.is_dir()
-    host.remove_codex_state(None, state, identity, mounted=True, process_stopped=True)
+    with pytest.raises(OSError, match="allocated path"):
+        host.remove_codex_state(None, state, identity, mounted=True, process_stopped=True)
 
 
 

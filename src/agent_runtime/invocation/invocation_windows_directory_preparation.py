@@ -240,20 +240,23 @@ def verify_entry(handle, *, directory: bool, identity=None) -> None:
 
 @contextmanager
 def held_private_directory(path: Path, identity):
-    """Hold the allocated directory object itself; yield None when its path no longer exists.
+    """Hold the allocated directory object itself at its allocated path.
 
     The final component is opened without following a reparse point, others cannot
     rename, delete or write-open it while held, and its identity must equal the one
     taken at allocation. Callers then use only handle-relative operations, so a later
-    path replacement or in-place reparse point never redirects disposal.
+    path replacement or in-place reparse point never redirects disposal. An absent
+    path proves neither deletion nor process stop: the directory may have moved with
+    its contents, so it raises OSError like any other unconfirmed ownership.
     """
     handle = _create(str(Path(path).absolute()), _DELETE | _LIST | _READ_ATTRIBUTES | _SYNCHRONIZE,
                      1, None, 3, 0x02200000, None)
     if handle == c.c_void_p(-1).value:
         error = c.get_last_error()
         if error in (2, 3):
-            yield None
-            return
+            # No "from": an in-flight caller failure must stay in the displayed chain.
+            raise OSError(f"Runtime private directory is no longer at its allocated path (WinError {error}); "
+                          "its disposal cannot be confirmed")
         raise c.WinError(error)
     try:
         verify_entry(handle, directory=True, identity=identity)

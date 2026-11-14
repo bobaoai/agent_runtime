@@ -276,14 +276,42 @@ def test_unsafe_copy_disposal_retains_state(tmp_path,source,kind):
             dispose_test_state(state)
 
 
-def test_removed_copy_and_removed_state_do_not_suppress_body_failure(tmp_path,source):
-    with pytest.raises(ValueError,match="caller failure"):
-        with private.prepare_codex_environment(workspace_root=tmp_path/"workspace",auth_file=source,source_environment={}) as environment:
-            state=Path(environment["CODEX_HOME"])
-            (state/"auth.json").unlink()
-            state.rmdir()
-            raise ValueError("caller failure")
-    assert source.is_file()
+@pytest.mark.parametrize("stop", ["confirmed", "unconfirmed"])
+def test_invocation_moving_state_with_its_copy_is_reported_not_disposed(tmp_path, source, monkeypatch, stop):
+    """A real child renames CODEX_HOME with its copy and leaves nothing at the allocated path."""
+    before = source.read_bytes()
+    original = processes._stop_process_group
+    def unconfirmed(process):
+        original(process)
+        raise RuntimeError("synthetic cleanup could not be confirmed")
+    script = "import os;state=os.environ['CODEX_HOME'];os.rename(state,state+'-moved')"
+    state = moved = None
+    try:
+        with monkeypatch.context() as patch:
+            if stop == "unconfirmed":
+                patch.setattr(processes, "_stop_process_group", unconfirmed)
+            with pytest.raises(private.CodexEnvironmentCleanupError) as retained:
+                with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=source,
+                                                       source_environment=dict(os.environ)) as environment:
+                    state = Path(environment["CODEX_HOME"])
+                    moved = state.with_name(state.name + "-moved")
+                    environment.process_stop_confirmed = False
+                    try:
+                        result = processes.run_cli_process(argv=[sys._base_executable, "-I", "-S", "-c", script],
+                            prompt="", cwd=tmp_path, environment=environment, timeout_seconds=8)
+                        assert result.returncode == 0
+                        environment.process_stop_confirmed = True
+                    except processes.CliProcessError as error:
+                        assert error.cleanup_error is not None
+                        environment.process_stop_confirmed = False
+                    assert environment.process_stop_confirmed is (stop == "confirmed")
+                    assert not os.path.lexists(state) and (moved / "auth.json").read_bytes() == before
+        assert retained.value.recovery_path == state and "allocated path" in str(retained.value.__cause__)
+        assert not os.path.lexists(state)
+        assert (moved / "auth.json").read_bytes() == before and source.read_bytes() == before
+    finally:
+        if moved is not None and moved.exists():
+            dispose_test_state(moved)
 
 
 def test_copy_conflict_preserves_target_and_source(tmp_path,source):

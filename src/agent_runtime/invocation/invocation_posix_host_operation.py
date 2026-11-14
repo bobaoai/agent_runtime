@@ -53,9 +53,12 @@ class PosixHostPlatform:
         target.symlink_to(source)
 
     def remove_codex_state(self, source, state, identity, *, mounted, process_stopped):
-        """Keep the existing reference contract; a replaced reference or state is retained."""
+        """Keep the existing reference contract; a replaced reference or state is retained.
+
+        As before batch 3, an absent state path is a cleanup failure, not a removal.
+        """
         if not os.path.lexists(state):
-            return
+            raise OSError("Codex private state is no longer at its allocated path; its disposal cannot be confirmed")
         current = state.lstat()
         if state.is_symlink() or (current.st_dev, current.st_ino) != identity:
             raise OSError("Codex private state was replaced; private state retained")

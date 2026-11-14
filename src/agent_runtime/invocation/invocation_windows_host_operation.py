@@ -85,11 +85,11 @@ class WindowsHostPlatform:
     def remove_codex_state(self, source, state, identity, *, mounted, process_stopped):
         """Dispose the copy and owned state through one held, identity-verified root handle.
 
-        An unmounted partial copy is owned private state and follows the same rules.
+        Success means this call deleted them through that handle. An absent or replaced
+        root, or unconfirmed process stop, raises OSError. An unmounted partial copy is
+        owned private state and follows the same rules.
         """
         with held_private_directory(state, identity) as root:
-            if root is None:
-                return
             remove_authentication(root, process_stopped=process_stopped)
             remove_held_directory(root, identity)
 

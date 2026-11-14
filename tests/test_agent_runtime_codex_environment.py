@@ -108,6 +108,29 @@ def test_state_inside_workspace_cleanup_tree_is_rejected_before_linking(tmp_path
     assert credential.read_text() == "SYNTHETIC_PRIVATE_CREDENTIAL"
 
 
+@pytest.mark.parametrize("stopped", [True, False])
+def test_removed_state_is_reported_not_assumed_disposed_and_keeps_body_failure(tmp_path, credential, stopped):
+    """An absent allocated path proves neither disposal nor process stop on any host."""
+    with pytest.raises(private.CodexEnvironmentCleanupError) as retained:
+        with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=credential,
+                                               source_environment={}) as child:
+            state = Path(child["CODEX_HOME"])
+            (state / "auth.json").unlink()
+            state.rmdir()
+            child.process_stop_confirmed = stopped
+            raise ValueError("caller failure")
+    assert retained.value.recovery_path == state and not os.path.lexists(state)
+    # Follow the chain exactly as tracebacks display it, so a suppressed context fails here.
+    displayed, failure = [], retained.value
+    while failure is not None and len(displayed) < 8:
+        displayed.append(failure)
+        failure = failure.__cause__ if failure.__cause__ is not None else (
+            None if failure.__suppress_context__ else failure.__context__)
+    assert "allocated path" in str(displayed[1])
+    assert any(isinstance(item, ValueError) and str(item) == "caller failure" for item in displayed)
+    assert credential.read_text() == "SYNTHETIC_PRIVATE_CREDENTIAL"
+
+
 def test_identity_failure_removes_new_empty_state_before_mounting(tmp_path, credential, monkeypatch):
     original = private.HOST_PLATFORM.create_private_directory
     created = []

@@ -49,11 +49,12 @@ def prepare_codex_environment(
     the caller-owned workspace cleanup tree before mounting authentication.
 
     HostPlatform owns POSIX reference retention and Windows private-copy disposal,
-    bound to the state directory identity taken at allocation. The trusted Adapter
-    updates process_stop_confirmed from actual invocation evidence; the metadata
-    never becomes a child environment variable. This context stays inside Adapter
-    cleanup and outside workspace cleanup. Retention is local temporary recovery,
-    not a durable credential backup.
+    bound to the state directory identity taken at allocation. State that is no
+    longer at its allocated path is reported as a cleanup failure, never assumed
+    removed. The trusted Adapter updates process_stop_confirmed from actual
+    invocation evidence; the metadata never becomes a child environment variable.
+    This context stays inside Adapter cleanup and outside workspace cleanup.
+    Retention is local temporary recovery, not a durable credential backup.
     """
     if auth_file is None:
         provider_root = source_environment.get("CODEX_HOME")

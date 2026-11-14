@@ -56,10 +56,12 @@ class HostPlatform(Protocol):
                            mounted: bool, process_stopped: bool) -> None:
         """Dispose this invocation's credential reference or copy, then its owned state.
 
-        Disposal is bound to the directory that still has ``identity``. When the
-        state was replaced, or ownership or safe disposal cannot be confirmed, raise
-        ``OSError`` and leave the remaining state in place. A state path that no
-        longer exists has nothing left to dispose.
+        Disposal is bound to the directory that still has ``identity`` at its
+        allocated path; returning normally means this call removed it. An absent
+        path proves neither removal nor process stop, because the state may have
+        moved with its contents. An absent or replaced state, or any ownership,
+        process-stop or safe-disposal condition the host cannot confirm, raises
+        ``OSError`` and leaves whatever remains in place.
         """
 
 
