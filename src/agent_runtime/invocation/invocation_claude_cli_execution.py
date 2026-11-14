@@ -5,10 +5,11 @@ from __future__ import annotations
 from .invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
 
 import hashlib
-from .invocation_process_execution import invocation_deadline, invocation_budget_expired, preflight_timeout
+from .invocation_process_execution import invocation_deadline, invocation_budget_expired
 
 from contextlib import ExitStack
 import json
+import locale
 import os
 from pathlib import Path
 import re
@@ -25,8 +26,8 @@ from ..foundation.foundation_json_encoding import decode_cli_event
 from ..registry.registry_release_registration import RuntimeReleaseRegistry
 from .invocation_context_preparation import InvocationExecutionExpectation, prepare_registered_invocation_context
 from .invocation_process_execution import (
-    run_cli_process, CliEventSummary, CliProcessInterrupted, CliProcessProgress, CliProgressChannel,
-    _capture_cli_interrupts, _runtime_python_executable, _runtime_python_read_roots,
+    run_cli_process, CliEventSummary, CliProcessInterrupted, CliProcessProgress, CliProcessStartupError,
+    CliProgressChannel, _capture_cli_interrupts, _runtime_python_executable, _runtime_python_read_roots,
 )
 from .invocation_cli_logging import captured_cli_streams
 from .invocation_prompt_assembly import NATIVE_STRUCTURED_OUTPUT
@@ -52,6 +53,28 @@ _CURRENT_BINDING = ("claude_cli_adapter", "v3")
 _STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
 _PENDING_TOOL_LIMIT = 64
 _NATIVE_TOOL_CATEGORIES = {name: category for category, name in NATIVE_TOOLS.items()}
+_PREFLIGHT_LIMIT_SECONDS = 30
+
+
+def _run_cli_preflight(argv: list[str], *, environment: dict[str, str], deadline: float | None) -> str:
+    """Run one selected-CLI probe in the owned process runner and return its stdout text.
+
+    The probe keeps its argv, filtered environment and the Runtime's current
+    directory. Its 30 s limit is combined with the live deadline, which is never
+    extended. Output is decoded as text-mode subprocess.run did (locale encoding,
+    universal newlines) and a nonzero exit raises CalledProcessError. Like the main
+    invocation, its whole process tree is stopped and confirmed; unconfirmed
+    cleanup or a start failure raises the process module's structured error, so
+    the main Provider process never starts after an uncertain probe.
+    """
+    result = run_cli_process(argv=argv, prompt="", cwd=Path.cwd(), timeout_seconds=_PREFLIGHT_LIMIT_SECONDS,
+                             environment=environment, deadline_monotonic=deadline)
+    encoding = locale.getpreferredencoding(False)
+    stdout, stderr = (raw.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+                      for raw in (result.stdout_bytes, result.stderr_bytes))
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(result.returncode, argv, output=stdout, stderr=stderr)
+    return stdout
 
 
 class _ClaudeEventProgress:
@@ -620,10 +643,10 @@ class ClaudeAdapter:
                     PYTHONDONTWRITEBYTECODE="1", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
                     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
                 stage = "cli_preflight"
-                version = subprocess.run([str(self._cli_path), "--version"], capture_output=True, env=environment,
-                                         text=True, check=True, timeout=preflight_timeout(30, invocation_deadline(host, request), "claude preflight")).stdout.strip()
-                help_text = subprocess.run([str(self._cli_path), "--help"], capture_output=True, env=environment,
-                                           text=True, check=True, timeout=preflight_timeout(30, invocation_deadline(host, request), "claude preflight")).stdout
+                version = _run_cli_preflight([str(self._cli_path), "--version"], environment=environment,
+                                             deadline=invocation_deadline(host, request)).strip()
+                help_text = _run_cli_preflight([str(self._cli_path), "--help"], environment=environment,
+                                               deadline=invocation_deadline(host, request))
                 required = ("--safe-mode", "--restricted", "--tools", "--settings", "--effort", "--strict-mcp-config", "--add-dir")
                 if any(flag not in help_text for flag in required) or (native_schema is not None and "--json-schema" not in help_text):
                     raise ValueError("configured Claude CLI lacks a required option")
@@ -713,6 +736,11 @@ class ClaudeAdapter:
                     trace["cleanup_error"] = exc.cleanup_error
                 if getattr(exc, "stream_error", None) is not None:
                     trace["stream_error"] = exc.stream_error
+            if isinstance(exc, CliProcessStartupError):
+                # No capture exists; keep whether a created child was conclusively stopped.
+                trace["process_created"] = exc.process_created
+                if exc.cleanup_error is not None:
+                    trace["cleanup_error"] = exc.cleanup_error
             if event_error:
                 trace["event_error"] = event_error
             if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) and invocation_budget_expired(host, request):
@@ -732,12 +760,13 @@ class ClaudeAdapter:
                 fail("unknown", "ADAPTER_CONFORMANCE_FAILED", str(exc), cause=exc)
             if stage == "authorized_input_read":
                 raise
+            if isinstance(exc, CliProcessInterrupted):
+                # The owned CLI preflight now stops on user interruption too; still a cancellation.
+                fail("cancelled", "claude_cli_interrupted", "Claude CLI interrupted by user",
+                     terminal_status="cancelled", cause=exc)
             if stage != "provider_invocation":
                 cls = "schema" if stage == "material_preparation" and isinstance(exc, ValueError) else "dependency_unavailable"
                 fail(cls, "ADAPTER_REQUEST_INVALID" if cls == "schema" else "ADAPTER_BINDING_UNAVAILABLE", str(exc), cause=exc)
-            if isinstance(exc, CliProcessInterrupted):
-                fail("cancelled", "claude_cli_interrupted", "Claude CLI interrupted by user",
-                     terminal_status="cancelled", cause=exc)
             if isinstance(exc, subprocess.TimeoutExpired):
                 fail("timeout", "claude_cli_timeout", "Claude CLI exceeded the configured timeout", retry="retry_allowed", cause=exc)
             if event_error and trace.get("stop_reason") in (None, "observer_stopped"):

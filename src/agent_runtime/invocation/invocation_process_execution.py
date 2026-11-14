@@ -13,9 +13,9 @@ import signal
 import subprocess
 import sys
 from threading import Event, Lock, Thread, current_thread, main_thread
-from typing import Callable
+from typing import Any, Callable
 
-import psutil
+from .invocation_host_platform_selection import HOST_PLATFORM
 
 
 DEFAULT_PROCESS_OUTPUT_BYTES = 16 * 1024 * 1024
@@ -308,106 +308,74 @@ class CliProcessInterrupted(KeyboardInterrupt):
         self.prior_stop_reason = prior_stop_reason
 
 
-def _remember_descendants(process):
-    """Retain psutil identities while ancestry establishes invocation ownership.
+class CliProcessStartupError(OSError):
+    """The CLI process did not start, so there is no capture.
 
-    No command lines or environments are read. A vanished intermediate parent
-    can hide never-observed descendants; this is not an OS daemon container.
+    process_created is True only when the host had created a child before the
+    failure. cleanup_error is None when no child was created or every created
+    process was conclusively stopped; otherwise it states the unconfirmed
+    cleanup, so callers never infer process stop from the message.
     """
-    owned = getattr(process, "_runtime_descendants", None)
-    if owned is None:
-        owned = process._runtime_descendants = set()
-    parent = getattr(process, "_runtime_process_identity", None)
-    if parent is None and process.poll() is None:
-        try:
-            parent = psutil.Process(process.pid)
-            parent.create_time()
-            process._runtime_process_identity = parent
-        except psutil.NoSuchProcess:
-            parent = None
-    roots = ([parent] if parent is not None else []) + list(owned)
-    for root in roots:
-        try:
-            for child in root.children(recursive=True):
-                child.create_time()  # Identity must be observable before retention.
-                owned.add(child)
-        except psutil.NoSuchProcess:
-            continue
+
+    def __init__(self, cause: OSError, *, process_created: bool, cleanup_error: str | None) -> None:
+        super().__init__(*cause.args)
+        if cause.filename is not None:
+            self.filename = cause.filename
+        if cause.filename2 is not None:
+            self.filename2 = cause.filename2
+        self.process_created = process_created
+        self.cleanup_error = cleanup_error
+
+    def __str__(self) -> str:
+        message = super().__str__()
+        return message + ("; cleanup: " + self.cleanup_error if self.cleanup_error else "")
 
 
-def _stop_process_group(process: subprocess.Popen) -> None:
+def _stop_unstarted(process) -> str | None:
+    """Stop and release a created tree whose launch did not complete; report uncertainty."""
     errors = []
     try:
-        _remember_descendants(process)
+        HOST_PLATFORM.stop_cli_process(process)
     except Exception as exc:
-        errors.append("descendant ownership could not be confirmed: " + str(exc))
-    owned = list(getattr(process, "_runtime_descendants", ()))
-    for child in owned:
+        errors.append(str(exc))
+    for stream in (process.stdin, process.stdout, process.stderr):
         try:
-            if not child.is_running():
-                continue
-            child.kill()  # psutil checks PID reuse before signaling.
-        except (psutil.NoSuchProcess, ProcessLookupError):
-            pass
-        except (psutil.Error, OSError) as exc:
-            errors.append("owned descendant could not be stopped: " + str(exc))
-    # Popen created this session/group. Its leader may already have exited
-    # before discovery; unobserved same-group children still belong to it.
-    # Always terminate the known group, independently of ancestry sampling.
+            stream.close()
+        except Exception as exc:
+            errors.append("CLI pipe could not be closed: " + str(exc))
     try:
-        if os.name == "posix":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except PermissionError:
-                # Darwin may report EPERM for an exited, unreaped group leader.
-                # Reap only if already finished and retry the same known group;
-                # a live leader or a second denial remains a cleanup failure.
-                if process.poll() is None:
-                    raise
-                os.killpg(process.pid, signal.SIGKILL)
-        elif process.poll() is None:
-            process.kill()
-    except ProcessLookupError:
-        pass
-    except OSError as exc:
-        errors.append("Provider group could not be stopped: " + str(exc))
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired as exc:
-        errors.append("CLI process did not stop after cleanup: " + str(exc))
-    try:
-        _, alive = psutil.wait_procs(owned, timeout=3)
-        survivors = [child for child in alive
-                     if child.is_running() and child.status() != psutil.STATUS_ZOMBIE]
-        if survivors:
-            errors.append("Runtime-owned background processes did not stop")
-    except psutil.Error as exc:
-        errors.append("descendant termination could not be confirmed: " + str(exc))
-    if errors:
-        raise RuntimeError("; ".join(errors))
+        HOST_PLATFORM.release_cli_process(process)
+    except Exception as exc:
+        errors.append("native process release failed: " + str(exc))
+    return "; ".join(errors) or None
 
 
 def _run_cli_process(
     *, argv: list[str], prompt: str, cwd: Path, timeout_seconds: int,
     environment: dict[str, str], max_output_bytes: int = DEFAULT_PROCESS_OUTPUT_BYTES,
     on_stdout_line: Callable[[str], bool] | None = None,
-    launch_guard: Callable[[Callable[[], subprocess.Popen]], subprocess.Popen] | None = None,
+    launch_guard: Callable[[Callable[[], Any]], Any] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
     progress_channel: CliProgressChannel | None = None,
     interrupted: _CliInterruptState,
 ) -> subprocess.CompletedProcess[str]:
-    """Drain both streams, stop the group on failure, preserve exact captured bytes.
+    """Drain both streams, stop the owned tree, preserve exact captured bytes.
 
     The size bound is shared by both streams. Reaching it fails execution;
     the captured prefix is never reported as a complete transcript. An optional
-    host launch_guard orders the actual Popen with resource invalidation; it
-    releases before stream processing so in-flight calls can still be fenced.
-    CompletedProcess and capture exceptions expose stdout_bytes/stderr_bytes;
-    the original string attributes remain display-compatible. Decode replacement
-    characters never replace the raw bytes. User interruption raises
-    CliProcessInterrupted after cleanup, retaining the same observed prefix.
+    host launch_guard orders the actual host process creation (and, on Windows,
+    its resume) with resource invalidation; it releases before stream processing
+    so in-flight calls can still be fenced. A process created before the guard
+    fails is stopped, never left running. HostPlatform owns creation, ownership
+    and tree termination; every exit path stops the tree before joining stream
+    workers, then releases native resources. CompletedProcess and capture
+    exceptions expose stdout_bytes/stderr_bytes; the original string attributes
+    remain display-compatible. Decode replacement characters never replace the
+    raw bytes. User interruption raises CliProcessInterrupted after cleanup,
+    retaining the same observed prefix. A host start failure raises
+    CliProcessStartupError with explicit cleanup certainty.
     """
     if type(max_output_bytes) is not int or max_output_bytes < 1:
         raise ValueError("CLI process output limit must be positive")
@@ -427,12 +395,33 @@ def _run_cli_process(
         if cancel_requested is not None and cancel_requested():
             raise CliProcessError(None, argv, stop_reason="resource_closed", message="Runtime process resources are closed",
                                   output="", stderr="", stdout_bytes=b"", stderr_bytes=b"")
-        return subprocess.Popen(
-            argv, cwd=cwd, env=environment, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-        )
-    process = launch_guard(launch) if launch_guard is not None else launch()
-    from threading import Lock
+        if launched:
+            raise RuntimeError("CLI launch guard attempted a second process creation")
+        try:
+            created = HOST_PLATFORM.create_cli_process(argv, cwd=cwd, environment=environment)
+        except OSError as exc:
+            raise CliProcessStartupError(exc, process_created=getattr(exc, "process_created", False) is True,
+                                         cleanup_error=getattr(exc, "cleanup_error", None)) from exc
+        launched.append(created)
+        return created
+    launched: list = []
+    try:
+        process = launch_guard(launch) if launch_guard is not None else launch()
+        if launched and process is not launched[0]:
+            raise TypeError("CLI launch guard must return the process it created")
+    except BaseException as failure:
+        if not launched:
+            raise
+        # The guard failed after actual creation: stop that tree instead of orphaning it.
+        cleanup_error = _stop_unstarted(launched[0])
+        if isinstance(failure, KeyboardInterrupt):
+            interrupted.requested = True
+            raise CliProcessInterrupted(returncode=launched[0].returncode, output="", stderr="",
+                                        stdout_bytes=b"", stderr_bytes=b"", cleanup_error=cleanup_error) from failure
+        if not isinstance(failure, Exception):
+            raise
+        raise CliProcessStartupError(OSError(f"CLI launch did not complete after process creation: {failure}"),
+                                     process_created=True, cleanup_error=cleanup_error) from failure
     lock = Lock()
     exhausted = Event()
     stopped = Event()
@@ -509,10 +498,10 @@ def _run_cli_process(
     ownership_check = 0.0
     try:
         while process.poll() is None:
-            if os.name == "posix" and time.monotonic() >= ownership_check:
+            if time.monotonic() >= ownership_check:
                 try:
-                    _remember_descendants(process)
-                except psutil.Error as exc:
+                    HOST_PLATFORM.observe_cli_process(process)
+                except Exception as exc:
                     cleanup_errors.append("descendant observation unavailable: " + str(exc))
                     mark_failure("cleanup_error")
                     break
@@ -541,12 +530,13 @@ def _run_cli_process(
     finally:
         # Descendants must not outlive the one-shot invocation, even if the
         # CLI parent exits before a descendant closes an inherited output pipe.
+        # Stop first; readable pipe ends stay open so workers drain captured bytes.
         try:
-            _stop_process_group(process)
+            HOST_PLATFORM.stop_cli_process(process)
         except KeyboardInterrupt:
             interrupted.requested = True
             try:
-                _stop_process_group(process)
+                HOST_PLATFORM.stop_cli_process(process)
             except (Exception, KeyboardInterrupt) as exc:
                 cleanup_errors.append("Interrupted process cleanup: " + str(exc))
         except Exception as exc:
@@ -557,6 +547,16 @@ def _run_cli_process(
             except KeyboardInterrupt:
                 interrupted.requested = True
                 cleanup_errors.append("Interrupted output-worker join")
+        # Workers close their own streams; one still blocked keeps its stream open.
+        for _ in range(2):
+            try:
+                HOST_PLATFORM.release_cli_process(process)
+                break
+            except KeyboardInterrupt:
+                interrupted.requested = True
+            except Exception as exc:
+                cleanup_errors.append("native process release failed: " + str(exc))
+                break
     if any(worker.is_alive() for worker in workers):
         cleanup_errors.append("CLI output pipe did not close after group cleanup")
     cleanup_error = "; ".join(cleanup_errors) or None
@@ -599,7 +599,7 @@ def run_cli_process(
     *, argv: list[str], prompt: str, cwd: Path, timeout_seconds: int,
     environment: dict[str, str], max_output_bytes: int = DEFAULT_PROCESS_OUTPUT_BYTES,
     on_stdout_line: Callable[[str], bool] | None = None,
-    launch_guard: Callable[[Callable[[], subprocess.Popen]], subprocess.Popen] | None = None,
+    launch_guard: Callable[[Callable[[], Any]], Any] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
@@ -614,7 +614,9 @@ def run_cli_process(
     Custom handlers and non-main-thread signal policy are not replaced.
     An optional trusted cancel_requested callback stops resource-bound commands
     with resource_closed, not a forged user interruption. It is checked before
-    Popen and during waiting; the launch guard still orders creation with close.
+    process creation and during waiting; the launch guard still orders creation
+    with close. On Windows, argv[0] must name a native .exe (bare names resolve
+    only through the supplied PATH); script launchers are refused.
     user_cancel_requested is a separate trusted callback for user cancellation
     from another thread; it stops the process and raises CliProcessInterrupted
     with captured bytes. It never converts resource closure into a user action.
@@ -633,7 +635,7 @@ def run_cli_process(
 
 
 __all__ = ["CliEventSummary", "CliProcessError", "CliProcessInterrupted", "CliProcessProgress",
-           "CliProcessTimeout", "CliProgressChannel", "run_cli_process"]
+           "CliProcessStartupError", "CliProcessTimeout", "CliProgressChannel", "run_cli_process"]
 
 
 def invocation_deadline(host, request):

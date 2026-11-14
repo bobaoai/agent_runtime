@@ -175,7 +175,11 @@ def test_unsupported_host_refuses_new_operations():
                  lambda: unsupported.private_directory_identity(None),
                  lambda: unsupported.remove_private_directory(None, None),
                  lambda: unsupported.mount_codex_credential(None, None),
-                 lambda: unsupported.remove_codex_state(None, None, None, mounted=True, process_stopped=True)):
+                 lambda: unsupported.remove_codex_state(None, None, None, mounted=True, process_stopped=True),
+                 lambda: unsupported.create_cli_process(["x"], cwd=None, environment={}),
+                 lambda: unsupported.observe_cli_process(None),
+                 lambda: unsupported.stop_cli_process(None),
+                 lambda: unsupported.release_cli_process(None)):
         with pytest.raises(selection.UnsupportedHostError):
             call()
 

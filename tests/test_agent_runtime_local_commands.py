@@ -573,11 +573,11 @@ def test_public_ordinary_module_uses_real_local_command_resources(tmp_path, monk
     from test_agent_runtime_claude_native_tools import _fake_cli, _init, _result, _tool_use, _tool_result
     if cleanup_failure:
         from agent_runtime.invocation import invocation_process_execution as capture
-        original_stop = capture._stop_process_group
+        original_stop = capture.HOST_PLATFORM.stop_cli_process
         def report_cleanup_failure(process):
             original_stop(process)  # No actual process leak in this fault test.
             raise RuntimeError("injected cleanup confirmation failure")
-        monkeypatch.setattr(capture, "_stop_process_group", report_cleanup_failure)
+        monkeypatch.setattr(capture.HOST_PLATFORM, "stop_cli_process", report_cleanup_failure)
     source = _task_project(tmp_path / "registration", module_id="summarize_note")
     module = Module.from_registration(source, skill_id=SKILL_ID, module_id="summarize_note",
         execution_requirements=_requirements(max_attempts=1))

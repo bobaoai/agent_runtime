@@ -68,7 +68,8 @@ from .invocation_result_assembly import (
 )
 from .invocation_cli_logging import captured_cli_streams
 from .invocation_process_execution import (
-    CliProcessError, CliProcessInterrupted, CliProcessTimeout, _capture_cli_interrupts, run_cli_process,
+    CliProcessError, CliProcessInterrupted, CliProcessStartupError, CliProcessTimeout, _capture_cli_interrupts,
+    run_cli_process,
 )
 from .invocation_codex_environment import _CodexEnvironment, prepare_codex_environment
 from .invocation_process_execution import _runtime_python_executable, _runtime_python_read_roots
@@ -960,7 +961,9 @@ class _CodexCliExecutorBase:
                     raise TypeError("Codex CLI invoker returned invalid process metadata")
                 environment.process_stop_confirmed = True
             except BaseException as process_error:
-                if isinstance(process_error, (CliProcessError, CliProcessInterrupted, CliProcessTimeout)):
+                # A startup error states whether a created child was conclusively stopped.
+                if isinstance(process_error, (CliProcessError, CliProcessInterrupted, CliProcessTimeout,
+                                              CliProcessStartupError)):
                     environment.process_stop_confirmed = process_error.cleanup_error is None
                 raise
             finally:

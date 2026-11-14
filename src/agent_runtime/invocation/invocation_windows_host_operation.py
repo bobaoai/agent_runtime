@@ -1,7 +1,8 @@
 """Windows implementation of Runtime host operations.
 
-This module uses the standard library and its native directory helper; it is selected by
-``invocation_host_platform_selection`` and must not import it back.
+This module uses the standard library and its native directory, credential and
+process helpers; it is selected by ``invocation_host_platform_selection`` and must
+not import it back.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from .invocation_windows_directory_preparation import (
     create_private_directory, directory_identity, held_private_directory, remove_held_directory,
 )
 from .invocation_windows_credential_preparation import copy_authentication, remove_authentication
+from .invocation_windows_process_operation import create_job_process
 
 
 # Windows locks are mandatory byte-range locks on explicit offsets, not on the
@@ -114,6 +116,26 @@ class WindowsHostPlatform:
         with held_private_directory(state, identity) as root:
             remove_authentication(root, process_stopped=process_stopped)
             remove_held_directory(root, identity)
+
+    def create_cli_process(self, argv, *, cwd, environment):
+        """Create the native .exe suspended inside a new Runtime-owned Job, then resume it.
+
+        Bare names resolve only through the supplied PATH and script launchers are
+        refused. No child instruction runs unless Job membership, inherited handles
+        and the parent streams were established; there is no uncontained fallback.
+        """
+        return create_job_process(argv, cwd=cwd, environment=environment)
+
+    def observe_cli_process(self, process):
+        """Creation-time Job membership already owns every descendant; nothing to sample."""
+
+    def stop_cli_process(self, process):
+        """Terminate remaining Job members, then require the root exit and an empty Job."""
+        process.stop_tree()
+
+    def release_cli_process(self, process):
+        """Close the process and Job handles after the tree was stopped."""
+        process.release()
 
 
 HOST_PLATFORM_IMPLEMENTATION = WindowsHostPlatform

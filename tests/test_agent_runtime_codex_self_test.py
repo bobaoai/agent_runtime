@@ -143,6 +143,8 @@ def test_codex_invalid_nonempty_effort_precedes_store_resources_and_process(envi
     monkeypatch.setattr(tempfile, "TemporaryDirectory", forbidden)
     monkeypatch.setattr(private_state, "prepare_codex_environment", forbidden)
     monkeypatch.setattr(subprocess, "Popen", forbidden)
+    from agent_runtime.invocation.invocation_host_platform_selection import HOST_PLATFORM
+    monkeypatch.setattr(HOST_PLATFORM, "create_cli_process", forbidden)
     selection = dict(transport_kind="codex_cli", model_id="gpt-6-astra", reasoning_profile=effort)
     with pytest.raises(ValueError, match="effort|reasoning_profile"):
         prepare_local_workflow_module(root, "summarize_note", release_store=Store(), **selection)

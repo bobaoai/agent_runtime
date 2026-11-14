@@ -181,11 +181,14 @@ def test_real_process_is_reaped_when_ownership_discovery_is_denied(tmp_path, mon
     This is failure-injection evidence, not proof that a particular OS sandbox
     denies process inspection. No Provider response or process is substituted.
     """
+    import importlib
     import psutil
     from agent_runtime.invocation import invocation_process_execution as processes
     def denied(process):
         raise psutil.AccessDenied(process.pid)
-    monkeypatch.setattr(processes, '_remember_descendants', denied)
+    # The POSIX host's ancestry sampling serves both live observation and cleanup.
+    host = importlib.import_module(type(processes.HOST_PLATFORM).__module__)
+    monkeypatch.setattr(host, '_remember_descendants', denied)
     with pytest.raises(processes.CliProcessError) as caught:
         run_cli_process(argv=[sys.executable,'-c','import time;time.sleep(30)'],prompt='',cwd=tmp_path,
                         timeout_seconds=30,environment={'PATH':'/usr/bin:/bin'})

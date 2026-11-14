@@ -1,6 +1,6 @@
 """POSIX implementation of Runtime host operations (macOS and Linux).
 
-This module imports only the standard library; it is selected by
+This module imports the standard library and psutil; it is selected by
 ``invocation_host_platform_selection`` and must not import it back.
 """
 
@@ -10,8 +10,88 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import tempfile
 from typing import Any
+
+import psutil
+
+
+def _remember_descendants(process):
+    """Retain psutil identities while ancestry establishes invocation ownership.
+
+    No command lines or environments are read. A vanished intermediate parent
+    can hide never-observed descendants; this is not an OS daemon container.
+    """
+    owned = getattr(process, "_runtime_descendants", None)
+    if owned is None:
+        owned = process._runtime_descendants = set()
+    parent = getattr(process, "_runtime_process_identity", None)
+    if parent is None and process.poll() is None:
+        try:
+            parent = psutil.Process(process.pid)
+            parent.create_time()
+            process._runtime_process_identity = parent
+        except psutil.NoSuchProcess:
+            parent = None
+    roots = ([parent] if parent is not None else []) + list(owned)
+    for root in roots:
+        try:
+            for child in root.children(recursive=True):
+                child.create_time()  # Identity must be observable before retention.
+                owned.add(child)
+        except psutil.NoSuchProcess:
+            continue
+
+
+def _stop_process_group(process: subprocess.Popen) -> None:
+    errors = []
+    try:
+        _remember_descendants(process)
+    except Exception as exc:
+        errors.append("descendant ownership could not be confirmed: " + str(exc))
+    owned = list(getattr(process, "_runtime_descendants", ()))
+    for child in owned:
+        try:
+            if not child.is_running():
+                continue
+            child.kill()  # psutil checks PID reuse before signaling.
+        except (psutil.NoSuchProcess, ProcessLookupError):
+            pass
+        except (psutil.Error, OSError) as exc:
+            errors.append("owned descendant could not be stopped: " + str(exc))
+    # Popen created this session/group. Its leader may already have exited
+    # before discovery; unobserved same-group children still belong to it.
+    # Always terminate the known group, independently of ancestry sampling.
+    try:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except PermissionError:
+            # Darwin may report EPERM for an exited, unreaped group leader.
+            # Reap only if already finished and retry the same known group;
+            # a live leader or a second denial remains a cleanup failure.
+            if process.poll() is None:
+                raise
+            os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        errors.append("Provider group could not be stopped: " + str(exc))
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired as exc:
+        errors.append("CLI process did not stop after cleanup: " + str(exc))
+    try:
+        _, alive = psutil.wait_procs(owned, timeout=3)
+        survivors = [child for child in alive
+                     if child.is_running() and child.status() != psutil.STATUS_ZOMBIE]
+        if survivors:
+            errors.append("Runtime-owned background processes did not stop")
+    except psutil.Error as exc:
+        errors.append("descendant termination could not be confirmed: " + str(exc))
+    if errors:
+        raise RuntimeError("; ".join(errors))
 
 
 class PosixHostPlatform:
@@ -83,6 +163,28 @@ class PosixHostPlatform:
             elif os.path.lexists(target):
                 raise OSError("Codex authentication reference was replaced; private state retained")
         shutil.rmtree(state)
+
+    def create_cli_process(self, argv, *, cwd, environment):
+        """Start argv in a new session whose group Runtime later terminates.
+
+        Popen reaps a child whose exec failed before raising, so a raised OSError
+        leaves no created process behind.
+        """
+        return subprocess.Popen(
+            argv, cwd=cwd, env=environment, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        )
+
+    def observe_cli_process(self, process):
+        """Sample and retain descendant identities while ancestry still shows them."""
+        _remember_descendants(process)
+
+    def stop_cli_process(self, process):
+        """Stop retained descendants and the session group, then confirm their exit."""
+        _stop_process_group(process)
+
+    def release_cli_process(self, process):
+        """Popen owns no further native resource once its streams are closed."""
 
 
 HOST_PLATFORM_IMPLEMENTATION = PosixHostPlatform

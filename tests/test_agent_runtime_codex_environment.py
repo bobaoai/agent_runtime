@@ -448,15 +448,15 @@ def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, c
                 raise SelfTestResourceUnavailableError("closed before actual Popen")
             return launch()
 
-    popen = processes.subprocess.Popen
-    def recorded_popen(argv, **kwargs):
+    create = processes.HOST_PLATFORM.create_cli_process
+    def recorded_create(argv, **kwargs):
         if str(argv[0]) == str(executable):
             order.append("version" if "--version" in argv else "exec")
             if os.name == "nt":
+                # Windows runs only native executables: name the interpreter explicitly.
                 argv = [sys._base_executable, str(executable), *argv[1:]]
-                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-        return popen(argv, **kwargs)
-    monkeypatch.setattr(processes.subprocess, "Popen", recorded_popen)
+        return create(argv, **kwargs)
+    monkeypatch.setattr(processes.HOST_PLATFORM, "create_cli_process", recorded_create)
     env.host = Host()
     result, trace = cases.execute(env)
     if closed:

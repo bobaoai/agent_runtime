@@ -74,6 +74,26 @@ class HostPlatform(Protocol):
         ``OSError`` and leaves whatever remains in place.
         """
 
+    def create_cli_process(self, argv: list[str], *, cwd: Path, environment: Mapping[str, str]) -> Any:
+        """Start one owned CLI process tree with binary stdin, stdout and stderr pipes.
+
+        The result exposes pid, returncode, stdin, stdout, stderr, poll() and
+        wait(timeout). POSIX starts a new session; Windows creates the process
+        suspended inside a new Job and resumes it only after ownership is in place.
+        A failure raises ``OSError``. If a child already existed, the host stopped
+        its tree first and the error has ``process_created`` true and
+        ``cleanup_error`` set unless that stop was confirmed.
+        """
+
+    def observe_cli_process(self, process: Any) -> None:
+        """Refresh ownership evidence while the root runs; raises if it is unavailable."""
+
+    def stop_cli_process(self, process: Any) -> None:
+        """Stop every owned process and confirm closure within a bound, or raise."""
+
+    def release_cli_process(self, process: Any) -> None:
+        """Release native resources after stopping; never evidence of a stopped tree."""
+
 
 class UnsupportedHostError(RuntimeError):
     """Raised when this host has no correct implementation of an operation."""
@@ -118,6 +138,18 @@ class UnsupportedHostPlatform:
 
     def remove_codex_state(self, *args, **kwargs):
         raise UnsupportedHostError("Codex credential disposal is unsupported on this host")
+
+    def create_cli_process(self, *args, **kwargs):
+        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+
+    def observe_cli_process(self, *args, **kwargs):
+        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+
+    def stop_cli_process(self, *args, **kwargs):
+        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+
+    def release_cli_process(self, *args, **kwargs):
+        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
 
 
 _WINDOWS_PLATFORM = "win32"

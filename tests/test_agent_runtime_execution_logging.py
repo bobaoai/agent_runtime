@@ -395,12 +395,12 @@ from unittest.mock import patch
 from agent_runtime.invocation import invocation_process_execution as capture
 previous=signal.getsignal(signal.SIGINT)
 def guard(launch):
-    os.kill(os.getpid(),signal.SIGINT)
+    signal.raise_signal(signal.SIGINT)
     return launch()
-with patch.object(capture.subprocess,'Popen',side_effect=AssertionError('cancelled CLI must not launch')) as start:
+with patch.object(capture.HOST_PLATFORM,'create_cli_process',side_effect=AssertionError('cancelled CLI must not launch')) as start:
     try:
         with capture._capture_cli_interrupts():
-            if sys.argv[1]=='before_call': os.kill(os.getpid(),signal.SIGINT)
+            if sys.argv[1]=='before_call': signal.raise_signal(signal.SIGINT)
             capture.run_cli_process(argv=[sys.executable,'-c','pass'],prompt='',cwd=Path.cwd(),
                 environment=dict(os.environ),timeout_seconds=1,
                 launch_guard=guard if sys.argv[1]=='launch_guard' else None)
@@ -427,13 +427,13 @@ from agent_runtime.invocation import invocation_claude_cli_execution as claude
 from agent_runtime.invocation import invocation_process_execution as capture
 from test_agent_runtime_execution_logging import native,_run_real_native_streams
 previous=signal.getsignal(signal.SIGINT)
-actual_run=claude.subprocess.run
-actual_start=capture.subprocess.Popen
+actual_run=claude.run_cli_process
+actual_start=capture.HOST_PLATFORM.create_cli_process
 starts=[]
 signals=[]
-def preflight(argv,*args,**kwargs):
-    result=actual_run(argv,*args,**kwargs)
-    if argv[1]=='--help':
+def preflight(**fields):
+    result=actual_run(**fields)
+    if fields['argv'][1]=='--help':
         signals.append(True)
         os.kill(os.getpid(),signal.SIGINT)
     return result
@@ -443,8 +443,8 @@ def start(argv,*args,**kwargs):
         raise AssertionError('provider process must not start after preflight cancellation')
     return actual_start(argv,*args,**kwargs)
 with pytest.MonkeyPatch.context() as patch:
-    patch.setattr(claude.subprocess,'run',preflight)
-    patch.setattr(capture.subprocess,'Popen',start)
+    patch.setattr(claude,'run_cli_process',preflight)
+    patch.setattr(capture.HOST_PLATFORM,'create_cli_process',start)
     run,cell=_run_real_native_streams(Path.cwd(),patch,b'')
 log=read_execution_log(run.module_run,attempts=run.attempts,read_content=cell.read_bytes,include_private_content=True)
 assert signals and not starts
@@ -469,14 +469,14 @@ from pathlib import Path
 from agent_runtime.invocation import invocation_process_execution as capture
 previous=signal.getsignal(signal.SIGINT)
 phase,outcome=sys.argv[1:]
-original=capture._stop_process_group if phase=='cleanup' else capture.Thread.join
+original=capture.HOST_PLATFORM.stop_cli_process if phase=='cleanup' else capture.Thread.join
 sent=[]
 def interrupt(*args,**kwargs):
     if not sent:
         sent.append(True)
-        os.kill(os.getpid(),signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
     return original(*args,**kwargs)
-if phase=='cleanup': capture._stop_process_group=interrupt
+if phase=='cleanup': capture.HOST_PLATFORM.stop_cli_process=interrupt
 else: capture.Thread.join=interrupt
 try:
     child="import os,time;os.write(1,b'before shutdown\\\\n');os.write(2,b'actual stderr')"
@@ -607,10 +607,10 @@ with pytest.MonkeyPatch.context() as patch:
                 return self.delegate.validate(value)
         patch.setattr(claude,'Draft202012Validator',InterruptingValidator)
     else:
-        owner=(capture if phase=='process_cleanup' else claude.tempfile.TemporaryDirectory
+        owner=(capture.HOST_PLATFORM if phase=='process_cleanup' else claude.tempfile.TemporaryDirectory
                if phase=='cleanup' else native.InMemoryCellArtifactStore)
         name={'cleanup':'cleanup','failure_detail':'commit_failure_detail','trace_finalization':'commit_attempt_trace',
-              'process_cleanup':'_stop_process_group'}[phase]
+              'process_cleanup':'stop_cli_process'}[phase]
         original=getattr(owner,name)
         def interrupt(*args,**kwargs):
             send_once()

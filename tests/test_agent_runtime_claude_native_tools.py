@@ -433,9 +433,9 @@ def test_actual_cli_settings_keep_resource_boundaries(tmp_path, binding):
 
 def test_preflight_timeout_keeps_byte_diagnostics(tmp_path, monkeypatch):
     env = _environment(tmp_path)
-    def preflight(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], 30, output=b"partial version", stderr=b"fixture diagnostic")
-    monkeypatch.setattr(claude.subprocess, "run", preflight)
+    def preflight(**fields):
+        raise subprocess.TimeoutExpired(fields["argv"], 30, output=b"partial version", stderr=b"fixture diagnostic")
+    monkeypatch.setattr(claude, "run_cli_process", preflight)  # The owned preflight runner.
     def unused_provider(call):
         raise AssertionError("Provider must not start after failed preflight")
         yield
@@ -679,14 +679,16 @@ def test_preparation_failures_never_enter_cli(tmp_path, monkeypatch, failure):
     elif failure == "hash_mismatch":
         monkeypatch.setattr(_AttemptExecutionHost, "read_authorized_input", lambda *_: b"wrong")
     else:
-        real_run = claude.subprocess.run
-        def unavailable(args, **kwargs):
-            if args[-1] == "--help":
+        real_run = claude.run_cli_process
+        def unavailable(**fields):
+            if fields["argv"][-1] == "--help":
                 if failure == "cli_unavailable":
                     raise OSError("CLI unavailable")
-                return subprocess.CompletedProcess(args, 0, stdout="--model", stderr="")
-            return real_run(args, **kwargs)
-        monkeypatch.setattr(claude.subprocess, "run", unavailable)
+                result = subprocess.CompletedProcess(fields["argv"], 0, stdout="--model", stderr="")
+                result.stdout_bytes, result.stderr_bytes = b"--model", b""
+                return result
+            return real_run(**fields)
+        monkeypatch.setattr(claude, "run_cli_process", unavailable)  # The owned preflight runner.
     def events(call):
         entered.append(True)
         yield _result()
@@ -1032,6 +1034,7 @@ def test_claude_projection_failure_prevents_provider_invocation(tmp_path, monkey
     def no_process(*args, **kwargs):
         pytest.fail("schema projection failure must precede any CLI process")
     monkeypatch.setattr(claude.subprocess, "run", no_process)
+    monkeypatch.setattr(claude, "run_cli_process", no_process)  # The owned preflight runner.
     def unused_provider(call):
         calls.append(call)
         pytest.fail("unsupported schema reached Provider")

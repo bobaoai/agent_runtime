@@ -165,14 +165,14 @@ def test_real_child_copy_cleanup_after_known_completion(tmp_path, source, outcom
 
 def test_unknown_process_cleanup_retains_copy_with_private_diagnostic(tmp_path, source, monkeypatch):
     before=source.read_bytes()
-    original=processes._stop_process_group
+    original=processes.HOST_PLATFORM.stop_cli_process
     def unconfirmed(process):
         original(process)
         raise RuntimeError("synthetic cleanup could not be confirmed")
     state=None
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(processes,"_stop_process_group",unconfirmed)
+            patch.setattr(processes.HOST_PLATFORM,"stop_cli_process",unconfirmed)
             with pytest.raises(private.CodexEnvironmentCleanupError) as retained:
                 with private.prepare_codex_environment(workspace_root=tmp_path/"workspace",auth_file=source,
                         source_environment=dict(os.environ)) as environment:
@@ -280,7 +280,7 @@ def test_unsafe_copy_disposal_retains_state(tmp_path,source,kind):
 def test_invocation_moving_state_with_its_copy_is_reported_not_disposed(tmp_path, source, monkeypatch, stop):
     """A real child renames CODEX_HOME with its copy and leaves nothing at the allocated path."""
     before = source.read_bytes()
-    original = processes._stop_process_group
+    original = processes.HOST_PLATFORM.stop_cli_process
     def unconfirmed(process):
         original(process)
         raise RuntimeError("synthetic cleanup could not be confirmed")
@@ -289,7 +289,7 @@ def test_invocation_moving_state_with_its_copy_is_reported_not_disposed(tmp_path
     try:
         with monkeypatch.context() as patch:
             if stop == "unconfirmed":
-                patch.setattr(processes, "_stop_process_group", unconfirmed)
+                patch.setattr(processes.HOST_PLATFORM, "stop_cli_process", unconfirmed)
             with pytest.raises(private.CodexEnvironmentCleanupError) as retained:
                 with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=source,
                                                        source_environment=dict(os.environ)) as environment:
