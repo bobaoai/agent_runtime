@@ -2773,8 +2773,9 @@ Execute one invocation with live resources and private Provider state.
 
 A self-test requires the kernel's live host validator and actual launch
 guard. Missing hooks or an incompatible injected invoker fail before CLI
-effects. Credential replacement retains private state and reports cleanup
-failure; no credentials enter the prompt, Profile or command arguments.
+effects. Host-specific credential disposal preserves the original source;
+unsafe state ownership or unconfirmed Windows process cleanup retains
+private state. Credentials never enter the prompt, Profile or arguments.
 
 **Args**
 
@@ -2920,8 +2921,9 @@ Execute one invocation with live resources and private Provider state.
 
 A self-test requires the kernel's live host validator and actual launch
 guard. Missing hooks or an incompatible injected invoker fail before CLI
-effects. Credential replacement retains private state and reports cleanup
-failure; no credentials enter the prompt, Profile or command arguments.
+effects. Host-specific credential disposal preserves the original source;
+unsafe state ownership or unconfirmed Windows process cleanup retains
+private state. Credentials never enter the prompt, Profile or arguments.
 
 **Args**
 
@@ -2976,7 +2978,8 @@ Captured process facts; three-field injected results remain text-only.
 
 Byte fields contain the observed streams, not a redacted display. A normal
 return can report incomplete capture but cannot thereby authorize output.
-Capture exceptions retain their own partial streams and stop reason.
+It is returned only after the invoker confirms owned process cleanup. Capture
+exceptions retain their partial streams, stop reason and cleanup uncertainty.
 
 ## build_command
 

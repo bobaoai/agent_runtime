@@ -33,9 +33,17 @@ def test_private_state_has_only_credential_reference_and_filtered_child_environm
     before = dict(parent)
     with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", source_environment=parent) as child:
         state = Path(child["CODEX_HOME"])
-        assert stat.S_IMODE(state.stat().st_mode) == 0o700
+        if os.name == "nt":
+            from agent_runtime.invocation.invocation_windows_directory_preparation import inspect_directory
+            assert inspect_directory(state)[0]
+        else:
+            assert stat.S_IMODE(state.stat().st_mode) == 0o700
         assert sorted(p.name for p in state.iterdir()) == ["auth.json"]
-        assert (state / "auth.json").is_symlink() and (state / "auth.json").readlink() == credential
+        if os.name == "nt":
+            assert not (state / "auth.json").is_symlink()
+            assert (state / "auth.json").read_bytes() == credential.read_bytes()
+        else:
+            assert (state / "auth.json").is_symlink() and (state / "auth.json").readlink() == credential
         assert set(child) == {"HOME", "CODEX_HOME", "PATH", "HTTP_PROXY", "LANG"}
         assert child["CODEX_HOME"] != parent["CODEX_HOME"]
     assert parent == before and not state.exists()
@@ -53,7 +61,8 @@ def test_standard_home_and_explicit_source_are_single_choices(tmp_path, credenti
     ]:
         with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=explicit,
                                                source_environment=env) as child:
-            assert (Path(child["CODEX_HOME"]) / "auth.json").readlink() == expected
+            assert child.credential_source == expected
+            assert (Path(child["CODEX_HOME"]) / "auth.json").read_bytes() == expected.read_bytes()
     with pytest.raises(FileNotFoundError):
         with private.prepare_codex_environment(workspace_root=tmp_path / "workspace",
                 source_environment={"HOME": str(home), "CODEX_HOME": str(tmp_path / "missing")}):
@@ -66,7 +75,12 @@ def test_unsupported_credential_does_not_create_state(tmp_path, credential, monk
     if bad_source == "directory":
         path.mkdir()
     elif bad_source == "symlink":
-        path.symlink_to(credential)
+        try:
+            path.symlink_to(credential)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                pytest.skip("Windows symlink privilege unavailable; native junction controls run separately")
+            raise
     monkeypatch.setattr(private.HOST_PLATFORM, "create_private_directory", lambda **kwargs: pytest.fail("no state for bad credentials"))
     with pytest.raises(FileNotFoundError):
         with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=path,
@@ -95,6 +109,7 @@ def test_state_inside_workspace_cleanup_tree_is_rejected_before_linking(tmp_path
 
 
 @pytest.mark.parametrize("replacement", ["file", "other_link", "directory"])
+@pytest.mark.skipif(os.name == "nt", reason="POSIX reference retention; Windows private-copy cases are tested separately")
 def test_replaced_auth_survives_outer_workspace_cleanup(tmp_path, credential, replacement):
     retained = None
     other = tmp_path / "other.json"
@@ -136,6 +151,7 @@ def test_normal_reference_cleanup_also_happens_on_failure(tmp_path, credential, 
 
 
 @pytest.mark.parametrize("method", ["unlink", "readlink"])
+@pytest.mark.skipif(os.name == "nt", reason="POSIX reference cleanup; Windows handle-disposal failures are tested separately")
 def test_reference_cleanup_oserror_always_reports_retained_state(tmp_path, credential, monkeypatch, method):
     retained = None
     original = getattr(Path, method)
@@ -251,6 +267,7 @@ def test_self_test_guard_reaches_the_actual_process_runner(tmp_path, monkeypatch
         assert trace["cli_version"] == "codex 0.test"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX refresh retention; Windows refresh copy is discarded after confirmed stop")
 def test_refresh_cleanup_returns_private_diagnostic_and_preserves_state(tmp_path):
     retained = None
     def invocation(fields):
@@ -275,6 +292,7 @@ def test_refresh_cleanup_returns_private_diagnostic_and_preserves_state(tmp_path
             shutil.rmtree(retained)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX reference avoids reads; Windows bounded opaque copying is tested separately")
 def test_runtime_does_not_open_credential_contents(tmp_path, credential, monkeypatch):
     original = Path.open
     def checked_open(path, *args, **kwargs):
@@ -364,7 +382,7 @@ def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, c
         "    print('codex synthetic-local-process')\n"
         "elif sys.argv[1] == 'exec':\n"
         "    sys.stdin.read()\n"
-        f"    print({cases.raw_events([cases.message(), cases.terminal()]).decode()!r}, end='')\n"
+        f"    sys.stdout.buffer.write({cases.raw_events([cases.message(), cases.terminal()])!r})\n"
         "else:\n"
         "    raise SystemExit(3)\n")
     executable.chmod(0o700)
@@ -388,6 +406,9 @@ def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, c
     def recorded_popen(argv, **kwargs):
         if str(argv[0]) == str(executable):
             order.append("version" if "--version" in argv else "exec")
+            if os.name == "nt":
+                argv = [sys._base_executable, str(executable), *argv[1:]]
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         return popen(argv, **kwargs)
     monkeypatch.setattr(processes.subprocess, "Popen", recorded_popen)
     env.host = Host()

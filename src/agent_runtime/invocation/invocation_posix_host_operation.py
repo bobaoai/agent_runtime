@@ -7,6 +7,7 @@ This module imports only the standard library; it is selected by
 from __future__ import annotations
 
 import fcntl
+import os
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -42,6 +43,15 @@ class PosixHostPlatform:
 
     def provider_environment(self, source, allowed_keys):
         return {key: value for key, value in source.items() if key in allowed_keys}
+
+    def mount_codex_credential(self, source, target):
+        target.symlink_to(source)
+
+    def remove_codex_credential(self, source, target, *, process_stopped):
+        if target.is_symlink() and target.readlink() == source:
+            target.unlink()
+        elif os.path.lexists(target):
+            raise OSError("Codex authentication reference was replaced; private state retained")
 
 
 HOST_PLATFORM_IMPLEMENTATION = PosixHostPlatform

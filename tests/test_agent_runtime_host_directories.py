@@ -94,7 +94,9 @@ def test_unsupported_host_refuses_new_operations():
     unsupported = selection.UnsupportedHostPlatform()
     for call in (lambda: unsupported.create_private_directory(prefix="x"),
                  unsupported.protected_read_roots, unsupported.credential_locations,
-                 lambda: unsupported.provider_environment({}, ())):
+                 lambda: unsupported.provider_environment({}, ()),
+                 lambda: unsupported.mount_codex_credential(None, None),
+                 lambda: unsupported.remove_codex_credential(None, None, process_stopped=True)):
         with pytest.raises(selection.UnsupportedHostError):
             call()
 

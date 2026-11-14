@@ -3,8 +3,10 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -74,6 +76,17 @@ def execute(env):
 
 def detail(env, result):
     return native._direct_failure_detail(result, env.artifacts)
+
+
+def cleanup_unconfirmed_synthetic_state(env, result):
+    """These injected failures start no process; clean only their recorded synthetic copy."""
+    if os.name == "nt":
+        assert detail(env, result)["failure_code"] == "codex_cli_cleanup_failed"
+        state = Path(env.calls[0]["environment"]["CODEX_HOME"]).resolve(strict=True)
+        assert state.parent == Path(tempfile.gettempdir()).resolve()
+        assert state.name.startswith("agent-runtime-codex-state-")
+        assert (state / "auth.json").read_bytes() == b"SYNTHETIC_CREDENTIAL_NOT_PARSED"
+        shutil.rmtree(state)
 
 
 @pytest.mark.parametrize("events", [
@@ -264,9 +277,11 @@ def test_standard_timeout_partial_bytes_are_retained_without_inferred_exit(tmp_p
 
     env = environment(tmp_path, invoke)
     result, trace = execute(env)
-    assert result.failure.failure_class == "timeout"
+    assert result.failure.failure_class == ("transport" if os.name == "nt" else "timeout")
+    assert trace["adapter_failure"]["failure_class"] == "timeout"
     assert cli_stream_bytes(trace, "stdout") == raw
     assert trace["returncode"] is None and result.input_tokens is None
+    cleanup_unconfirmed_synthetic_state(env, result)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -401,10 +416,13 @@ def test_exception_with_captured_streams_keeps_original_evidence(tmp_path, kind)
 
     env = environment(tmp_path, invoke)
     result, trace = execute(env)
-    assert result.failure.failure_class == ("provider" if kind == "checked_exit" else "unknown")
+    original_class = "provider" if kind == "checked_exit" else "unknown"
+    assert result.failure.failure_class == ("transport" if os.name == "nt" else original_class)
+    assert trace["adapter_failure"]["failure_class"] == original_class
     assert cli_stream_bytes(trace, "stdout") == raw
     assert cli_stream_bytes(trace, "stderr") == b"actual stderr"
     assert result.input_tokens == 12 and not result.outputs
+    cleanup_unconfirmed_synthetic_state(env, result)
 
 
 def test_output_permission_failure_preserves_trace_and_its_owner(tmp_path, monkeypatch):
@@ -457,19 +475,21 @@ def test_late_cancellation_preserves_committed_provider_trace(tmp_path, monkeypa
 def test_real_process_failure_delivers_captured_adapter_result(tmp_path, outcome):
     root = Path(__file__).resolve().parents[1]
     script = f"""
-import json, sys
+import json, sys, os, time
 from pathlib import Path
 sys.path[:0] = [{str(root / 'src')!r}, {str(root / 'tests')!r}]
 import test_agent_runtime_codex_execution_outcomes as case
 raw = case.raw_events([case.message(), case.terminal()])
 child = 'import os,signal,time;os.write(1,' + repr(raw) + ');os.write(2,b"before stop\\\\xff");'
-if {outcome!r} == 'cancelled':
+if {outcome!r} == 'cancelled' and os.name != 'nt':
     child += 'time.sleep(.1);os.kill(os.getppid(),signal.SIGINT);'
 child += 'time.sleep(30)'
 def invocation(fields):
-    return case.codex._default_invoke(argv=[sys.executable,'-I','-B','-c',child],
+    started = time.monotonic()
+    controls = {{'user_cancel_requested':lambda:time.monotonic()-started>.4}} if {outcome!r} == 'cancelled' and os.name == 'nt' else {{}}
+    return case.codex._default_invoke(argv=[sys._base_executable,'-I','-B','-c',child],
         prompt=fields['prompt'],cwd=fields['cwd'],timeout_seconds=1,
-        environment=fields['environment'],launch_guard=fields['launch_guard'])
+        environment=fields['environment'],launch_guard=fields['launch_guard'],**controls)
 env = case.environment(Path.cwd(), invocation)
 result, trace = case.execute(env)
 assert case.cli_stream_bytes(trace,'stdout') == raw

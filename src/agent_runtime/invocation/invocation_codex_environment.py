@@ -1,4 +1,4 @@
-"""Prepare one CLI-owned private state; never interpret or copy credentials."""
+"""Prepare host-selected private authentication state without interpreting its contents."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -25,6 +25,19 @@ class CodexEnvironmentCleanupError(RuntimeError):
         super().__init__(f"Codex private state retained at {state}; inspect it before authentication reuse")
 
 
+class _CodexEnvironment(dict):
+    """Child environment values with private lifecycle metadata outside the mapping."""
+
+    def __init__(self, values, source):
+        super().__init__(values)
+        self._credential_source = source
+        self.process_stop_confirmed = True
+
+    @property
+    def credential_source(self):
+        return self._credential_source
+
+
 @contextmanager
 def prepare_codex_environment(
     *, workspace_root: Path, auth_file: Path | None = None,
@@ -35,12 +48,13 @@ def prepare_codex_environment(
     An explicit auth_file wins; otherwise resolve CODEX_HOME/auth.json, or the
     user's standard .codex/auth.json when CODEX_HOME is unset. No alternate
     source, keychain, login or token parsing is attempted. State must be outside
-    the caller-owned workspace cleanup tree before mounting the reference.
+    the caller-owned workspace cleanup tree before mounting authentication.
 
-    Normal exit removes only the owned link and state. A replaced auth entry is
-    retained in its private directory, even on timeout/cancellation. The caller
-    must keep this context inside Adapter cleanup and outside workspace cleanup.
-    Retention is local temporary recovery, not a durable credential backup.
+    HostPlatform owns POSIX reference retention and Windows private-copy disposal.
+    The trusted Adapter updates process_stop_confirmed from actual invocation
+    evidence; the metadata never becomes a child environment variable. This
+    context stays inside Adapter cleanup and outside workspace cleanup. Retention
+    is local temporary recovery, not a durable credential backup.
     """
     if auth_file is None:
         provider_root = source_environment.get("CODEX_HOME")
@@ -60,22 +74,24 @@ def prepare_codex_environment(
         state.rmdir()  # No credential reference has been installed yet.
         raise ValueError("Codex private state must be outside the workspace cleanup tree")
     reference = state / "auth.json"
+    identity = state.stat()
+    environment = _CodexEnvironment(HOST_PLATFORM.provider_environment(source_environment, _ENVIRONMENT_KEYS), source)
     mounted = False
     try:
-        reference.symlink_to(source)
+        HOST_PLATFORM.mount_codex_credential(source, reference)
         mounted = True
-        environment = HOST_PLATFORM.provider_environment(source_environment, _ENVIRONMENT_KEYS)
         environment["CODEX_HOME"] = str(state)
         yield environment
     finally:
         try:
-            if mounted:
-                if reference.is_symlink() and reference.readlink() == source:
-                    reference.unlink()
-                elif os.path.lexists(reference):
-                    # Do not let an enclosing cleanup erase a refreshed credential.
+            if os.path.lexists(state):
+                current = state.lstat()
+                if state.is_symlink() or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
                     raise CodexEnvironmentCleanupError(state)
-            shutil.rmtree(state)
+                if mounted:
+                    HOST_PLATFORM.remove_codex_credential(source, reference,
+                        process_stopped=environment.process_stop_confirmed)
+                shutil.rmtree(state)
         except OSError as exc:
             raise CodexEnvironmentCleanupError(state) from exc
 

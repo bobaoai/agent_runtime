@@ -674,6 +674,8 @@ RUNTIME_SOURCE_FILE_REGISTRATIONS = (
             "designDoc/agent_runtime_08_agent_execution_adapter_contract.md"),
     _source("invocation", "windows_directory", "preparation",
             "designDoc/agent_runtime_08_agent_execution_adapter_contract.md"),
+    _source("invocation", "windows_credential", "preparation",
+            "designDoc/agent_runtime_08_agent_execution_adapter_contract.md"),
     _source(
         "durability",
         "backend",

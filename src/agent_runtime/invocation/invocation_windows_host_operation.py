@@ -13,6 +13,7 @@ import tempfile
 from typing import Any
 
 from .invocation_windows_directory_preparation import create_private_directory
+from .invocation_windows_credential_preparation import copy_authentication, remove_authentication
 
 
 # Windows locks are mandatory byte-range locks on explicit offsets, not on the
@@ -72,6 +73,12 @@ class WindowsHostPlatform:
             "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
         }
         return {key: value for key, value in source.items() if key.upper() in allowed}
+
+    def mount_codex_credential(self, source, target):
+        copy_authentication(source, target)
+
+    def remove_codex_credential(self, source, target, *, process_stopped):
+        remove_authentication(target, process_stopped=process_stopped)
 
 
 HOST_PLATFORM_IMPLEMENTATION = WindowsHostPlatform

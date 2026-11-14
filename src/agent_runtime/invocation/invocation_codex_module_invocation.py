@@ -68,9 +68,9 @@ from .invocation_result_assembly import (
 )
 from .invocation_cli_logging import captured_cli_streams
 from .invocation_process_execution import (
-    CliProcessError, CliProcessInterrupted, _capture_cli_interrupts, run_cli_process,
+    CliProcessError, CliProcessInterrupted, CliProcessTimeout, _capture_cli_interrupts, run_cli_process,
 )
-from .invocation_codex_environment import prepare_codex_environment
+from .invocation_codex_environment import _CodexEnvironment, prepare_codex_environment
 from .invocation_process_execution import _runtime_python_executable, _runtime_python_read_roots
 from .invocation_local_resource_preparation import (
     LocalResourceError, assert_local_materials_unchanged, parse_local_resources, stage_attempt_materials,
@@ -94,7 +94,8 @@ class CodexCliInvocationResult:
 
     Byte fields contain the observed streams, not a redacted display. A normal
     return can report incomplete capture but cannot thereby authorize output.
-    Capture exceptions retain their own partial streams and stop reason.
+    It is returned only after the invoker confirms owned process cleanup. Capture
+    exceptions retain their partial streams, stop reason and cleanup uncertainty.
     """
 
     returncode: int
@@ -144,6 +145,8 @@ def _default_invoke(
     version = run_cli_process(argv=[argv[0], "--version"], prompt="", cwd=cwd,
         timeout_seconds=min(timeout_seconds, 10), environment=environment,
         max_output_bytes=4096, launch_guard=launch_guard, **cancellation)
+    if isinstance(environment, _CodexEnvironment):
+        environment.process_stop_confirmed = True
     if version.returncode != 0 or not version.stdout.strip():
         raise OSError("Codex CLI version check failed")
     try:
@@ -151,6 +154,8 @@ def _default_invoke(
             argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
             environment=environment, launch_guard=launch_guard, **cancellation,
         )
+        if isinstance(environment, _CodexEnvironment):
+            environment.process_stop_confirmed = True
     except (Exception, CliProcessInterrupted) as exc:
         exc.cli_version = version.stdout.strip()
         raise
@@ -225,14 +230,9 @@ def codex_program_files(codex_bin: str | Path) -> tuple[Path, ...]:
     return tuple(dict.fromkeys((entry, entry.resolve(strict=True))))
 
 
-def codex_auth_directories(auth_reference: Path) -> tuple[Path, ...]:
-    """Directories of the selected authentication file and of its link target.
-
-    auth_reference is the private state entry that points at the selected
-    source; both its target's directory and that directory's resolved form
-    are protected, so a relocated or linked credential stays covered.
-    """
-    source = Path(auth_reference).readlink()
+def codex_auth_directories(auth_source: Path) -> tuple[Path, ...]:
+    """Protect the selected source locator and its resolved directory on every host."""
+    source = Path(auth_source)
     return tuple(dict.fromkeys((source.parent.absolute(), source.resolve().parent)))
 
 
@@ -660,8 +660,9 @@ class _CodexCliExecutorBase:
 
         A self-test requires the kernel's live host validator and actual launch
         guard. Missing hooks or an incompatible injected invoker fail before CLI
-        effects. Credential replacement retains private state and reports cleanup
-        failure; no credentials enter the prompt, Profile or command arguments.
+        effects. Host-specific credential disposal preserves the original source;
+        unsafe state ownership or unconfirmed Windows process cleanup retains
+        private state. Credentials never enter the prompt, Profile or arguments.
 
         Args:
             request: Exact registered request with frozen inputs and either external
@@ -888,7 +889,7 @@ class _CodexCliExecutorBase:
             if self.workspace_execution:
                 stage = "isolation_preparation"
                 state = Path(environment["CODEX_HOME"]).resolve()
-                protected = tuple(dict.fromkeys((host_temp_root, state, *codex_auth_directories(state / "auth.json"))))
+                protected = tuple(dict.fromkeys((host_temp_root, state, *codex_auth_directories(environment.credential_source))))
                 python = _runtime_python_executable()
                 python_roots = _runtime_python_read_roots()
                 permission = codex_permission_profile(
@@ -926,9 +927,28 @@ class _CodexCliExecutorBase:
                 launch_guard = lambda launch: host.guard_self_test_launch(
                     request, launch, adapter=self, artifact_host=self._artifact_host,
                     workspace_root=self._workspace_root, **self._host_resources())
+            resource_guard = launch_guard
+            launch_observed = False
+            def tracked_launch_guard(launch):
+                nonlocal launch_observed
+                known_stopped = not launch_observed or environment.process_stop_confirmed
+                entered = False
+                def create():
+                    nonlocal entered, launch_observed
+                    entered = launch_observed = True
+                    environment.process_stop_confirmed = False
+                    return launch()
+                try:
+                    return resource_guard(create) if resource_guard is not None else create()
+                except BaseException:
+                    if not entered:
+                        environment.process_stop_confirmed = known_stopped
+                    raise
+            launch_guard = tracked_launch_guard
             stage = "provider_invocation"
             command_cleanup_error = None
             try:
+                environment.process_stop_confirmed = False
                 result = self._invoker(argv=argv, prompt=prompt, cwd=cwd,
                                        timeout_seconds=profile.timeout_seconds, environment=environment,
                                        launch_guard=launch_guard, **invocation_controls)
@@ -938,12 +958,18 @@ class _CodexCliExecutorBase:
                 trace["cli_version"] = result.cli_version
                 if type(result.returncode) is not int or type(result.process_output_complete) is not bool:
                     raise TypeError("Codex CLI invoker returned invalid process metadata")
+                environment.process_stop_confirmed = True
+            except BaseException as process_error:
+                if isinstance(process_error, (CliProcessError, CliProcessInterrupted, CliProcessTimeout)):
+                    environment.process_stop_confirmed = process_error.cleanup_error is None
+                raise
             finally:
                 if local_commands is not None:
                     try:
                         local_commands.close()
                     except Exception as exc:
                         command_cleanup_error = exc
+                        environment.process_stop_confirmed = False
                         trace["local_command_cleanup_error"] = {"error_type": type(exc).__name__, "message": str(exc)}
                     finally:
                         trace["local_command_calls"] = local_commands.records

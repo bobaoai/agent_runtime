@@ -46,6 +46,12 @@ class HostPlatform(Protocol):
     def provider_environment(self, source: Mapping[str, str], allowed_keys) -> dict[str, str]:
         """Filter existing allowed keys and host startup variables."""
 
+    def mount_codex_credential(self, source: Path, target: Path) -> None:
+        """Mount this host's selected opaque authentication source."""
+
+    def remove_codex_credential(self, source: Path, target: Path, *, process_stopped: bool) -> None:
+        """Dispose only this invocation's credential reference or copy."""
+
 
 class UnsupportedHostError(RuntimeError):
     """Raised when this host has no correct implementation of an operation."""
@@ -78,6 +84,12 @@ class UnsupportedHostPlatform:
 
     def provider_environment(self, *args, **kwargs):
         raise UnsupportedHostError("Provider environment is unsupported on this host")
+
+    def mount_codex_credential(self, *args, **kwargs):
+        raise UnsupportedHostError("Codex credential mounting is unsupported on this host")
+
+    def remove_codex_credential(self, *args, **kwargs):
+        raise UnsupportedHostError("Codex credential disposal is unsupported on this host")
 
 
 _WINDOWS_PLATFORM = "win32"
