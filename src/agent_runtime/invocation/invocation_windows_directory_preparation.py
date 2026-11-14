@@ -165,7 +165,7 @@ def create_private_directory(*, prefix: str, parent: Path | None = None) -> Path
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).absolute()
     try:
         protect_directory(directory)
-        return directory
+        return directory.resolve(strict=True)
     except BaseException as failure:
         try:
             directory.rmdir()

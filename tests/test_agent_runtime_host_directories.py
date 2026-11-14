@@ -160,3 +160,31 @@ def test_setup_cleanup_failure_retains_only_its_new_empty_directory(tmp_path, mo
     remaining = list(tmp_path.iterdir())
     assert len(remaining) == 1 and list(remaining[0].iterdir()) == []
     remaining[0].rmdir()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows junction")
+def test_codex_state_parent_junction_inside_workspace_is_rejected_before_mount(tmp_path, monkeypatch):
+    from agent_runtime.invocation import invocation_windows_directory_preparation as native
+    from agent_runtime.invocation.invocation_codex_environment import prepare_codex_environment
+    workspace = tmp_path / "workspace"
+    actual_temp = workspace / "temporary"
+    actual_temp.mkdir(parents=True)
+    alias = tmp_path / "temporary_alias"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(alias), str(actual_temp)], check=True, capture_output=True)
+    source = tmp_path / "synthetic_auth.json"
+    source.write_text("synthetic opaque authentication")
+    original = native.tempfile.mkdtemp
+    def through_alias(**kwargs):
+        return original(prefix=kwargs["prefix"], dir=alias)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(native.tempfile, "mkdtemp", through_alias)
+            patch.setattr(Path, "symlink_to", lambda *a, **kw: pytest.fail("credential mount must not start"))
+            with pytest.raises(ValueError, match="cleanup tree"):
+                with prepare_codex_environment(workspace_root=workspace, auth_file=source, source_environment={}):
+                    pytest.fail("private state inside the workspace was accepted")
+        assert list(actual_temp.iterdir()) == []
+        assert source.read_text() == "synthetic opaque authentication"
+    finally:
+        alias.rmdir()
+
