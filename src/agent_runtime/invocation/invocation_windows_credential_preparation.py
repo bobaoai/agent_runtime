@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 
 from .invocation_windows_directory_preparation import (
-    _kernel, _create, _close, _check, _function, _directory_handle,
+    _kernel, _create, _close, _check, _function, _directory_handle, dispose_entry, open_child,
 )
 
 
@@ -29,7 +29,6 @@ _read = _function(_kernel, "ReadFile", [w.HANDLE, w.LPVOID, w.DWORD, c.POINTER(w
 _write = _function(_kernel, "WriteFile", [w.HANDLE, w.LPVOID, w.DWORD, c.POINTER(w.DWORD), w.LPVOID], w.BOOL)
 _flush = _function(_kernel, "FlushFileBuffers", [w.HANDLE], w.BOOL)
 _seek = _function(_kernel, "SetFilePointerEx", [w.HANDLE, c.c_longlong, w.LPVOID, w.DWORD], w.BOOL)
-_dispose = _function(_kernel, "SetFileInformationByHandle", [w.HANDLE, c.c_int, w.LPVOID, w.DWORD], w.BOOL)
 
 
 def _identity(value):
@@ -53,15 +52,11 @@ def _info(handle):
 
 
 @contextmanager
-def _file(path, *, create=False, delete=False):
-    access = 0x10000 | 0x80 if delete else (0xC0000000 if create else 0x80000000)
+def _file(path, *, create=False):
+    access = 0xC0000000 if create else 0x80000000
     handle = _create(str(path), access, 1, None, 1 if create else 3, 0x02200080, None)
     if handle == c.c_void_p(-1).value:
-        error = c.get_last_error()
-        if delete and error in (2, 3):
-            yield None
-            return
-        raise c.WinError(error)
+        raise c.WinError(c.get_last_error())
     try:
         _info(handle)
         yield handle
@@ -135,15 +130,28 @@ def copy_authentication(source: Path, target: Path) -> None:
             raise OSError("Codex authentication copy readback differs")
 
 
-def remove_authentication(target: Path, *, process_stopped: bool) -> None:
-    """Remove the opened ordinary copy only after the caller confirms process stop."""
+def remove_authentication(root, *, process_stopped: bool) -> None:
+    """Remove the ordinary single-link auth.json copy inside a held private root.
+
+    root is the caller's identity-verified directory handle. The entry is opened
+    relative to it without following reparse points, so no path is resolved again.
+    Process stop must be confirmed first. A missing entry is accepted; a directory,
+    reparse point, extra hard link or refused disposal raises OSError and retains it.
+    """
     if process_stopped is not True:
         raise OSError("Codex process stop is unconfirmed; private authentication retained")
-    with _file(Path(target).absolute(), delete=True) as handle:
-        if handle is None:
+    try:
+        handle = open_child(root, "auth.json", directory=False)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 2:
             return
-        delete = w.BOOL(True)
-        _check(_dispose(handle, 4, c.byref(delete), c.sizeof(delete)))
+        raise
+    try:
+        if _info(handle).links != 1:
+            raise OSError("Codex authentication copy has another link; private state retained")
+        dispose_entry(handle)
+    finally:
+        _check(_close(handle))
 
 
 __all__: list[str] = []

@@ -108,6 +108,29 @@ def test_state_inside_workspace_cleanup_tree_is_rejected_before_linking(tmp_path
     assert credential.read_text() == "SYNTHETIC_PRIVATE_CREDENTIAL"
 
 
+def test_identity_failure_removes_new_empty_state_before_mounting(tmp_path, credential, monkeypatch):
+    original = private.HOST_PLATFORM.create_private_directory
+    created = []
+
+    def create(**kwargs):
+        state = original(**kwargs)
+        created.append(Path(state))
+        return state
+
+    def refuse(directory):
+        raise OSError("synthetic identity refusal")
+
+    monkeypatch.setattr(private.HOST_PLATFORM, "create_private_directory", create)
+    monkeypatch.setattr(private.HOST_PLATFORM, "private_directory_identity", refuse)
+    monkeypatch.setattr(private.HOST_PLATFORM, "mount_codex_credential", lambda *args: pytest.fail("mounted without identity"))
+    with pytest.raises(OSError, match="synthetic identity refusal"):
+        with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=credential,
+                                               source_environment={}):
+            pytest.fail("state yielded without identity")
+    assert len(created) == 1 and not created[0].exists()
+    assert credential.read_text() == "SYNTHETIC_PRIVATE_CREDENTIAL"
+
+
 @pytest.mark.parametrize("replacement", ["file", "other_link", "directory"])
 @pytest.mark.skipif(os.name == "nt", reason="POSIX reference retention; Windows private-copy cases are tested separately")
 def test_replaced_auth_survives_outer_workspace_cleanup(tmp_path, credential, replacement):

@@ -1,4 +1,4 @@
-"""Native Windows directory access control for Runtime-owned private state."""
+"""Native Windows directory access control and handle-bound disposal for Runtime-owned private state."""
 
 from __future__ import annotations
 
@@ -6,11 +6,34 @@ from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
+import struct
 import tempfile
 
 
 class _AttributeTag(c.Structure):
     _fields_ = [("attributes", w.DWORD), ("tag", w.DWORD)]
+
+
+class _FileId(c.Structure):
+    _fields_ = [("volume", c.c_ulonglong), ("identifier", c.c_ubyte * 16)]
+
+
+class _Standard(c.Structure):
+    _fields_ = [("allocation", c.c_longlong), ("size", c.c_longlong), ("links", w.DWORD),
+                ("delete_pending", w.BOOLEAN), ("directory", w.BOOLEAN)]
+
+
+class _UnicodeString(c.Structure):
+    _fields_ = [("length", w.USHORT), ("maximum", w.USHORT), ("buffer", w.LPVOID)]
+
+
+class _ObjectAttributes(c.Structure):
+    _fields_ = [("length", w.ULONG), ("root", w.HANDLE), ("name", c.POINTER(_UnicodeString)),
+                ("attributes", w.ULONG), ("security", w.LPVOID), ("quality", w.LPVOID)]
+
+
+class _IoStatus(c.Structure):
+    _fields_ = [("status", w.LPVOID), ("information", c.c_size_t)]
 
 
 class _AclHeader(c.Structure):
@@ -24,7 +47,11 @@ class _AceHeader(c.Structure):
 
 _kernel = c.WinDLL("kernel32", use_last_error=True)
 _security = c.WinDLL("advapi32", use_last_error=True)
+_ntdll = c.WinDLL("ntdll")
 _FULL_CONTROL = 0x1F01FF
+_DELETE, _LIST, _READ_ATTRIBUTES, _SYNCHRONIZE = 0x10000, 0x1, 0x80, 0x100000
+_DIRECTORY, _REPARSE = 0x10, 0x400
+_MAX_DEPTH = 32
 
 
 def _function(library, name, args, result):
@@ -58,6 +85,11 @@ _get = _function(_security, "GetSecurityInfo",
 _control = _function(_security, "GetSecurityDescriptorControl",
     [w.LPVOID, c.POINTER(w.WORD), c.POINTER(w.DWORD)], w.BOOL)
 _ace = _function(_security, "GetAce", [w.LPVOID, w.DWORD, c.POINTER(w.LPVOID)], w.BOOL)
+_set_file = _function(_kernel, "SetFileInformationByHandle", [w.HANDLE, c.c_int, w.LPVOID, w.DWORD], w.BOOL)
+_open_relative = _function(_ntdll, "NtCreateFile",
+    [c.POINTER(w.HANDLE), w.DWORD, c.POINTER(_ObjectAttributes), c.POINTER(_IoStatus), w.LPVOID,
+     w.ULONG, w.ULONG, w.ULONG, w.ULONG, w.LPVOID, w.ULONG], c.c_long)
+_status_error = _function(_ntdll, "RtlNtStatusToDosError", [c.c_long], w.ULONG)
 
 
 def _check(value):
@@ -172,6 +204,148 @@ def create_private_directory(*, prefix: str, parent: Path | None = None) -> Path
         except OSError as cleanup:
             raise OSError("Runtime private directory setup failed and its empty directory was retained") from cleanup
         raise
+
+
+def _attributes(handle):
+    value = _AttributeTag()
+    _check(_info(handle, 9, c.byref(value), c.sizeof(value)))
+    return value.attributes
+
+
+def _identity(handle):
+    value = _FileId()
+    _check(_info(handle, 18, c.byref(value), c.sizeof(value)))
+    return value.volume, bytes(value.identifier)
+
+
+def directory_identity(path: Path):
+    """Return the volume and file identifier of one ordinary, non-reparse directory."""
+    with _directory_handle(path) as handle:
+        return _identity(handle)
+
+
+def verify_entry(handle, *, directory: bool, identity=None) -> None:
+    """Confirm a held object is still an ordinary single-link entry of the expected kind."""
+    attributes = _attributes(handle)
+    if attributes & _REPARSE or bool(attributes & _DIRECTORY) != directory:
+        raise OSError("Runtime private state entry is not an ordinary owned entry; cleanup retained it")
+    if identity is not None and _identity(handle) != identity:
+        raise OSError("Runtime private directory was replaced; cleanup retained it")
+    if not directory:
+        standard = _Standard()
+        _check(_info(handle, 1, c.byref(standard), c.sizeof(standard)))
+        if standard.links != 1:
+            raise OSError("Runtime private state file has another link; cleanup retained it")
+
+
+@contextmanager
+def held_private_directory(path: Path, identity):
+    """Hold the allocated directory object itself; yield None when its path no longer exists.
+
+    The final component is opened without following a reparse point, others cannot
+    rename, delete or write-open it while held, and its identity must equal the one
+    taken at allocation. Callers then use only handle-relative operations, so a later
+    path replacement or in-place reparse point never redirects disposal.
+    """
+    handle = _create(str(Path(path).absolute()), _DELETE | _LIST | _READ_ATTRIBUTES | _SYNCHRONIZE,
+                     1, None, 3, 0x02200000, None)
+    if handle == c.c_void_p(-1).value:
+        error = c.get_last_error()
+        if error in (2, 3):
+            yield None
+            return
+        raise c.WinError(error)
+    try:
+        verify_entry(handle, directory=True, identity=identity)
+        yield handle
+    finally:
+        _check(_close(handle))
+
+
+def open_child(parent, name: str, *, directory: bool):
+    """Open one direct child relative to a held directory handle without following reparse points.
+
+    No path is resolved again: the lookup starts at the held directory object, and a
+    held directory that has since become a reparse point refuses the lookup.
+    """
+    encoded = name.encode("utf-16-le", "surrogatepass")
+    if (not name or name in {".", ".."} or any(mark in name for mark in "\\/:\0")
+            or len(encoded) > 65532):
+        raise OSError("Runtime private state entry is not a direct child name")
+    buffer = c.create_string_buffer(encoded + b"\0\0")
+    text = _UnicodeString(len(encoded), len(encoded) + 2, c.cast(buffer, w.LPVOID))
+    attributes = _ObjectAttributes(c.sizeof(_ObjectAttributes), parent, c.pointer(text), 0x40, None, None)
+    handle, status = w.HANDLE(), _IoStatus()
+    access = _DELETE | _READ_ATTRIBUTES | _SYNCHRONIZE | (_LIST if directory else 0)
+    options = 0x200020 | (0x1 if directory else 0x40)
+    result = _open_relative(c.byref(handle), access, c.byref(attributes), c.byref(status),
+                            None, 0, 1, 1, options, None, 0)
+    if result:
+        if handle.value:
+            _close(handle)
+        raise c.WinError(_status_error(result))
+    return handle.value
+
+
+def dispose_entry(handle) -> None:
+    """Mark the held object for deletion; read-only entries are refused, never forced."""
+    flags = w.DWORD(0x3)
+    if _set_file(handle, 21, c.byref(flags), c.sizeof(flags)):
+        return
+    error = c.get_last_error()
+    if error not in (1, 50, 87):
+        raise c.WinError(error)
+    delete = w.BOOLEAN(True)
+    _check(_set_file(handle, 4, c.byref(delete), c.sizeof(delete)))
+
+
+def _entries(handle):
+    buffer = c.create_string_buffer(65536)
+    entries, kind = [], 15
+    while _info(handle, kind, buffer, len(buffer)):
+        kind, offset = 14, 0
+        while True:
+            following, = struct.unpack_from("<L", buffer, offset)
+            attributes, length = struct.unpack_from("<LL", buffer, offset + 56)
+            name = buffer[offset + 68:offset + 68 + length].decode("utf-16-le", "surrogatepass")
+            if name not in {".", ".."}:
+                entries.append((name, attributes))
+            if not following:
+                break
+            offset += following
+    error = c.get_last_error()
+    if error != 18:
+        raise c.WinError(error)
+    return entries
+
+
+def _remove_contents(handle, depth):
+    if depth > _MAX_DEPTH:
+        raise OSError("Runtime private state is nested too deeply; cleanup retained it")
+    for name, attributes in _entries(handle):
+        if attributes & _REPARSE:
+            raise OSError("Runtime private state contains a reparse entry; cleanup retained it")
+        directory = bool(attributes & _DIRECTORY)
+        child = open_child(handle, name, directory=directory)
+        try:
+            verify_entry(child, directory=directory)
+            if directory:
+                _remove_contents(child, depth + 1)
+                verify_entry(child, directory=True)
+            dispose_entry(child)
+        finally:
+            _check(_close(child))
+
+
+def remove_held_directory(handle, identity) -> None:
+    """Remove a held directory and its ordinary contents through handles only.
+
+    Reparse, multiply linked, read-only or concurrently added entries raise
+    OSError and leave the remaining state in place.
+    """
+    _remove_contents(handle, 0)
+    verify_entry(handle, directory=True, identity=identity)
+    dispose_entry(handle)
 
 
 __all__: list[str] = []

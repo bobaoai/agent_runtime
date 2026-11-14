@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import os
 from pathlib import Path
-import shutil
 from typing import Iterator, Mapping
 
 from .invocation_host_platform_selection import HOST_PLATFORM
@@ -50,11 +48,12 @@ def prepare_codex_environment(
     source, keychain, login or token parsing is attempted. State must be outside
     the caller-owned workspace cleanup tree before mounting authentication.
 
-    HostPlatform owns POSIX reference retention and Windows private-copy disposal.
-    The trusted Adapter updates process_stop_confirmed from actual invocation
-    evidence; the metadata never becomes a child environment variable. This
-    context stays inside Adapter cleanup and outside workspace cleanup. Retention
-    is local temporary recovery, not a durable credential backup.
+    HostPlatform owns POSIX reference retention and Windows private-copy disposal,
+    bound to the state directory identity taken at allocation. The trusted Adapter
+    updates process_stop_confirmed from actual invocation evidence; the metadata
+    never becomes a child environment variable. This context stays inside Adapter
+    cleanup and outside workspace cleanup. Retention is local temporary recovery,
+    not a durable credential backup.
     """
     if auth_file is None:
         provider_root = source_environment.get("CODEX_HOME")
@@ -74,7 +73,11 @@ def prepare_codex_environment(
         state.rmdir()  # No credential reference has been installed yet.
         raise ValueError("Codex private state must be outside the workspace cleanup tree")
     reference = state / "auth.json"
-    identity = state.stat()
+    try:
+        identity = HOST_PLATFORM.private_directory_identity(state)
+    except BaseException:
+        state.rmdir()  # Still empty: no credential has been mounted.
+        raise
     environment = _CodexEnvironment(HOST_PLATFORM.provider_environment(source_environment, _ENVIRONMENT_KEYS), source)
     mounted = False
     try:
@@ -84,14 +87,8 @@ def prepare_codex_environment(
         yield environment
     finally:
         try:
-            if os.path.lexists(state):
-                current = state.lstat()
-                if state.is_symlink() or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
-                    raise CodexEnvironmentCleanupError(state)
-                if mounted:
-                    HOST_PLATFORM.remove_codex_credential(source, reference,
-                        process_stopped=environment.process_stop_confirmed)
-                shutil.rmtree(state)
+            HOST_PLATFORM.remove_codex_state(source, state, identity, mounted=mounted,
+                                             process_stopped=environment.process_stop_confirmed)
         except OSError as exc:
             raise CodexEnvironmentCleanupError(state) from exc
 

@@ -12,7 +12,9 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-from .invocation_windows_directory_preparation import create_private_directory
+from .invocation_windows_directory_preparation import (
+    create_private_directory, directory_identity, held_private_directory, remove_held_directory,
+)
 from .invocation_windows_credential_preparation import copy_authentication, remove_authentication
 
 
@@ -74,11 +76,22 @@ class WindowsHostPlatform:
         }
         return {key: value for key, value in source.items() if key.upper() in allowed}
 
+    def private_directory_identity(self, directory):
+        return directory_identity(directory)
+
     def mount_codex_credential(self, source, target):
         copy_authentication(source, target)
 
-    def remove_codex_credential(self, source, target, *, process_stopped):
-        remove_authentication(target, process_stopped=process_stopped)
+    def remove_codex_state(self, source, state, identity, *, mounted, process_stopped):
+        """Dispose the copy and owned state through one held, identity-verified root handle.
+
+        An unmounted partial copy is owned private state and follows the same rules.
+        """
+        with held_private_directory(state, identity) as root:
+            if root is None:
+                return
+            remove_authentication(root, process_stopped=process_stopped)
+            remove_held_directory(root, identity)
 
 
 HOST_PLATFORM_IMPLEMENTATION = WindowsHostPlatform

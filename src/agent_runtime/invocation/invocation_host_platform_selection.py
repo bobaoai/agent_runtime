@@ -46,11 +46,21 @@ class HostPlatform(Protocol):
     def provider_environment(self, source: Mapping[str, str], allowed_keys) -> dict[str, str]:
         """Filter existing allowed keys and host startup variables."""
 
+    def private_directory_identity(self, directory: Path) -> Any:
+        """Identity of a newly allocated private directory, compared again before disposal."""
+
     def mount_codex_credential(self, source: Path, target: Path) -> None:
         """Mount this host's selected opaque authentication source."""
 
-    def remove_codex_credential(self, source: Path, target: Path, *, process_stopped: bool) -> None:
-        """Dispose only this invocation's credential reference or copy."""
+    def remove_codex_state(self, source: Path, state: Path, identity: Any, *,
+                           mounted: bool, process_stopped: bool) -> None:
+        """Dispose this invocation's credential reference or copy, then its owned state.
+
+        Disposal is bound to the directory that still has ``identity``. When the
+        state was replaced, or ownership or safe disposal cannot be confirmed, raise
+        ``OSError`` and leave the remaining state in place. A state path that no
+        longer exists has nothing left to dispose.
+        """
 
 
 class UnsupportedHostError(RuntimeError):
@@ -85,10 +95,13 @@ class UnsupportedHostPlatform:
     def provider_environment(self, *args, **kwargs):
         raise UnsupportedHostError("Provider environment is unsupported on this host")
 
+    def private_directory_identity(self, *args, **kwargs):
+        raise UnsupportedHostError("Private directory identity is unsupported on this host")
+
     def mount_codex_credential(self, *args, **kwargs):
         raise UnsupportedHostError("Codex credential mounting is unsupported on this host")
 
-    def remove_codex_credential(self, *args, **kwargs):
+    def remove_codex_state(self, *args, **kwargs):
         raise UnsupportedHostError("Codex credential disposal is unsupported on this host")
 
 

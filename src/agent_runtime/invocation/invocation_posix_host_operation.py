@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any
 
@@ -44,14 +45,27 @@ class PosixHostPlatform:
     def provider_environment(self, source, allowed_keys):
         return {key: value for key, value in source.items() if key in allowed_keys}
 
+    def private_directory_identity(self, directory):
+        current = directory.stat()
+        return current.st_dev, current.st_ino
+
     def mount_codex_credential(self, source, target):
         target.symlink_to(source)
 
-    def remove_codex_credential(self, source, target, *, process_stopped):
-        if target.is_symlink() and target.readlink() == source:
-            target.unlink()
-        elif os.path.lexists(target):
-            raise OSError("Codex authentication reference was replaced; private state retained")
+    def remove_codex_state(self, source, state, identity, *, mounted, process_stopped):
+        """Keep the existing reference contract; a replaced reference or state is retained."""
+        if not os.path.lexists(state):
+            return
+        current = state.lstat()
+        if state.is_symlink() or (current.st_dev, current.st_ino) != identity:
+            raise OSError("Codex private state was replaced; private state retained")
+        if mounted:
+            target = state / "auth.json"
+            if target.is_symlink() and target.readlink() == source:
+                target.unlink()
+            elif os.path.lexists(target):
+                raise OSError("Codex authentication reference was replaced; private state retained")
+        shutil.rmtree(state)
 
 
 HOST_PLATFORM_IMPLEMENTATION = PosixHostPlatform

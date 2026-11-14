@@ -95,8 +95,9 @@ def test_unsupported_host_refuses_new_operations():
     for call in (lambda: unsupported.create_private_directory(prefix="x"),
                  unsupported.protected_read_roots, unsupported.credential_locations,
                  lambda: unsupported.provider_environment({}, ()),
+                 lambda: unsupported.private_directory_identity(None),
                  lambda: unsupported.mount_codex_credential(None, None),
-                 lambda: unsupported.remove_codex_credential(None, None, process_stopped=True)):
+                 lambda: unsupported.remove_codex_state(None, None, None, mounted=True, process_stopped=True)):
         with pytest.raises(selection.UnsupportedHostError):
             call()
 
@@ -143,6 +144,30 @@ def test_posix_environment_and_short_directory_contract_without_native_posix(mon
     assert host.create_private_directory(prefix="short-", short_path=True) == tmp_path.resolve()
     assert calls == [{"prefix": "short-", "dir": "/tmp"}]
     assert host.provider_environment({"HOME":"chosen","SECRET":"excluded"}, {"HOME"}) == {"HOME":"chosen"}
+
+
+def test_posix_state_disposal_keeps_identity_contract_without_native_posix(monkeypatch, tmp_path):
+    """Reference cases need POSIX symlinks; the identity and tree rules run on every host."""
+    import importlib.util
+    from types import SimpleNamespace
+    path = Path(selection.__file__).with_name("invocation_posix_host_operation.py")
+    monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace())
+    spec = importlib.util.spec_from_file_location("posix_host_disposal_probe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    host = module.PosixHostPlatform()
+    state, other = tmp_path / "state", tmp_path / "other"
+    (state / "nested").mkdir(parents=True)
+    (state / "nested" / "synthetic").write_text("owned")
+    other.mkdir()
+    identity = host.private_directory_identity(state)
+    with pytest.raises(OSError, match="replaced"):
+        host.remove_codex_state(None, state, host.private_directory_identity(other), mounted=False,
+                                process_stopped=True)
+    assert (state / "nested" / "synthetic").read_text() == "owned"
+    host.remove_codex_state(None, state, identity, mounted=False, process_stopped=True)
+    assert not state.exists() and other.is_dir()
+    host.remove_codex_state(None, state, identity, mounted=True, process_stopped=True)
 
 
 
