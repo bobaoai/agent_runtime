@@ -105,6 +105,18 @@ def test_self_test_runs_without_pg_or_product_authorization(environment):
 
 
 @pytest.mark.fake_run
+def test_test_run_usage_reports_ordinary_input_beside_the_cache_inclusive_total(environment):
+    environment[4]["result"] = {"usage": {"input_tokens": 2, "output_tokens": 3, "cache_read_input_tokens": 11,
+                                          "cache_creation_input_tokens": 13}}
+    record = invoke(environment)
+    assert record["status"] == "completed", record["failure_detail"]
+    expected = {"input_tokens": 26, "ordinary_input_tokens": 2, "output_tokens": 3, "cache_read_tokens": 11,
+                "cache_creation_tokens": 13}
+    assert record["usage"] == expected
+    assert record["execution_trace"]["attempts"][0]["usage"] == expected
+
+
+@pytest.mark.fake_run
 def test_new_model_is_new_call_not_a_saved_binding(environment):
     root, _, calls, *_ = environment
     before = _files(root)

@@ -998,15 +998,53 @@ def test_unknown_usage_remains_unknown(tmp_path):
 
 
 @pytest.mark.fake_run
-def test_valid_usage_includes_reported_cache_counts(tmp_path):
+@pytest.mark.parametrize("reported, expected", [
+    # Claude's input_tokens is ordinary input; Runtime input_tokens is the cache-inclusive total.
+    ({"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13},
+     (26, 2, 11, 13, 5)),
+    ({"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 11}, (None, 2, 11, None, 5)),
+    ({"input_tokens": 2, "output_tokens": 5}, (None, 2, None, None, 5)),
+    ({"output_tokens": 5, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13}, (None, None, 11, 13, 5)),
+    ({"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+     (0, 0, 0, 0, 0)),
+], ids=["all_known", "cache_creation_missing", "caches_missing", "ordinary_missing", "zeros"])
+def test_valid_usage_keeps_ordinary_input_beside_the_cache_inclusive_total(tmp_path, reported, expected):
     def events(call):
         yield _init()
-        yield _result(usage={"input_tokens":2, "output_tokens":5,
-                             "cache_read_input_tokens":11, "cache_creation_input_tokens":13})
+        yield _result(usage=reported)
     run, cell = _run(_environment(tmp_path), tmp_path, events)
     _assert_completed_provider_run(run, cell)
     usage = run.attempts[0].usage
-    assert (usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_creation_tokens) == (26, 5, 11, 13)
+    assert (usage.input_tokens, usage.ordinary_input_tokens, usage.cache_read_tokens,
+            usage.cache_creation_tokens, usage.output_tokens) == expected
+
+
+@pytest.mark.fake_run
+@pytest.mark.parametrize("ordinary", [True, -1, "2", 1.5])
+def test_invalid_ordinary_input_is_unknown_and_fails_the_usage_check(tmp_path, ordinary):
+    def events(call):
+        yield _init()
+        yield _result(usage={"input_tokens": ordinary, "output_tokens": 5,
+                             "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13})
+    run, _ = _run(_environment(tmp_path), tmp_path, events)
+    attempt = run.attempts[0]
+    assert attempt.failure_class == "schema" and not run.outputs
+    assert (attempt.usage.input_tokens, attempt.usage.ordinary_input_tokens) == (None, None)
+    assert (attempt.usage.cache_read_tokens, attempt.usage.cache_creation_tokens) == (11, 13)
+
+
+@pytest.mark.fake_run
+def test_failed_attempt_keeps_the_reported_input_breakdown(tmp_path):
+    def events(call):
+        yield _init()
+        yield _result(usage={"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": 11,
+                             "cache_creation_input_tokens": 13},
+                      api_error_status=429, is_error=True, subtype="error_during_execution")
+    run, _ = _run(_environment(tmp_path), tmp_path, events)
+    attempt = run.attempts[0]
+    assert attempt.status == "failed" and attempt.failure_class == "rate_limit"
+    assert (attempt.usage.input_tokens, attempt.usage.ordinary_input_tokens, attempt.usage.cache_read_tokens,
+            attempt.usage.cache_creation_tokens) == (26, 2, 11, 13)
 
 
 @pytest.mark.parametrize("value", ["--other-option", "model with spaces", "x\nsecret", "", None, 1])

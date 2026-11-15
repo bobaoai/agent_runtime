@@ -624,10 +624,12 @@ class ClaudeAdapter:
                     invalid = True
                     value = None
                 values.append(value)
-            incoming, outgoing, read, created = values
-            total = incoming + read + created if all(value is not None for value in (incoming, read, created)) else None
-            return {"input_tokens": total, "output_tokens": outgoing,
-                    "cache_read_tokens": read, "cache_creation_tokens": created}, invalid
+            # Claude reports ordinary input apart from the two cache counts. The Runtime total includes
+            # cache, so it is known only when all three are; ordinary input is kept as reported either way.
+            ordinary, outgoing, read, created = values
+            total = ordinary + read + created if all(value is not None for value in (ordinary, read, created)) else None
+            return {"input_tokens": total, "output_tokens": outgoing, "cache_read_tokens": read,
+                    "cache_creation_tokens": created, "ordinary_input_tokens": ordinary}, invalid
 
         def fail(failure_class, failure_code, message, *, retry="retry_denied", cause=None, terminal_status="failed"):
             trace["adapter_failure"] = {"failure_class": failure_class, "failure_code": failure_code,

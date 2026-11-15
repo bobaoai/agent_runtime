@@ -629,7 +629,9 @@ Invocation 首先保留实际收到的 stdout、stderr 与公开 Provider 事件
 保留原解释，不新增并行日志存储。
 
 未知的内部退出码、权限原因、时间和工具结果保持未知。用量按 Provider 口径归一：input_tokens
-包含缓存输入总量，cache_read_tokens 和 cache_creation_tokens 是可空子集，不再次累加。未提供
+包含缓存输入总量，cache_read_tokens 和 cache_creation_tokens 是可空子集，不再次累加。Provider
+单独报告的普通（非缓存）输入记为 ordinary_input_tokens；未报告时保持未知，不由总量减缓存推算。
+执行记录、汇总与检查视图分别给出输入总量、普通输入、缓存读取和缓存创建，输出用量单列。未提供
 的用量保持未知，不填零或估算。日志接收中断、截断或保存失败明确记录，不能把缺口写成完整日志。
 
 超时、取消和输出解析失败也保存已经取得的日志。受保护内容仅供有相应读取资格的调用者使用；

@@ -169,6 +169,8 @@ def test_business_values_and_nonfatal_item_error_do_not_change_technical_success
     assert result.terminal_status == "completed" and len(env.calls) == 1
     assert json.loads(env.host.staged["result"]) == {"value": value}
     assert result.input_tokens == 12 and result.cache_read_tokens == 4 and result.cache_creation_tokens == 2
+    # Codex reports no ordinary input; it is never derived as total minus cache (12 - 4 - 2).
+    assert result.ordinary_input_tokens is None
     assert trace["provider_terminal"]["type"] == "turn.completed"
 
 
@@ -208,7 +210,8 @@ def test_missing_usage_stays_unknown_and_alias_conflict_is_reported(tmp_path):
     env = environment(tmp_path, lambda _: process([message(), {"type": "turn.completed"}]))
     result, _ = execute(env)
     assert result.terminal_status == "completed"
-    assert (result.input_tokens, result.output_tokens, result.cache_read_tokens, result.cache_creation_tokens) == (None,) * 4
+    assert (result.input_tokens, result.output_tokens, result.cache_read_tokens, result.cache_creation_tokens,
+            result.ordinary_input_tokens) == (None,) * 5
     parsed = codex._parse_codex_stream(raw_events([message(), terminal(cache_read_tokens=99)]))
     assert parsed["usage"]["cache_read_tokens"] is None
     assert parsed["usage_issues"] == ["invalid_usage:cache_read_tokens"]
