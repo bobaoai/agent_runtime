@@ -303,10 +303,11 @@ def test_scratch_parent_replacement_cannot_create_an_external_directory(tmp_path
         assert response["failure"] is not None
 
 
-@pytest.mark.real_run
+@pytest.mark.fake_run
 @pytest.mark.parametrize("failure_kind", ["cleanup_error", "timeout", "interrupted", "cleanup_reason_only", "closed_interrupted"])
 @MACOS_COMMAND_EXTENSION
 def test_command_cleanup_failure_invalidates_completion_and_keeps_evidence(tmp_path, monkeypatch, failure_kind):
+    """Named substitute: run_cli_process raises a constructed process fault; the native session is real."""
     from agent_runtime.invocation import invocation_local_command_execution as implementation
     from agent_runtime.invocation.invocation_process_execution import CliProcessError, CliProcessTimeout, CliProcessInterrupted
     env = session_fixture(tmp_path, [command("broken", "print('not launched by this fault double')")])
@@ -411,9 +412,10 @@ def test_resource_close_cancels_inflight_and_prevents_new_process(tmp_path):
             session.validate_completion()
 
 
-@pytest.mark.real_run
+@pytest.mark.fake_run
 @MACOS_COMMAND_EXTENSION
 def test_session_close_before_process_creation_prevents_launch(tmp_path, monkeypatch):
+    """Named substitute: a run_cli_process double orders creation with close; the native session is real."""
     from agent_runtime.invocation import invocation_local_command_execution as implementation
     env = session_fixture(tmp_path, [command("ok", "print('must not run')")])
     session = env.session
@@ -454,9 +456,10 @@ def test_session_close_before_process_creation_prevents_launch(tmp_path, monkeyp
         session.close()
 
 
-@pytest.mark.real_run
+@pytest.mark.fake_run
 @MACOS_COMMAND_EXTENSION
 def test_session_close_orders_after_creation_without_locking_command_runtime(tmp_path, monkeypatch):
+    """Named substitute: a run_cli_process double returns a process stand-in; the native session is real."""
     from agent_runtime.invocation import invocation_local_command_execution as implementation
     env = session_fixture(tmp_path, [command("ok", "print('process double')")])
     session = env.session

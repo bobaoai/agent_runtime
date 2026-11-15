@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -159,25 +160,43 @@ def _is_exactly(command, declared):
     return _tokens(command) == _tokens(declared)
 
 
-def _runs_program(command, invocation):
-    """Whether a recorded shell command runs `invocation` as a command of its own.
+_SHELLS = {"pwsh", "pwsh.exe", "powershell", "powershell.exe", "bash", "bash.exe", "sh", "zsh"}
 
-    Codex records the shell wrapper (for example pwsh -Command "..." or bash -lc '...'); its script
-    is split at command separators, and one segment must begin with the invocation's tokens. An
-    echo or other command that merely mentions the invocation does not qualify.
+
+def _shell_words(text):
+    """Quote-aware words (a quoted path with spaces stays one word), unquoted and case-folded."""
+    return [word.strip("'\"").casefold() for word in shlex.split(str(text), posix=False)]
+
+
+def _is_standalone_invocation(command, invocation):
+    """Whether a recorded command runs exactly `invocation` and nothing else.
+
+    Accepted shapes: the invocation itself (optionally after PowerShell's call operator `&`), or a
+    single shell wrapper (pwsh/powershell/bash/sh with only dash options, then -Command, -c or -lc)
+    whose whole script is that invocation. A script that chains, conditions, quotes or echoes the
+    invocation is not accepted; this is a bounded shape check, not a shell interpreter.
     """
-    text = str(command).replace("\\\\", "\\")
-    for wrapper in (" -Command ", " -lc ", " -c "):
-        if wrapper in text:
-            text = text.split(wrapper, 1)[1]
-            break
-    wanted = _tokens(invocation)
-    for segment in re.split(r"&&|\|\||[;\n|]", text):
-        tokens = _tokens(segment)
-        if tokens[:1] == ["&"]:  # PowerShell call operator.
-            tokens = tokens[1:]
-        if tokens[:len(wanted)] == wanted:
-            return True
+    text = str(command).replace("\\\\", "\\").strip()
+    wanted = _shell_words(invocation)
+
+    def alone(script):
+        try:
+            words = _shell_words(script.strip().strip("'\"").strip())
+        except ValueError:  # Unbalanced quotes: not a recognizable standalone invocation.
+            return False
+        return words in (wanted, ["&", *wanted])
+
+    if alone(text):
+        return True
+    for flag in (" -Command ", " -lc ", " -c "):
+        if flag in text:
+            prefix, script = text.split(flag, 1)
+            try:
+                program = _shell_words(prefix)
+            except ValueError:
+                return False
+            return (bool(program) and re.split(r"[\\/]", program[0])[-1] in _SHELLS
+                    and all(word.startswith("-") for word in program[1:]) and alone(script))
     return False
 
 
@@ -211,9 +230,9 @@ print(body.decode("utf-8", "replace"))
 def _verified_readbacks(record, saved_bytes, invocation):
     """Completed runs of the declared reader invocation, after the fixture MCP call, that hashed the saved file.
 
-    The test-owned readback.py prints the SHA-256 of the bytes it read; the command must run that
-    declared invocation itself (not echo or mention it) and its output must carry the digest of
-    the final numbers.json.
+    The test-owned readback.py prints the SHA-256 of the bytes it read; the command must be that
+    declared invocation on its own (not chained, conditional, echoed or quoted) and its output
+    must carry the digest of the final numbers.json.
     """
     calls = _calls(record)
     fetched = next((index for index, call in enumerate(calls) if str(call.get("tool_name", "")).endswith("fixture_numbers")
@@ -227,7 +246,7 @@ def _verified_readbacks(record, saved_bytes, invocation):
         response = call.get("response") or {}
         if (call.get("tool_name") == "command_execution" and call.get("status") == "completed"
                 and response.get("exit_code") == 0
-                and _runs_program((call.get("request") or {}).get("command", ""), invocation)
+                and _is_standalone_invocation((call.get("request") or {}).get("command", ""), invocation)
                 and digest in str(response.get("aggregated_output", ""))):
             readbacks.append(call)
     return readbacks
@@ -663,7 +682,8 @@ def test_c5_codex_mcp_data_chain_with_shell(monkeypatch):
     interpreter = str(Path(sys.executable))
     root = _module_root(base, "Call the MCP tool fixture_numbers once. Save its two numbers to numbers.json in the "
                         "current directory as {\"first\": <first>, \"second\": <second>}. Then read numbers.json back by "
-                        f"running exactly: {interpreter} readback.py numbers.json\nUse the numbers it prints to create "
+                        "running this exact command on its own, as a separate shell command with nothing else in it: "
+                        f"{interpreter} readback.py numbers.json\nUse the numbers it prints to create "
                         "summary.json containing {\"sum\": <first + second>}. Return 'sum=<value>' as the summary.\n",
                         tool_policy=("edit", "mcp__fixture", "read", "shell"),
                         attempt_workspace_policy="explicit_project_read_write", network_policy="provider_managed")
@@ -753,13 +773,25 @@ def test_c5_oracle_requires_the_readers_hash_of_the_saved_file_after_the_fixture
     fetched = {"tool_name": "fixture_numbers", "status": "completed", "request": {},
                "response": {"first": 1234, "second": 5678}}
     invocation = r"C:\env\Scripts\python.exe readback.py numbers.json"
-    wrapped = r'"C:\pwsh\pwsh.exe" -NoProfile -Command "Set-Content numbers.json $data; C:\\env\\Scripts\\python.exe readback.py numbers.json"'
+    # The recorded shape of the live Codex run: a pwsh wrapper (quoted path with a space, doubled
+    # backslashes) whose whole script is the reader invocation.
+    wrapped = (r'"C:\\Program Files\\Codex\\pwsh.exe" -NoProfile -Command '
+               r'"C:\\env\\Scripts\\python.exe readback.py numbers.json"')
     reader = _command(wrapped, digest + "\n" + saved.decode())
     assert len(_verified_readbacks(_synthetic([fetched, reader]), saved, invocation)) == 1
-    assert len(_verified_readbacks(_synthetic([fetched, _command(invocation, digest)]), saved, invocation)) == 1
+    for accepted in (invocation, f"& {invocation}", f"/bin/bash -lc '{invocation}'"):
+        assert len(_verified_readbacks(_synthetic([fetched, _command(accepted, digest)]), saved, invocation)) == 1, accepted
     rejected = {
         "echo mentioning the file and numbers": [fetched, _command('echo "numbers.json 1234 5678"', "numbers.json 1234 5678")],
         "echo of the reader with the expected digest": [fetched, _command(f"echo {invocation}", digest)],
+        "reader skipped by a failed && condition": [fetched, _command(
+            f'cmd /c exit 1 && {invocation}; Write-Output "{digest}"', digest)],
+        "reader only quoted in Write-Output text": [fetched, _command(
+            f'Write-Output "example; {invocation}"; Write-Output "{digest}"', digest)],
+        "reader chained after the save inside the wrapper": [fetched, _command(
+            r'"C:\pwsh\pwsh.exe" -NoProfile -Command "Set-Content numbers.json $data; ' + invocation + '"', digest)],
+        "reader inside a wrapper that is not a shell": [fetched, _command(f'Write-Output x -Command "{invocation}"', digest)],
+        "reader with extra arguments": [fetched, _command(invocation + " extra.json", digest)],
         "hash of other bytes": [fetched, _command(invocation, "READBACK sha256=" + "0" * 64)],
         "reader before the fixture call": [reader, fetched],
         "reader failed": [fetched, _command(invocation, digest, exit_code=1)],
