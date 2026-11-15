@@ -2157,15 +2157,18 @@ Create one fresh example folder, register its definition and write its task.
 **Returns**
 
 The manifest also saved as run.json: run_directory, host_root,
-workflow_id, input/resources/project paths, command_permits, the
-equivalent agent-runtime-test-run argv and PowerShell line, the check
-command, and the expectations the check uses.
+workflow_id, version, registered (the exact local readback's Workflow
+and Module release refs and hashes), input/resources/project paths,
+command_permits, the equivalent agent-runtime-test-run argv and
+PowerShell line (pinned with --version and --expected-module-id), the
+check command, and the expectations the check uses.
 **Raises**
 
 - `ValueError`: Unknown pattern or transport.
 - `ModuleNotFoundError`: mcp_data without the mcp package for its fixture.
 - `FileExistsError`: The generated run folder already exists.
-- `RuntimeError`: The code_change project did not start in its failing state.
+- `RuntimeError`: The readback differs from the registered definition, or
+  the code_change project did not start in its failing state.
 **Effects**
 
 Writes the run folder; registers the definition under host/ with the
@@ -2210,9 +2213,10 @@ check.json are saved in the run folder.
   own types (for example a missing CLI or an unsupported option).
 **Effects**
 
-Starts the selected CLI once through Runtime's ordinary Test Run.
-The Attempt folder stays under host/.runtime/attempt_workspaces;
-Runtime never deletes the project folder.
+Starts the selected CLI once through Runtime's ordinary Test Run,
+pinned to the registered version and expected Module. The Attempt
+folder stays under RUN_FOLDER/attempts; Runtime never deletes the
+project folder.
 
 ## check_pattern_example
 
@@ -2238,9 +2242,13 @@ Check one example run against actual effects, never the model's self-report.
 pattern, transport, run_directory, status (the record's technical
 status), passed (all checks passed), checks (name, passed, detail),
 artifacts (paths to inspect) and attempt_workspace (the retained
-Attempt folder row). Evidence: file bytes on disk, the record's
-Inspection tool-call log, an independent host rerun of the code check
-and the MCP fixture's audit of what it actually returned.
+Attempt folder row). Evidence: the executed Workflow and Module
+identity equal to the registered readback, file bytes on disk (only
+the allowed file changed, nothing added; complete saved MCP result),
+the record's Inspection tool-call log, an independent host rerun of the
+code check and the MCP fixture's audit of what it returned for exactly
+this task's arguments. The final output must agree with these facts
+(artifact names and locations, changed files, command, checker line).
 **Effects**
 
 Reads the run folder, re-runs check_pricing.py for code_change and

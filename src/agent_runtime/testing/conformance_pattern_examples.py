@@ -338,20 +338,24 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
             values copied into the printed agent-runtime-test-run command.
     Returns:
         The manifest also saved as run.json: run_directory, host_root,
-        workflow_id, input/resources/project paths, command_permits, the
-        equivalent agent-runtime-test-run argv and PowerShell line, the check
-        command, and the expectations the check uses.
+        workflow_id, version, registered (the exact local readback's Workflow
+        and Module release refs and hashes), input/resources/project paths,
+        command_permits, the equivalent agent-runtime-test-run argv and
+        PowerShell line (pinned with --version and --expected-module-id), the
+        check command, and the expectations the check uses.
     Raises:
         ValueError: Unknown pattern or transport.
         ModuleNotFoundError: mcp_data without the mcp package for its fixture.
         FileExistsError: The generated run folder already exists.
-        RuntimeError: The code_change project did not start in its failing state.
+        RuntimeError: The readback differs from the registered definition, or
+            the code_change project did not start in its failing state.
     Effects:
         Writes the run folder; registers the definition under host/ with the
         public register_runtime_module_plugin; writes host/.runtime/config.json
         with attempt_workspace_root RUN_FOLDER/attempts (short Windows paths)
         and, for mcp_data, the one MCP connection. Never starts a model.
     """
+    from ..registry.registry_local_persistence import load_runtime_registration
     from ..registry.registry_plugin_registration import RuntimeModulePlugin, register_runtime_module_plugin
     from ..registry.registry_release_registration import RuntimeReleaseRegistry
 
@@ -372,9 +376,18 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
     register_runtime_module_plugin(RuntimeReleaseRegistry(), RuntimeModulePlugin(
         "example_" + pattern, EXAMPLE_VERSION, workflow.origin_bundle), root=host)
     module_id = module_id_for(pattern)
+    # Exact readback: the run is pinned to this version and the check compares the executed identity with it.
+    saved = load_runtime_registration(host, "workflow", module_id, EXAMPLE_VERSION)
+    (node,) = saved.release.nodes
+    module = saved.registry.get_module(node.module_release_ref, node.module_release_sha256)
+    registered = {"workflow_release_ref": saved.release.release_ref, "workflow_release_sha256": saved.release.release_sha256,
+                  "module_release_ref": module.release_ref, "module_release_sha256": module.release_sha256}
+    if module.module_id != module_id or registered["workflow_release_sha256"] != workflow.workflow_release.release_sha256:
+        raise RuntimeError(f"registered example differs from its readback: {registered}")
     manifest = {"schema_version": "runtime_pattern_example_v1", "pattern": pattern, "transport": transport,
                 "nonce": nonce, "run_directory": str(run_directory), "host_root": str(host),
-                "workflow_id": module_id, "version": EXAMPLE_VERSION, "input_path": str(run_directory / "input.json"),
+                "workflow_id": module_id, "version": EXAMPLE_VERSION, "registered": registered,
+                "input_path": str(run_directory / "input.json"),
                 "resources_path": None, "project_directory": None, "command_permits": [], "expected": {}}
     if pattern == "structured_output":
         quantities = {sku: 1 + secrets.randbelow(9) for sku in ("A-100", "B-220", "C-310")}
@@ -420,7 +433,7 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
     _write_json(host / ".runtime" / "config.json", config)
     _write_json(run_directory / "input.json", payload)
     argv = ["agent-runtime-test-run", "--root", str(host), "--workflow", module_id, "--version", EXAMPLE_VERSION,
-            "--input", manifest["input_path"], "--transport", transport]
+            "--expected-module-id", module_id, "--input", manifest["input_path"], "--transport", transport]
     for flag, value in (("--resources", manifest["resources_path"]), ("--project-directory", manifest["project_directory"]),
                         ("--cli-path", cli_path), ("--model", model_id), ("--effort", reasoning_profile),
                         ("--run-timeout-seconds", run_timeout_seconds)):
@@ -455,9 +468,10 @@ def run_pattern_example(root: Path, pattern: str, transport: str, *, cli_path=No
         Exception: Preparation and run_local_workflow_test errors keep their
             own types (for example a missing CLI or an unsupported option).
     Effects:
-        Starts the selected CLI once through Runtime's ordinary Test Run.
-        The Attempt folder stays under host/.runtime/attempt_workspaces;
-        Runtime never deletes the project folder.
+        Starts the selected CLI once through Runtime's ordinary Test Run,
+        pinned to the registered version and expected Module. The Attempt
+        folder stays under RUN_FOLDER/attempts; Runtime never deletes the
+        project folder.
     """
     from .conformance_local_test_run import run_local_workflow_test
 
@@ -467,7 +481,7 @@ def run_pattern_example(root: Path, pattern: str, transport: str, *, cli_path=No
     project = manifest["project_directory"]
     record = run_local_workflow_test(
         Path(manifest["host_root"]), manifest["workflow_id"], version=EXAMPLE_VERSION,
-        input_payload=_read_json(Path(manifest["input_path"])), transport_kind=transport, model_id=model_id,
+        expected_module_id=manifest["workflow_id"], input_payload=_read_json(Path(manifest["input_path"])), transport_kind=transport, model_id=model_id,
         reasoning_profile=reasoning_profile, run_timeout_seconds=run_timeout_seconds, cli_path=cli_path,
         resources_path=None if manifest["resources_path"] is None else Path(manifest["resources_path"]),
         project_directory=None if project is None else Path(project),
@@ -531,6 +545,15 @@ def _command_results(calls, marker: str) -> list[int]:
             and marker not in _text(call.get("request")) and marker in _text(call.get("response"))]
 
 
+def _names_file(value, folder: Path, expected: str) -> bool:
+    """Whether a returned path names folder/expected (relative to folder, or absolute)."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    candidate = Path(value.strip())
+    candidate = candidate if candidate.is_absolute() else folder / candidate
+    return os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(os.path.abspath(folder / expected))
+
+
 def _attempt_row(record):
     rows = (record or {}).get("attempt_workspaces") or []
     return rows[-1] if rows else {}
@@ -575,6 +598,8 @@ def _check_file_review(checks, manifest, record, calls, output):
     checks.add("review_has_findings", len(bullets) >= 1, f"{len(bullets)} bullet lines")
     readbacks = _readbacks(calls, file_name=payload["review_file"], marker=code) if code else []
     checks.add("review_read_back_in_log", readbacks, f"read steps showing the saved fact: {readbacks}")
+    checks.add("output_review_file", isinstance(output.get("review_file"), str)
+               and Path(output["review_file"].strip()).name == payload["review_file"], output.get("review_file"))
     checks.add("output_release_code", output.get("release_code") == code, output.get("release_code"))
     checks.add("output_readback_first_line", str(output.get("readback_first_line", "")).strip() == first,
                output.get("readback_first_line"))
@@ -592,15 +617,24 @@ def _check_code_change(checks, manifest, record, calls, output):
     current = _project_hashes(project)
     changed = sorted(name for name, digest in initial_files.items() if current.get(name) != digest)
     checks.add("only_pricing_changed", changed == ["pricing.py"], f"changed: {changed}")
+    # The task allows editing pricing.py only; __pycache__ (bytecode) is the one ignored generated folder.
     added = sorted(set(current) - set(initial_files))
+    checks.add("no_files_added", not added, f"added: {added}")
     rerun = _host_check(project)
     nonce = manifest["nonce"]
     marker = f"CHECK PASSED nonce={nonce} pricing_sha256={current.get('pricing.py')}"
     checks.add("host_rerun_passes", rerun["returncode"] == 0 and rerun["last_line"] == marker, rerun)
     results = _command_results(calls, marker)
     checks.add("model_ran_check_on_final_code", results, f"shell calls with the final pass line: {results}")
-    checks.add("output_passed", output.get("passed") is True and str(output.get("check_result_line", "")).startswith(
-        "CHECK PASSED"), output.get("check_result_line"))
+    command = _read_json(Path(manifest["input_path"]))["check_command"]
+    changed_files = output.get("changed_files")
+    checks.add("output_changed_files", isinstance(changed_files, list) and bool(changed_files)
+               and all(_names_file(entry, project, "pricing.py") for entry in changed_files), changed_files)
+    checks.add("output_check_command", str(output.get("check_command", "")).strip() == command,
+               f"got {output.get('check_command')!r}, expected {command!r}")
+    checks.add("output_check_result", output.get("passed") is True
+               and str(output.get("check_result_line", "")).strip() == marker,
+               f"got {output.get('check_result_line')!r}, observed {marker!r}")
     return {"project_directory": str(project), "added_files": added, "host_rerun": rerun}
 
 
@@ -628,9 +662,13 @@ def _load_json_file(path: Path):
 def _check_mcp_data(checks, manifest, record, calls, output):
     payload = _read_json(Path(manifest["input_path"]))
     project = Path(manifest["project_directory"])
-    audit = [row for row in _audit_calls(Path(manifest["expected"]["audit_path"]))
-             if (row.get("arguments") or {}).get("request_tag") == payload["request_tag"]]
-    checks.add("fixture_received_tools_call", audit, f"{len(audit)} audited calls with this request_tag")
+    requested = {"warehouse": payload["warehouse"], "request_tag": payload["request_tag"]}
+    received = _audit_calls(Path(manifest["expected"]["audit_path"]))
+    # Every audited call the fixture answered for exactly this task's arguments; a CLI may legitimately retry.
+    audit = [row for row in received if row.get("arguments") == requested
+             and all((row.get("result") or {}).get(key) == value for key, value in requested.items())]
+    checks.add("fixture_received_tools_call", audit,
+               f"{len(audit)} audited calls with this task's arguments; {len(received) - len(audit)} with other arguments")
     data = _load_json_file(project / payload["data_file"])
     saved_id = data.get("response_id") if isinstance(data, dict) else None
     # Compare with the audited response the saved file names; otherwise with the last one received.
@@ -641,9 +679,8 @@ def _check_mcp_data(checks, manifest, record, calls, output):
            if str(call.get("tool_name", "")).split("__")[-1] == MCP_TOOL and _succeeded(call)
            and response_id and response_id in _text(call.get("response"))]
     checks.add("mcp_call_in_log", mcp, f"log calls returning the audited response: {mcp}")
-    saved = isinstance(data, dict) and all(data.get(key) == result.get(key)
-                                           for key in ("response_id", "warehouse", "items")) and bool(result)
-    checks.add("data_file_matches_fixture_response", saved, "saved file compared with the audited result")
+    checks.add("data_file_matches_fixture_response", bool(result) and data == result,
+               "the saved JSON must equal the complete audited result")
     readbacks = _readbacks(calls, file_name=payload["data_file"], marker=response_id,
                            after=mcp[0] if mcp else -1) if response_id else []
     checks.add("data_file_read_back_in_log", readbacks, f"read steps showing the saved response_id: {readbacks}")
@@ -657,6 +694,9 @@ def _check_mcp_data(checks, manifest, record, calls, output):
     checks.add("output_matches_fixture", bool(result) and all(output.get(key) == expected[key]
                                                               for key in ("response_id", "total_units", "sku_count")),
                {key: output.get(key) for key in ("response_id", "total_units", "sku_count")})
+    checks.add("output_artifact_paths", _names_file(output.get("data_file"), project, payload["data_file"])
+               and _names_file(output.get("summary_file"), project, payload["summary_file"]),
+               {key: output.get(key) for key in ("data_file", "summary_file")})
     return {"project_directory": str(project), "audit": manifest["expected"]["audit_path"]}
 
 
@@ -676,9 +716,13 @@ def check_pattern_example(run_directory: Path, record: dict | None = None) -> di
         pattern, transport, run_directory, status (the record's technical
         status), passed (all checks passed), checks (name, passed, detail),
         artifacts (paths to inspect) and attempt_workspace (the retained
-        Attempt folder row). Evidence: file bytes on disk, the record's
-        Inspection tool-call log, an independent host rerun of the code check
-        and the MCP fixture's audit of what it actually returned.
+        Attempt folder row). Evidence: the executed Workflow and Module
+        identity equal to the registered readback, file bytes on disk (only
+        the allowed file changed, nothing added; complete saved MCP result),
+        the record's Inspection tool-call log, an independent host rerun of the
+        code check and the MCP fixture's audit of what it returned for exactly
+        this task's arguments. The final output must agree with these facts
+        (artifact names and locations, changed files, command, checker line).
     Effects:
         Reads the run folder, re-runs check_pricing.py for code_change and
         writes check.json. Changes no other file and starts no model.
@@ -693,6 +737,9 @@ def check_pattern_example(run_directory: Path, record: dict | None = None) -> di
     output = record.get("output") if isinstance(record.get("output"), dict) else {}
     checks.add("execution_completed", record.get("status") == "completed",
                record.get("failure_detail") or record.get("status"))
+    executed = {key: record.get(key) for key in manifest["registered"]}
+    checks.add("executed_the_registered_definition", executed == manifest["registered"],
+               f"executed {executed}, registered readback {manifest['registered']}")
     row = _attempt_row(record)
     checks.add("attempt_folder_retained", row.get("archive_path") and Path(row["archive_path"]).is_file(),
                row.get("workspace_path"))

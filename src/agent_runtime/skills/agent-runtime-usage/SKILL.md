@@ -40,7 +40,8 @@ MCP 连接），以及样例或自己任务的实际运行证据。注册和执�
    不接受逐条命令许可）被如实处理，没有为了通过而换 Provider、删除工具或开放整个 Shell。
 4. **宿主环境先由样例验证。** 在新宿主或新 Provider 上，对应类别的随包样例给出 `check.json` 结论：通过表示文件效果、
    执行日志（以及 MCP 样例的 fixture 审计）实际成立；未通过时保留真实失败与运行文件夹，作为环境缺口交给负责人。
-5. **自己的任务得到可核对的结果。** 使用普通 Test Run 执行后，交付执行状态、输出、Attempt 文件夹、实际文件效果
+5. **自己的任务得到可核对的结果。** Test Run 执行的正是注册并回读的那个定义：记录中的 Workflow 与 Module 身份
+   和回读结果一致，因此结果能证明所选 preset 与任务定义得到验证。交付执行状态、输出、Attempt 文件夹、实际文件效果
    和所需的语义核对；模型的自我陈述不被当作文件已写、命令已运行或 MCP 已调用的证据。
 
 ## 3. Boundaries
@@ -99,12 +100,16 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 - 本次调用组装：transport、模型、effort 与时限的取值及来源层；`--resources`、`--project-directory`、`--command-permit`
   和 `root/.runtime/config.json` 中 `mcp_servers.<transport>.<name>` 的实际值（凭据只写环境变量名）。
 - 样例运行时：运行文件夹路径、`check.json` 的 `passed` 与未通过项、`record.json` 中的状态。
-- 自己任务运行时：注册返回的 Workflow ID、版本与 hash，Test Run 的状态、输出、`attempt_workspaces` 和语义核对结果。
+- 自己任务运行时：注册回读的 Workflow ID、版本与 release hash；Test Run 记录中的 `workflow_release_ref`、
+  `workflow_release_sha256`、`module_release_ref`、`module_release_sha256` 及二者是否一致；Test Run 的状态、输出、
+  `attempt_workspaces` 和语义核对结果。
 
 ### 4.3 Completion Contract
 
 满足以下全部条件才算完成：类别与 preset 有依据；要求值来自代码；调用组装与所选 Provider 的实际能力一致；
-需要验证环境时对应样例的 `check.json` 为 `passed: true`；自己任务的 Test Run 结果连同文件效果与语义核对一起报告。
+需要验证环境时对应样例的 `check.json` 为 `passed: true`；自己任务的 Test Run 记录中的 Workflow 与 Module 身份及 hash
+等于注册回读的结果，且结果连同文件效果与语义核对一起报告。身份不一致时，本次结果不作为所选定义的证据：
+报告两组身份，按回读的版本重新执行，或由调用者明确选择另一已注册对象并记录该选择及其回读。
 
 部分完成时如实交付：例如样例因 CLI 未登录、Git Bash 缺失、Codex 无法进入受保护目录而失败，保留运行文件夹、
 `record.json` 的失败信息和 `check.json`，交宿主环境负责人；任务属于不支持的组合时，保留 Runtime 返回的
@@ -171,14 +176,17 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
    再用 `Module.to_workflow(module.export(module_version="v1")).export()` 得到定义闭包（`origin_bundle`）。
    随包样例 `build_pattern_workflow` 是同一组合的可读实例。注册与准确回读交给 `agent-runtime-registration`
    （CLI 的 bundle 注册，或 Python 宿主的 `register_runtime_module_plugin(..., root=host_root)`）；内容变化时
-   注册新版本，不覆盖旧版本。
-2. 每次调用：
+   注册新版本，不覆盖旧版本。记下回读返回的 Workflow ID、版本和 release hash，以及其中 Module 的 ID 与 hash。
+2. 每次调用都用回读得到的 Workflow ID 和版本，并用 `--expected-module-id` 指定其中的 Module；不省略 `--version`，
+   因为省略时加载的是该 root 最近注册的定义，可能不是本次回读的那个：
 
    ```powershell
-   agent-runtime-test-run --root $HostRoot --workflow my_module --input input.json --transport claude_cli `
-     --project-directory "D:\work\my project" --command-permit "python -m pytest:*"
+   agent-runtime-test-run --root $HostRoot --workflow my_module --version v1 --expected-module-id my_module `
+     --input input.json --transport claude_cli --project-directory "D:\work\my project" --command-permit "python -m pytest:*"
    ```
 
+   执行后核对记录中的 `workflow_release_ref`、`workflow_release_sha256`、`module_release_ref` 和
+   `module_release_sha256` 与回读结果一致；不一致时按 §4.3 处理。随包样例的 `run` 也固定版本 `v1` 并做同样的核对。
    `file_review` 用 `--resources resources.json` 提供材料；`code_change` 与 `mcp_data` 用 `--project-directory`；
    Claude 需要运行命令时用可重复的 `--command-permit`，Codex 省略；Codex 增加 `--model` 与 `--effort`。
    长期选择写入 `root/.runtime/execution_parameters/workspace.json` 或 `workflows/<workflow_id>.json`。
@@ -187,7 +195,8 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
    `env`/`headers` 中的 `${VAR}` 并列入 `environment_keys`；Codex 用 `env_vars`、`bearer_token_env_var` 或
    `env_http_headers`），Module 使用 `module_requirements_preset("mcp_data", mcp_connections=("<name>",))`。Runtime
    只传递声明的连接，不读取凭据值、不代管登录；在 CLI 账号层面托管、无法写成连接配置的连接器不经此路径传递。
-4. 读取结果：`status` 是技术完成，`output` 是任务结论，`attempt_workspaces` 给出留档文件夹，文件效果到磁盘核对。
+4. 读取结果：先确认执行身份与回读一致，再看 `status`（技术完成）、`output`（任务结论）和 `attempt_workspaces`
+   （留档文件夹），文件效果到磁盘核对。
 
 ### 5.5 Provider 差异
 

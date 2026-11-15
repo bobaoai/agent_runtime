@@ -150,6 +150,9 @@ def test_prepare_creates_a_fresh_folder_per_run_under_a_root_with_spaces(tmp_pat
         assert payload["order_id"] == manifest["expected"]["order_id"] and payload["order_id"] in payload["note"]
         argv = manifest["test_run_argv"]
         assert argv[:2] == ["agent-runtime-test-run", "--root"] and argv[argv.index("--version") + 1] == "v1"
+        assert argv[argv.index("--expected-module-id") + 1] == "example_structured_output"
+        assert manifest["registered"]["workflow_release_ref"] == saved.release.release_ref
+        assert manifest["registered"]["workflow_release_sha256"] == saved.release.release_sha256
         assert "'" + manifest["host_root"] + "'" in manifest["powershell"]  # Quoted: the path has spaces.
     assert first["nonce"] != second["nonce"]
 
@@ -246,9 +249,11 @@ def _attempt(folder):
             "sealed": True, "seal_skipped_reason": None}
 
 
-def _record(folder, calls, output, status="completed"):
+def _record(folder, calls, output, status="completed", **identity):
+    """A synthetic record that executed the folder's registered definition unless identity overrides it."""
+    registered = json.loads((folder / "run.json").read_text(encoding="utf-8"))["registered"]
     return {"status": status, "output": output, "attempt_workspaces": [_attempt(folder)],
-            "execution_log": {"attempts": [{"tool_calls": calls}]}}
+            "execution_log": {"attempts": [{"tool_calls": calls}]}, **registered, **identity}
 
 
 def _codex_command(command, output, exit_code=0):
@@ -279,6 +284,9 @@ def test_structured_output_check_compares_semantics_with_the_generated_input(tmp
     result = examples.check_pattern_example(folder, _record(folder, [], wrong))
     assert _failed(result) == {"output_total_quantity", "output_urgent"}
     assert json.loads((folder / "check.json").read_text(encoding="utf-8")) == result
+    # The right output from another registered version is not evidence for this definition.
+    other = examples.check_pattern_example(folder, _record(folder, [], good, workflow_release_sha256="0" * 64))
+    assert _failed(other) == {"executed_the_registered_definition"}
 
 
 @pytest.mark.deterministic
@@ -328,6 +336,8 @@ def test_file_review_check_requires_the_written_file_and_a_logged_read_back(tmp_
     assert _failed(examples.check_pattern_example(folder, _record(folder, [write], output))) == {"review_read_back_in_log"}
     readback["response"]["aggregated_output"] = body
     assert examples.check_pattern_example(folder, _record(folder, [write, readback], output))["passed"]
+    wrong_name = examples.check_pattern_example(folder, _record(folder, [write, readback], {**output, "review_file": "x.md"}))
+    assert _failed(wrong_name) == {"output_review_file"}
     # A stale review from another run does not carry this run's material-only fact.
     _write_review(folder, "RC-000000")
     stale = examples.check_pattern_example(folder, _record(folder, [write, readback], output))
@@ -338,18 +348,35 @@ def test_file_review_check_requires_the_written_file_and_a_logged_read_back(tmp_
 def test_code_change_check_uses_the_host_rerun_and_the_final_codes_command_result(tmp_path):
     manifest = examples.prepare_pattern_example(_root(tmp_path), "code_change", "codex_cli")
     folder, project = Path(manifest["run_directory"]), Path(manifest["project_directory"])
-    output = {"changed_files": ["pricing.py"], "check_command": "x", "check_result_line": "CHECK PASSED", "passed": True}
-    claimed = examples.check_pattern_example(folder, _record(folder, [], output))
-    assert {"only_pricing_changed", "host_rerun_passes", "model_ran_check_on_final_code"} <= _failed(claimed)
+    command = json.loads(Path(manifest["input_path"]).read_text())["check_command"]
+    claimed_output = {"changed_files": ["pricing.py"], "check_command": command, "check_result_line": "CHECK PASSED",
+                      "passed": True}
+    claimed = examples.check_pattern_example(folder, _record(folder, [], claimed_output))
+    assert {"only_pricing_changed", "host_rerun_passes", "model_ran_check_on_final_code",
+            "output_check_result"} <= _failed(claimed)
     pricing = project / "pricing.py"
     pricing.write_bytes(pricing.read_bytes().replace(b"unit_price_cents + quantity", b"unit_price_cents * quantity"))
     marker = (f"CHECK PASSED nonce={manifest['nonce']} "
               f"pricing_sha256={hashlib.sha256(pricing.read_bytes()).hexdigest()}")
+    output = {**claimed_output, "check_result_line": marker}
     echoed = _codex_command(f'Write-Output "{marker}"', marker + "\r\n")
     assert _failed(examples.check_pattern_example(folder, _record(folder, [echoed], output))) == {
         "model_ran_check_on_final_code"}
-    ran = _codex_command(json.loads(Path(manifest["input_path"]).read_text())["check_command"], marker + "\r\n")
+    ran = _codex_command(command, marker + "\r\n")
     assert examples.check_pattern_example(folder, _record(folder, [ran], output))["passed"]
+    absolute = {**output, "changed_files": [str(pricing), "./pricing.py"]}
+    assert examples.check_pattern_example(folder, _record(folder, [ran], absolute))["passed"]
+    # Final output must state the actual change, the task's command and the observed checker line.
+    for field, value, failed in (("changed_files", ["not_pricing.py"], "output_changed_files"),
+                                 ("changed_files", [], "output_changed_files"),
+                                 ("check_command", "python check_pricing.py", "output_check_command"),
+                                 ("check_result_line", "CHECK PASSED invented", "output_check_result"),
+                                 ("passed", False, "output_check_result")):
+        result = examples.check_pattern_example(folder, _record(folder, [ran], {**output, field: value}))
+        assert _failed(result) == {failed}, (field, value)
+    (project / "unexpected.txt").write_text("not allowed\n", encoding="utf-8")
+    assert _failed(examples.check_pattern_example(folder, _record(folder, [ran], output))) == {"no_files_added"}
+    (project / "unexpected.txt").unlink()
     (project / "check_pricing.py").write_text("print('CHECK PASSED')\n", encoding="utf-8")
     assert "only_pricing_changed" in _failed(examples.check_pattern_example(folder, _record(folder, [ran], output)))
 
@@ -373,21 +400,37 @@ def _save_mcp_files(project, payload, result):
 @pytest.mark.deterministic
 def test_mcp_data_check_requires_the_fixture_audit_saved_bytes_and_ordered_read_back(tmp_path, monkeypatch):
     manifest, payload, folder, project = _mcp_setup(tmp_path, "codex_cli", monkeypatch)
-    result = fixture.stock_snapshot(payload["warehouse"], payload["request_tag"])
+    audit_path = Path(manifest["expected"]["audit_path"])
+    requested = {"warehouse": payload["warehouse"], "request_tag": payload["request_tag"]}
+    result = fixture.stock_snapshot(**requested)
     data, summary = _save_mcp_files(project, payload, result)
     output = {**{key: summary[key] for key in ("response_id", "total_units", "sku_count")},
               "data_file": payload["data_file"], "summary_file": payload["summary_file"]}
-    mcp = {"tool_name": "get_stock_snapshot", "status": "completed", "request": dict(payload), "response": result}
+    mcp = {"tool_name": "get_stock_snapshot", "status": "completed", "request": dict(requested), "response": result}
     readback = _codex_command(f"Get-Content {payload['data_file']}", data)
     # Without the fixture's own audit, an invented result is not evidence of an MCP call.
     fabricated = examples.check_pattern_example(folder, _record(folder, [mcp, readback], output))
     assert {"fixture_received_tools_call", "mcp_call_in_log"} <= _failed(fabricated)
-    fixture.append_audit(Path(manifest["expected"]["audit_path"]), tool=fixture.TOOL_NAME,
-                         arguments={"warehouse": payload["warehouse"], "request_tag": payload["request_tag"]},
-                         result=result)
+    # A real call for another warehouse with the right request_tag is not this task's data.
+    fixture.append_audit(audit_path, tool=fixture.TOOL_NAME, arguments={**requested, "warehouse": "wrong warehouse"},
+                         result={**result, "warehouse": "wrong warehouse"})
+    assert "fixture_received_tools_call" in _failed(
+        examples.check_pattern_example(folder, _record(folder, [mcp, readback], output)))
+    fixture.append_audit(audit_path, tool=fixture.TOOL_NAME, arguments=requested, result=result)
     assert examples.check_pattern_example(folder, _record(folder, [mcp, readback], output))["passed"]
+    absolute = {**output, "data_file": str(project / payload["data_file"])}
+    assert examples.check_pattern_example(folder, _record(folder, [mcp, readback], absolute))["passed"]
     assert _failed(examples.check_pattern_example(folder, _record(folder, [readback, mcp], output))) == {
         "data_file_read_back_in_log"}
+    for field, value in (("data_file", "elsewhere/stock_snapshot.json"), ("summary_file", "summary.json"),
+                         ("data_file", None)):
+        result = examples.check_pattern_example(folder, _record(folder, [mcp, readback], {**output, field: value}))
+        assert _failed(result) == {"output_artifact_paths"}, (field, value)
+    partial = {key: value for key, value in result.items() if key not in ("request_tag", "source")}
+    (project / payload["data_file"]).write_text(json.dumps(partial), encoding="utf-8")
+    assert _failed(examples.check_pattern_example(folder, _record(folder, [mcp, readback], output))) == {
+        "data_file_matches_fixture_response"}
+    (project / payload["data_file"]).write_text(data, encoding="utf-8")
     (project / payload["summary_file"]).write_text(json.dumps({**summary, "total_units": 1}), encoding="utf-8")
     assert _failed(examples.check_pattern_example(folder, _record(folder, [mcp, readback], output))) == {
         "summary_file_derived"}

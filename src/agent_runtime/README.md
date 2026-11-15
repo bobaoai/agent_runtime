@@ -80,8 +80,8 @@ Runtime 不逐次审批、拦截或重执行 CLI 内部的工具调用，也不�
 | --- | --- | --- | --- |
 | `structured_output` 纯文本／结构化输出 | `tool_free`、`inline`、工具 `()`、workspace `none`、network `denied` | `--input` | 输出字段与本次生成的输入一致；没有任务工具调用 |
 | `file_review` 文件审核 | `agent`、工具 `edit, read, search, shell`、`own_draft_read_write`、`provider_managed`（与 `ModuleReviewer` 的固定能力相同） | `--resources`（`material_root` 加带 sha256 的 `material_files`）；需要运行检查时 Claude 加 `--command-permit` | scratch 中的审核文件含只出现在材料里的事实；日志中有对该文件的读回 |
-| `code_change` 代码开发并运行命令 | `agent`、工具 `edit, read, search, shell`、`explicit_project_read_write`、`provider_managed` | `--project-directory`（调用者的 checkout／worktree）；Claude 用 `--command-permit` 允许检查命令 | 只改了目标文件；宿主独立复跑检查通过；日志中模型对最终代码运行了检查 |
-| `mcp_data` 已有 MCP／网关取数、落盘、读回 | `agent`、工具 `edit, read, shell` 与每个声明连接的 `mcp__<name>`、`explicit_project_read_write`、`provider_managed` | 宿主在 `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>` 配好连接；输出目录用 `--project-directory` | fixture 自己审计到真实 `tools/call`；保存的数据与它返回的一致；日志中有读回；派生文件正确 |
+| `code_change` 代码开发并运行命令 | `agent`、工具 `edit, read, search, shell`、`explicit_project_read_write`、`provider_managed` | `--project-directory`（调用者的 checkout／worktree）；Claude 用 `--command-permit` 允许检查命令 | 只改了目标文件、没有新增文件；宿主独立复跑检查通过；日志中模型对最终代码运行了检查；返回的改动文件、命令与检查结果行和实际一致 |
+| `mcp_data` 已有 MCP／网关取数、落盘、读回 | `agent`、工具 `edit, read, shell` 与每个声明连接的 `mcp__<name>`、`explicit_project_read_write`、`provider_managed` | 宿主在 `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>` 配好连接；输出目录用 `--project-directory` | fixture 自己审计到参数与任务一致的真实 `tools/call`；保存的 JSON 与它返回的完整结果一致；日志中有读回；派生文件正确；返回的文件名指向项目目录中的这两个文件 |
 
 运行要求来自代码中的预设，不另抄一份配置。`module_requirements_preset(preset_id, *, mcp_connections=(), max_attempts=1)`
 返回普通 `ModuleExecutionRequirements`，作为 `execution_requirements` 明确传给 `Module`（或
@@ -129,7 +129,8 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern mcp_d
 # Codex：同样四条，改为 --transport codex_cli 并显式给出 --model <model> --effort <effort>
 ```
 
-每次运行在 `$Root` 下新建 `<pattern>-<claude|codex>-<UTC 时间>-<hex>` 文件夹，不复用、不覆盖已有内容：
+每次运行在 `$Root` 下新建 `<pattern>-<claude|codex>-<UTC 时间>-<hex>` 文件夹，不复用、不覆盖已有内容，
+注册后准确回读，再以 `--version v1` 和 `--expected-module-id` 运行，并核对执行的 Workflow 与 Module 身份等于回读：
 `host\`（本次 Runtime root：注册的 `example_<pattern>@v1` 定义与 `.runtime\config.json`）、`attempts\`（Attempt
 留档）、`input.json`，以及按模式的 `materials\` 与 `resources.json`、`project\`（`code_change` 的小项目，或 `mcp_data`
 的输出目录）、`mcp_fixture_audit.jsonl`；结束后写入 `record.json`（Test Run 记录）和 `check.json`（检查结论）。

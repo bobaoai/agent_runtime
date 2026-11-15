@@ -217,7 +217,9 @@ agent-runtime-test-run --root /path/to/host --workflow example_reviewer \
 ```
 
 输入由该 Reviewer 所属工具按注册 schema 准备。root 只定位已保存定义，不向模型开放整个项目。
-省略 --version 使用最近注册的新定义。--transport/--model/--effort/--run-timeout-seconds 是本次选择；省略的项依次取
+省略 --version 使用最近注册的新定义。要验证刚注册并回读的那个定义时，加回读得到的 `--version` 和
+`--expected-module-id`，并核对结果中的 `workflow_release_ref`、`workflow_release_sha256`、`module_release_ref`、
+`module_release_sha256` 与回读一致；同一 root 之后若注册了更高版本，省略版本会执行那个版本。--transport/--model/--effort/--run-timeout-seconds 是本次选择；省略的项依次取
 `root/.runtime/execution_parameters/workflows/<workflow_id>.json`、
 `root/.runtime/execution_parameters/workspace.json`，最后是 Runtime 默认。v1 参数文件保留原三个模型字段；v2 另接受整数 run_timeout_seconds，
 不选择定义版本；也不读取旧文件保存的模型绑定。结果的 `execution_parameter_sources` 写明每项的
