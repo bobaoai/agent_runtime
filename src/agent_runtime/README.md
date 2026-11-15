@@ -22,16 +22,20 @@
 
 ### 安装与第一次运行 / Install and first run
 
-需要 Python 3.11+、所选 CLI 的已安装程序以及宿主自己的 CLI 登录。安装团队批准的源码 commit 或构建：
+需要 Python 3.11+、所选 CLI 的已安装程序以及宿主自己的 CLI 登录。从 GitHub 公开源码安装：
 
 ```sh
-python -m pip install "agent-runtime-core @ git+https://github.com/bobaoai/agent_runtime@<approved-commit>"
-# 或在同版本源码 checkout 中
-python -m pip install .
+python -m pip install "agent-runtime-core @ git+https://github.com/bobaoai/agent_runtime@main"
+# 或使用源码 checkout
+git clone https://github.com/bobaoai/agent_runtime.git
+python -m pip install ./agent_runtime
 ```
 
-可选依赖：`[postgres]`（PostgreSQL 定义与执行存储）、`[cli_tools]`（记录型命令和任务 callback 进程桥）、
-`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。安装后核对实际版本和命令：
+`main` 是 GitHub 上最新发布的源码；需要可重复安装时，把 `@main` 换成 GitHub 上该版本的完整 commit。
+可选依赖写在包名之后，例如 `"agent-runtime-core[postgres] @ git+https://github.com/bobaoai/agent_runtime@main"`：
+`[postgres]`（PostgreSQL 定义与执行存储）、`[cli_tools]`（记录型命令和任务 callback 进程桥）、
+`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。安装后核对实际版本（本说明对应
+`0.2.0.dev11`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -657,11 +661,12 @@ a second persisted source of truth, and it is never created automatically.
 
 ## PostgreSQL and Live Inspector quick start
 
-Install the optional PostgreSQL client and initialize both Runtime-owned
-schemas:
+Install Runtime with the optional PostgreSQL client from the public source (see
+[Install and first run](#install-and-first-run)) and initialize both
+Runtime-owned schemas:
 
 ```bash
-pip install "agent-runtime-core[postgres]"
+python -m pip install "agent-runtime-core[postgres] @ git+https://github.com/bobaoai/agent_runtime@main"
 ```
 
 ```python
