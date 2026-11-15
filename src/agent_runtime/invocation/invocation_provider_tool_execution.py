@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator, ValidationError
 
 from .invocation_process_execution import _runtime_python_executable
 from .invocation_tool_definition import tool_definition_records
-from .invocation_tool_transport import start_tool_server
+from .invocation_tool_transport import start_tool_server, unix_socket_transport_available
 
 
 class ProviderToolSessionBridge:
@@ -20,6 +20,9 @@ class ProviderToolSessionBridge:
     def __init__(self, *, request, host, factory, definitions, timeout_seconds):
         if request.self_test_binding_ref is None or request.has_operation_evidence:
             raise PermissionError("callback bridge accepts only actual self-test resources")
+        if not unix_socket_transport_available():
+            raise NotImplementedError("Provider callback tools need a Unix-domain socket transport, "
+                                      "which this host lacks")
         self._request, self._host, self._factory = request, host, factory
         self._definitions = copy.deepcopy(definitions)
         self._records, self._fatal = [], None

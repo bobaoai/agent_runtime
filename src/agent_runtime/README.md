@@ -620,17 +620,22 @@ ModuleReviewer。实际适用项以 Module 的固定要求为准；提供资源�
 | 需要的能力 | 当前路径 | 调用者从哪里提供 |
 | --- | --- | --- |
 | 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合 | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
-| 原生读取、搜索和 Shell | Claude 的 `agent`、`inline`、network `denied` 路径可使用声明的 `read/search/shell` 子集；workspace 为 `none` 或私有草稿。Codex 的 workspace v3 执行 Reviewer 默认环境：工具须含 `shell`（read、search 由 shell 承担），私有草稿为唯一可修改的主文件夹 | 固定 Module 要求；本次材料与依赖通过已支持的 `--resources` / Python 参数提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
-| 按 ID 执行并记录本地工程命令 | macOS 上的 Claude 路径与 Codex workspace v3；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
+| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v4：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`） | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
+| 冻结材料与只读依赖 | 所有宿主：材料以只读副本放入 Attempt 文件夹并在运行后校验；Windows 不表示可执行位 | `--resources` 中的 `material_root`、`material_files`、`read_only_dependencies` |
+| 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v4；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
+| 使用宿主已配置的 MCP 连接 | Module 声明 `mcp__<name>`；只传递声明的连接（Claude 经私有 `mcp.json`，Codex 经 `-c mcp_servers.<name>` 并按次关闭未声明的宿主服务器）；凭据只以环境变量名引用，trace 只记录名称与配置哈希 | `root/.runtime/config.json` 的 `mcp_servers.<transport>` |
 | 调用宿主明确提供的本地函数（callback） | Claude 自测路径，通过受控进程桥；工具名匹配 Module/Profile 的非原生工具，工具 schema 随 factory 定义固定；使用 `cli_tools` | Python `tool_session_factory`（或图入口的 `tool_session_factory_for_node`）；[函数及参数合同](docs/agent_runtime_reviewer_api.md#run_local_workflow_test)与[图调用合同](docs/agent_runtime_reviewer_api.md#localworkflowmodulebridge) |
-| 生产领域 Gateway、`gateway_read` / `hybrid` 输入、直接工具联网，或 Codex 只有 read/search 而无 shell 的工具组合 | 随包 CLI 尚未接通这些路径；通用协议或候选实现的存在不代表可直接调用 | 返回所选入口/Adapter 的具体不支持结果，交对应集成维护者，不改 Module 要求或换 transport 来掩盖缺口 |
+| 生产领域 Gateway、`gateway_read` / `hybrid` 输入、`direct_sandboxed` 工具联网，或 Codex 只有 read/search/edit 而无 shell 的工具组合 | 随包 CLI 尚未接通这些路径；通用协议或候选实现的存在不代表可直接调用 | 返回所选入口/Adapter 的具体不支持结果，交对应集成维护者，不改 Module 要求或换 transport 来掩盖缺口 |
 
 Callback 是可信宿主程序提供的实际函数会话，不是从任务 JSON 加载代码或服务。普通 CLI 的
 资源 JSON 不接收 factory，`--example` 只使用样例自己的固定 factory；自定义 callback 使用上表的
 Python 接口。生产领域 Gateway 另有外部授权和数据访问合同，本地 callback 不提供这种授权。
 
 workspace `none` 只表示没有模型可写任务草稿，Runtime 仍可创建隔离的进程目录。network `denied`
-限制任务工具联网，不禁止 Provider 完成模型调用所需的连接。原生工具、本地命令和 callback 都不能
+限制任务工具联网，不禁止 Provider 完成模型调用所需的连接；`provider_managed` 表示 Runtime 不另加
+工具联网限制，由 CLI 自身与宿主配置决定。已保存的 `denied`、`gateway_only`、`direct_sandboxed`
+保持原意。宿主的 Claude 用户/项目设置与 Codex `config.toml`、execpolicy 规则正常加载，其限制照常生效。
+原生工具、本地命令和 callback 都不能
 自动获得领域操作许可；真实授权拒绝保留其来源。资源失效、关闭的 fence 或必要记录失败仍按各自
 合同处理，不能靠捕获一个工具异常取得继续执行的权限。
 
@@ -651,16 +656,22 @@ interpretation. A log gap affects the view's completeness, not the recorded
 Attempt status. The Test Run API and CLI request this detailed view
 before their temporary resources close; a behavioral assessment remains separate.
 
-Claude's current binding is `claude_cli_adapter@v3`. Its complete stdin prompt,
+Claude's current binding is `claude_cli_adapter@v4`. It runs with
+`--permission-mode dontAsk`, the user's own Claude settings loaded, the recorded
+tools mapped exactly and only Runtime's allow rules (Read/Grep/Glob, `Edit(<declared
+folder>/**)`, `Bash(<permit>)`) added. Its complete stdin prompt,
 including relative resource locations, is frozen before the Prompt Envelope is
-stored. Old Claude v1/v2 and `claude_cli_native_tools_executor@v2` records remain
+stored. Old Claude v1/v2/v3 and `claude_cli_native_tools_executor@v2` records remain
 readable, and committed requests replay without an Adapter; new executions use
 an explicitly prepared current Profile. Hosts must migrate their current entry
 points before adopting this package rather than reinterpret saved bindings.
 
 The Test Run CLI accepts `--resources FILE` for an explicitly frozen
-file tree, read-only dependency directories and task-supplied command IDs. On
-macOS, Claude can use its ordinary Read/Grep/Bash tools and, when commands are
+file tree, read-only dependency directories and task-supplied command IDs,
+`--project-directory DIR` for an `explicit_project_read_write` Module and
+`--command-permit RULE` (repeatable) for host-prepared Shell permits. Frozen
+files and dependencies work on every host; declared commands need macOS, where
+Claude can use, when commands are
 supplied, an additional Runtime-owned local MCP tool. The `cli_tools` extra is
 required for the local command or task-callback bridge. Each selected command runs in its own
 actual OS sandbox under the same live resource guard; it supplies real argv,
@@ -670,13 +681,21 @@ The original CLI observations remain available alongside parent-process facts;
 only uniquely proven correlations become one unified call.
 
 Optional `root/.runtime/config.json` stores executable and read-only dependency
-locators, not models, Profiles, task material or database permissions. Explicit
+locators, the Attempt folder root (`attempt_workspace_root`) and the host's
+selectable MCP connections (`mcp_servers`), not models, Profiles, task material
+or database permissions. Explicit
 arguments override the selected resource defaults, including an empty dependency
 tuple. Unused defaults do not expose resources to tool-free Modules. See
 `load_runtime_config` and `run_local_workflow_test` in the generated API
 for the exact fields, relative-path rules and error boundaries. This ordinary
-self-test remains non-persistent; it reads PostgreSQL only when the caller
-selects an exact PostgreSQL definition, and never writes it.
+self-test writes no definition store; it reads PostgreSQL only when the caller
+selects an exact PostgreSQL definition, and never writes it. Each Attempt folder
+is retained under `attempt_workspace_root` (default `root/.runtime/attempt_workspaces`)
+with `archive/execution_record.json`, and sealed when the run ended with a
+confirmed process stop; `record["attempt_workspaces"]` reports each folder.
+`maintain_attempt_workspaces` queries or removes sealed, expired folders under
+host retention policy. A caller `project_directory` is never archived, sealed
+or cleaned.
 
 Transport, model, effort and synchronous run_timeout_seconds are resolved per parameter from four layers: this
 call's arguments, then `root/.runtime/execution_parameters/workflows/<workflow_id>.json`,
@@ -706,8 +725,12 @@ nominal Profile timeout stays immutable; Invocation also enforces the remaining
 live allowance. `execution_budget` reports requested/effective durations, elapsed
 time and parent lineage. Bounded cleanup may finish after the work deadline.
 Cross-process children and persisted Workflow lifetimes are not covered.
-Process cleanup uses the declared psutil dependency to retain observed descendant
-identities and check PID reuse before signals; it does not provide arbitrary daemon containment.
+Process control is outer-only: Runtime stops the process it started (POSIX: its
+session group with killpg; Windows: TerminateProcess) and confirms its exit within
+a bound, otherwise it reports `cleanup_error` and retains its private folders.
+Processes the CLI starts itself are the CLI's own; a pipe one of them keeps open
+is reported as `output_streams_closed=false`, a log-completeness fact rather than
+a stop failure. psutil is only a test dependency.
 
 New executions require `module_execution_requirements_v2`, which keeps fixed
 capabilities separate from per-call time. Follow the [existing Reviewer upgrade procedure](docs/agent_runtime_registration_runbook.md#upgrade-existing-reviewer)
@@ -731,23 +754,25 @@ parameter file that sends every Test Run to Codex:
 {"schema_version": "runtime_execution_parameters_v1", "transport_kind": "codex_cli", "model_id": "gpt-6-astra", "reasoning_profile": "xhigh"}
 ```
 
-A tool-free Module binds `codex_cli_agent_executor@v4`. A Module with the
-Reviewer default environment (agent, tools including shell, a private draft,
-denied tool network, inline input) binds `codex_cli_agent_workspace_executor@v3`:
-one main folder per Attempt is the only writable location, frozen resources and
-declared commands are available, and readable system directories outside the
-denied locations are recorded in each trace as `isolation_gaps`.
-Codex v4 uses a fresh private Provider state and the host's one standard
-file-based login source, with Skills, plugins, MCP and task tools disabled.
+A tool-free Module binds `codex_cli_agent_executor@v5`. An agent Module (tools
+including shell with a private draft or an explicit project directory, or only
+declared MCP connections with shell off; denied or provider-managed tool network;
+inline input) binds `codex_cli_agent_workspace_executor@v4`. Codex's permission
+profile extends its own read-only base and grants writes only to the declared
+folder; tool network is switched off only for a recorded `denied`.
+Codex uses the host's own login and configuration (CODEX_HOME passes through;
+config.toml and execpolicy rules load), with project docs, Skills, plugins,
+agents and web search suppressed and `approval_policy="never"`. Before each
+exec the same binary lists its configured MCP servers and every server the call
+does not declare is disabled for that call (`host_mcp_disabled` in the trace);
+the call is refused if Codex would enable a different set.
 The real process launch is ordered against temporary-resource closure; no
-Product Authorization decision is fabricated for this path. A replaced
-authentication reference is retained in a separate private state and reported
-as cleanup failure, not silently deleted or written back to the host credential.
+Product Authorization decision is fabricated for this path.
 
-The v4 configuration replaces the executable v3 binding. Historical v3 Profiles
-and committed results remain readable; exact committed requests can replay
-without the retired Adapter. New execution requires an explicitly prepared v4
-Profile rather than rewriting a saved v3 record. The earlier workspace candidate
+The v5/v4 configuration replaces the executable v4/v3 bindings. Historical
+Profiles and committed results remain readable; exact committed requests can replay
+without the retired Adapter. New execution requires an explicitly prepared current
+Profile rather than rewriting a saved record. The earlier workspace candidate
 (`codex_cli_agent_workspace_executor@v2`) stays readable and is refused by
 binding. A Module's required tools are never dropped to fit either path. See
 the generated Codex API and registration runbook for the actual resource

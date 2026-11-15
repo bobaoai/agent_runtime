@@ -21,8 +21,15 @@ from agent_runtime.registry import (
     RuntimeReleaseBundle, compile_workflow_release, compile_execution_variant_policy_release,
     ExecutionVariantPolicyReleaseCandidate, ExecutionVariantProfileBindingCandidate,
 )
+from agent_runtime.invocation.invocation_tool_transport import unix_socket_transport_available
 from test_agent_runtime_native_structured_output import _operation_free_release, _StubInlineAdapter
 from test_agent_runtime_workflow_release_compilation import _candidate
+
+
+# The callback bridge needs a Unix-domain socket transport; elsewhere it reports that gap before
+# any session opens (covered in test_agent_runtime_cli_boundary.py), so these cases are unverified.
+UNIX_BRIDGE = pytest.mark.skipif(not unix_socket_transport_available(),
+                                 reason="unverified on this host: callback bridge needs a Unix-domain socket transport")
 
 
 @pytest.fixture
@@ -197,6 +204,7 @@ def callback_run(tmp_path, monkeypatch, factory, *, payload=None, missing_observ
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_actual_callback_ipc_joins_provider_ids_and_frozen_prompt(tmp_path, monkeypatch):
     factory = CallbackFactory()
     record = callback_run(tmp_path, monkeypatch, factory)
@@ -212,6 +220,7 @@ def test_actual_callback_ipc_joins_provider_ids_and_frozen_prompt(tmp_path, monk
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_bad_callback_payload_is_denied_without_running_it(tmp_path, monkeypatch):
     factory = CallbackFactory()
     record = callback_run(tmp_path, monkeypatch, factory, payload={"value": 41, "target": "unapproved"})
@@ -221,6 +230,7 @@ def test_bad_callback_payload_is_denied_without_running_it(tmp_path, monkeypatch
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_callback_permission_denial_can_be_followed_by_success(tmp_path, monkeypatch):
     factory = CallbackFactory()
     old_open = factory.open_session
@@ -242,6 +252,7 @@ def test_callback_permission_denial_can_be_followed_by_success(tmp_path, monkeyp
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_callback_cannot_hide_actual_resource_definition_drift(tmp_path, monkeypatch):
     factory = CallbackFactory()
     old_open = factory.open_session
@@ -259,6 +270,7 @@ def test_callback_cannot_hide_actual_resource_definition_drift(tmp_path, monkeyp
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_unobserved_callback_result_cannot_be_a_complete_log(tmp_path, monkeypatch):
     record = callback_run(tmp_path, monkeypatch, CallbackFactory(), missing_observation=True)
     assert record["status"] == "completed"
@@ -266,6 +278,7 @@ def test_unobserved_callback_result_cannot_be_a_complete_log(tmp_path, monkeypat
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_changed_session_definitions_prevent_provider_entry(tmp_path, monkeypatch):
     factory = CallbackFactory()
     original = factory.open_session
@@ -279,6 +292,7 @@ def test_changed_session_definitions_prevent_provider_entry(tmp_path, monkeypatc
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_session_from_another_request_is_rejected(tmp_path, monkeypatch):
     factory = CallbackFactory()
     original = factory.open_session
@@ -307,6 +321,7 @@ def test_factory_binding_errors_prevent_session_and_provider(tmp_path, monkeypat
 
 
 @pytest.mark.fake_run
+@UNIX_BRIDGE
 def test_callback_executes_only_the_prepared_child_through_kernel(tmp_path, monkeypatch):
     from agent_runtime.execution import execution_local_invocation as local
     from agent_runtime.invocation import invocation_claude_cli_execution as claude
@@ -377,7 +392,7 @@ def test_multi_agent_preparation_reuses_same_model_converter_and_loads_once(tmp_
     assert saved.release == exported.workflow_release
     assert {item["position_id"] for item in variant.policy_document()["bindings"]} == {"first_review", "second_review"}
     profiles = saved.registry.snapshot().execution_profiles
-    assert len(profiles) == 1 and profiles[0].executor_adapter_revision == "v3"
+    assert len(profiles) == 1 and profiles[0].executor_adapter_revision == "v4"
     with pytest.raises(ValueError, match="one Workflow"):
         local.prepare_local_workflow_module(root, exported.workflow_release.workflow_id)
 

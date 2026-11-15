@@ -331,8 +331,38 @@ class CliProcessStartupError(OSError):
         return message + ("; cleanup: " + self.cleanup_error if self.cleanup_error else "")
 
 
+@dataclass(frozen=True)
+class CliProcessCreationEvidence:
+    """Process facts a caller may attach, as ``cli_process_evidence``, to its own exception.
+
+    For an exception raised outside run_cli_process after it created a process,
+    this records whether that process's stop was confirmed (cleanup_error is
+    None); cli_process_stop_confirmed reads it. run_cli_process itself reports a
+    launch-guard failure after creation as CliProcessStartupError or
+    CliProcessInterrupted carrying cleanup_error.
+    """
+
+    process_created: bool
+    cleanup_error: str | None
+
+
+def cli_process_stop_confirmed(error: BaseException) -> bool | None:
+    """Whether a run_cli_process failure states that every created process stopped.
+
+    True or False for a process-module error or a guard failure carrying
+    CliProcessCreationEvidence; None when the error carries no process facts, so
+    callers keep whatever they already knew. Never inferred from message text.
+    """
+    evidence = getattr(error, "cli_process_evidence", None)
+    if isinstance(evidence, CliProcessCreationEvidence):
+        return evidence.cleanup_error is None
+    if isinstance(error, (CliProcessError, CliProcessTimeout, CliProcessInterrupted, CliProcessStartupError)):
+        return error.cleanup_error is None
+    return None
+
+
 def _stop_unstarted(process) -> str | None:
-    """Stop and release a created tree whose launch did not complete; report uncertainty."""
+    """Stop a created process whose launch did not complete and close its pipes; report uncertainty."""
     errors = []
     try:
         HOST_PLATFORM.stop_cli_process(process)
@@ -343,10 +373,6 @@ def _stop_unstarted(process) -> str | None:
             stream.close()
         except Exception as exc:
             errors.append("CLI pipe could not be closed: " + str(exc))
-    try:
-        HOST_PLATFORM.release_cli_process(process)
-    except Exception as exc:
-        errors.append("native process release failed: " + str(exc))
     return "; ".join(errors) or None
 
 
@@ -361,16 +387,24 @@ def _run_cli_process(
     progress_channel: CliProgressChannel | None = None,
     interrupted: _CliInterruptState,
 ) -> subprocess.CompletedProcess[str]:
-    """Drain both streams, stop the owned tree, preserve exact captured bytes.
+    """Drain both streams, stop the started process, preserve exact captured bytes.
 
     The size bound is shared by both streams. Reaching it fails execution;
     the captured prefix is never reported as a complete transcript. An optional
-    host launch_guard orders the actual host process creation (and, on Windows,
-    its resume) with resource invalidation; it releases before stream processing
-    so in-flight calls can still be fenced. A process created before the guard
-    fails is stopped, never left running. HostPlatform owns creation, ownership
-    and tree termination; every exit path stops the tree before joining stream
-    workers, then releases native resources. CompletedProcess and capture
+    host launch_guard orders the actual host process creation with resource
+    invalidation; it releases before stream processing so in-flight calls can
+    still be fenced. A process created before the guard fails is stopped, never
+    left running; the failure is reported as CliProcessStartupError (or
+    CliProcessInterrupted for an interruption) with that stop's cleanup
+    certainty. HostPlatform owns creation and the
+    host-native stop of the started process (POSIX: its session group); every
+    exit path stops it before joining stream workers. CLI-internal processes
+    are the CLI's own and are not enumerated. Three facts stay separate:
+    process exit (returncode), stop confirmation (cleanup_error is None) and
+    log completeness. A worker still blocked after the bounded join, for
+    example on a pipe a CLI-internal process kept open, sets
+    ``output_streams_closed`` False on the result instead of failing the call;
+    True only means both pipes reached EOF. CompletedProcess and capture
     exceptions expose stdout_bytes/stderr_bytes; the original string attributes
     remain display-compatible. Decode replacement characters never replace the
     raw bytes. User interruption raises CliProcessInterrupted after cleanup,
@@ -412,7 +446,7 @@ def _run_cli_process(
     except BaseException as failure:
         if not launched:
             raise
-        # The guard failed after actual creation: stop that tree instead of orphaning it.
+        # The guard failed after actual creation: stop that process instead of orphaning it.
         cleanup_error = _stop_unstarted(launched[0])
         if isinstance(failure, KeyboardInterrupt):
             interrupted.requested = True
@@ -495,17 +529,8 @@ def _run_cli_process(
     if deadline_monotonic is not None:
         deadline = min(deadline, deadline_monotonic)
     cleanup_errors: list[str] = []
-    ownership_check = 0.0
     try:
         while process.poll() is None:
-            if time.monotonic() >= ownership_check:
-                try:
-                    HOST_PLATFORM.observe_cli_process(process)
-                except Exception as exc:
-                    cleanup_errors.append("descendant observation unavailable: " + str(exc))
-                    mark_failure("cleanup_error")
-                    break
-                ownership_check = time.monotonic() + 0.1
             if progress_channel is not None:
                 progress_channel._heartbeat_if_quiet(time.monotonic())
             if time.monotonic() >= deadline:
@@ -528,9 +553,8 @@ def _run_cli_process(
         callback_errors.append(exc)
         mark_failure("resource_closed")
     finally:
-        # Descendants must not outlive the one-shot invocation, even if the
-        # CLI parent exits before a descendant closes an inherited output pipe.
-        # Stop first; readable pipe ends stay open so workers drain captured bytes.
+        # Stop the started process first; readable pipe ends stay open so the
+        # workers drain what was already written.
         try:
             HOST_PLATFORM.stop_cli_process(process)
         except KeyboardInterrupt:
@@ -538,7 +562,7 @@ def _run_cli_process(
             try:
                 HOST_PLATFORM.stop_cli_process(process)
             except (Exception, KeyboardInterrupt) as exc:
-                cleanup_errors.append("Interrupted process cleanup: " + str(exc))
+                cleanup_errors.append("Interrupted process stop: " + str(exc))
         except Exception as exc:
             cleanup_errors.append(str(exc))
         for worker in workers:
@@ -547,18 +571,9 @@ def _run_cli_process(
             except KeyboardInterrupt:
                 interrupted.requested = True
                 cleanup_errors.append("Interrupted output-worker join")
-        # Workers close their own streams; one still blocked keeps its stream open.
-        for _ in range(2):
-            try:
-                HOST_PLATFORM.release_cli_process(process)
-                break
-            except KeyboardInterrupt:
-                interrupted.requested = True
-            except Exception as exc:
-                cleanup_errors.append("native process release failed: " + str(exc))
-                break
-    if any(worker.is_alive() for worker in workers):
-        cleanup_errors.append("CLI output pipe did not close after group cleanup")
+    # Workers close their own streams; one still blocked (a pipe another process
+    # holds open) is a log-completeness fact, not a failure to stop the started process.
+    output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
     cleanup_error = "; ".join(cleanup_errors) or None
     stream_error = "; ".join(map(str, callback_errors)) or None
     if cleanup_error:
@@ -592,6 +607,7 @@ def _run_cli_process(
                               stdout_bytes=stdout_bytes, stderr_bytes=stderr_bytes)
     result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
     result.stdout_bytes, result.stderr_bytes = stdout_bytes, stderr_bytes
+    result.output_streams_closed = output_streams_closed
     return result
 
 
@@ -616,7 +632,9 @@ def run_cli_process(
     with resource_closed, not a forged user interruption. It is checked before
     process creation and during waiting; the launch guard still orders creation
     with close. On Windows, argv[0] must name a native .exe (bare names resolve
-    only through the supplied PATH); script launchers are refused.
+    only through the supplied PATH); a .cmd/.bat/.ps1 launcher is not started
+    because its interpreter would re-parse the exact argv. The result carries
+    output_streams_closed (EOF on both pipes; not a completeness claim).
     user_cancel_requested is a separate trusted callback for user cancellation
     from another thread; it stops the process and raises CliProcessInterrupted
     with captured bytes. It never converts resource closure into a user action.
@@ -634,8 +652,9 @@ def run_cli_process(
             progress_channel=progress_channel, interrupted=interrupted)
 
 
-__all__ = ["CliEventSummary", "CliProcessError", "CliProcessInterrupted", "CliProcessProgress",
-           "CliProcessStartupError", "CliProcessTimeout", "CliProgressChannel", "run_cli_process"]
+__all__ = ["CliEventSummary", "CliProcessCreationEvidence", "CliProcessError", "CliProcessInterrupted",
+           "CliProcessProgress", "CliProcessStartupError", "CliProcessTimeout", "CliProgressChannel",
+           "cli_process_stop_confirmed", "run_cli_process"]
 
 
 def invocation_deadline(host, request):

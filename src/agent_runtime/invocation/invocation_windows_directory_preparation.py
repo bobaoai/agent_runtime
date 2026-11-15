@@ -290,9 +290,15 @@ def open_child(parent, name: str, *, directory: bool):
     return handle.value
 
 
-def dispose_entry(handle) -> None:
-    """Mark the held object for deletion; read-only entries are refused, never forced."""
-    flags = w.DWORD(0x3)
+def dispose_entry(handle, *, ignore_read_only: bool = False) -> None:
+    """Mark the held object for deletion.
+
+    Read-only entries are refused unless ``ignore_read_only`` is set, which only
+    Attempt-folder maintenance does for entries it already verified through held
+    handles (FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE). The legacy
+    disposition fallback cannot honour that flag, so it still refuses them.
+    """
+    flags = w.DWORD(0x3 | (0x10 if ignore_read_only else 0))
     if _set_file(handle, 21, c.byref(flags), c.sizeof(flags)):
         return
     error = c.get_last_error()
@@ -322,7 +328,7 @@ def _entries(handle):
     return entries
 
 
-def _remove_contents(handle, depth):
+def _remove_contents(handle, depth, ignore_read_only=False):
     if depth > _MAX_DEPTH:
         raise OSError("Runtime private state is nested too deeply; cleanup retained it")
     for name, attributes in _entries(handle):
@@ -333,22 +339,25 @@ def _remove_contents(handle, depth):
         try:
             verify_entry(child, directory=directory)
             if directory:
-                _remove_contents(child, depth + 1)
+                _remove_contents(child, depth + 1, ignore_read_only)
                 verify_entry(child, directory=True)
-            dispose_entry(child)
+            dispose_entry(child, ignore_read_only=ignore_read_only)
         finally:
             _check(_close(child))
 
 
-def remove_held_directory(handle, identity) -> None:
+def remove_held_directory(handle, identity, *, clear_read_only: bool = False) -> None:
     """Remove a held directory and its ordinary contents through handles only.
 
-    Reparse, multiply linked, read-only or concurrently added entries raise
-    OSError and leave the remaining state in place.
+    Reparse, multiply linked or concurrently added entries raise OSError and
+    leave the remaining state in place. Read-only entries are refused as well,
+    unless ``clear_read_only`` (Attempt-folder maintenance) lets disposal ignore
+    the read-only attribute of entries already verified as single-link and
+    ordinary; no attribute of anything outside the held tree changes.
     """
-    _remove_contents(handle, 0)
+    _remove_contents(handle, 0, clear_read_only)
     verify_entry(handle, directory=True, identity=identity)
-    dispose_entry(handle)
+    dispose_entry(handle, ignore_read_only=clear_read_only)
 
 
 __all__: list[str] = []

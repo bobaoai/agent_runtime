@@ -156,7 +156,7 @@ def test_failed_result_handoff_saves_one_diagnostic_and_keeps_trace(tmp_path, mo
 
 def _environment(tmp_path, *, tools=("read", "search", "shell"), model="claude-opus-5[1m]", effort="xhigh", material=None, instructions="",
                  mode="agent", workspace="own_draft_read_write", output_mode="native_structured_output",
-                 binding=("claude_cli_adapter", "v3"), output_schema_document=None):
+                 binding=("claude_cli_adapter", "v4"), output_schema_document=None):
     compiled = _compile_native_module(
         tmp_path, output_resolution_policy=OutputResolutionPolicy.DIRECT_SINGLE,
         execution_profile_id="claude_fields", executor_adapter_id=binding[0],
@@ -402,7 +402,7 @@ def test_actual_model_must_match_the_profile(tmp_path, fault):
     assert trace["result"]["structured_output"] == {"value":"checked"}
 
 
-@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v3")])
+@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v4")])
 def test_actual_cli_settings_keep_resource_boundaries(tmp_path, binding):
     def events(call):
         argv = call["argv"]
@@ -449,7 +449,7 @@ def test_preflight_timeout_keeps_byte_diagnostics(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("damage", [None, "change", "remove", "symlink"])
-@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v3")])
+@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v4")])
 @pytest.mark.parametrize("process_error", [False, True])
 def test_materials_checked_on_process_completion_and_exception(tmp_path, damage, binding, process_error):
     env = _environment(tmp_path, material=b"original", binding=binding)
@@ -520,7 +520,7 @@ def test_non_result_events_are_archived_without_a_tool_parser(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("source", ["event", "result", "combined"])
-@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v3")])
+@pytest.mark.parametrize("binding", [("claude_cli_adapter", "v4")])
 def test_cli_permission_denial_allows_later_tools_and_output(tmp_path, source, binding):
     continued = []
     def events(call):
@@ -904,7 +904,7 @@ def test_claude_adapter_executes_each_agent_field_combination(tmp_path, tools, w
     assert _assert_completed_provider_run(run, cell) == {"value": "checked"}
     assert len(calls) == 1
     trace = json.loads(cell.read_bytes(run.attempts[0].provider_trace_ref, run.attempts[0].provider_trace_sha256))
-    assert (trace["executor_adapter_id"], trace["executor_adapter_revision"]) == ("claude_cli_adapter", "v3")
+    assert (trace["executor_adapter_id"], trace["executor_adapter_revision"]) == ("claude_cli_adapter", "v4")
     assert hashlib.sha256(trace["actual_prompt"].encode()).hexdigest() == trace["prompt_envelope_sha256"]
     assert trace["execution_profile_ref"] == run.variants[0].execution_profile_ref
     assert "tool_log" not in trace

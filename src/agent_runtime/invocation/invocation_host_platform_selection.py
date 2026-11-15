@@ -15,7 +15,7 @@ import importlib
 from contextlib import contextmanager
 from pathlib import Path
 import sys
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 
 class HostPlatform(Protocol):
@@ -35,20 +35,15 @@ class HostPlatform(Protocol):
                                  parent: Path | None = None) -> Path:
         """Allocate verified private state before its caller writes material."""
 
-    def protected_read_roots(self) -> tuple[Path, ...]:
-        """Host roots excluded by supported permission descriptions."""
-
-    def credential_locations(self) -> tuple[Path, ...]:
-        """Known provider and OS credential locations; no content inspection."""
-
     def provider_environment(self, source: Mapping[str, str], allowed_keys) -> dict[str, str]:
         """Filter existing allowed keys and host startup variables."""
 
     def private_directory_identity(self, directory: Path) -> Any:
-        """Identity of a newly allocated private directory, compared again before disposal."""
+        """Identity of a directory, compared again before disposal."""
 
-    def remove_private_directory(self, directory: Path, identity: Any) -> None:
-        """Dispose the private directory allocated at ``directory`` with ``identity``.
+    def remove_private_directory(self, directory: Path, identity: Any, *,
+                                 clear_read_only: bool = False) -> None:
+        """Dispose the directory at ``directory`` that still has ``identity``.
 
         The guarantee is host-specific, not a cross-platform promise. Windows
         binds disposal to the allocated directory object through held handles:
@@ -57,42 +52,64 @@ class HostPlatform(Protocol):
         and leaves what remains. POSIX keeps its existing standard-library
         cleanup, in which an absent path is left alone and a replaced or
         symlinked path raises ``OSError`` and is retained.
+
+        ``clear_read_only`` (Attempt-folder maintenance only) additionally lifts
+        read-only state from entries already proven to belong to the owned tree
+        by the same no-follow traversal: on Windows the read-only attribute of
+        single-link entries through their held handle, on POSIX owner write on
+        directories opened without following links. Links, reparse points and
+        multiply-linked files are still refused, so nothing outside the tree
+        changes.
         """
 
-    def mount_codex_credential(self, source: Path, target: Path) -> None:
-        """Mount this host's selected opaque authentication source."""
+    def resolve_cli_program(self, name: str, environment: Mapping[str, str]) -> str | None:
+        """Locate a CLI program by bare name the way this host starts it, or None.
 
-    def remove_codex_state(self, source: Path, state: Path, identity: Any, *,
-                           mounted: bool, process_stopped: bool) -> None:
-        """Dispose this invocation's credential reference or copy, then its owned state.
-
-        Disposal is bound to the directory that still has ``identity`` at its
-        allocated path; returning normally means this call removed it. An absent
-        path proves neither removal nor process stop, because the state may have
-        moved with its contents. An absent or replaced state, or any ownership,
-        process-stop or safe-disposal condition the host cannot confirm, raises
-        ``OSError`` and leaves whatever remains in place.
+        POSIX uses the supplied PATH as ``shutil.which`` does. Windows looks only
+        for the native ``<name>.exe`` on the supplied PATH, because launchers are
+        not started (see ``create_cli_process``). Launcher contents are never read.
         """
 
     def create_cli_process(self, argv: list[str], *, cwd: Path, environment: Mapping[str, str]) -> Any:
-        """Start one owned CLI process tree with binary stdin, stdout and stderr pipes.
+        """Start the one Runtime-invoked CLI process with binary stdin, stdout and stderr pipes.
 
-        The result exposes pid, returncode, stdin, stdout, stderr, poll() and
-        wait(timeout). POSIX starts a new session; Windows creates the process
-        suspended inside a new Job and resumes it only after ownership is in place.
-        A failure raises ``OSError``. If a child already existed, the host stopped
-        its tree first and the error has ``process_created`` true and
-        ``cleanup_error`` set unless that stop was confirmed.
+        The result exposes pid, returncode, stdin, stdout, stderr, poll(), wait(timeout)
+        and kill(). POSIX starts a new session. Windows requires a native program
+        (bare names resolve only through the supplied PATH): a ``.cmd``, ``.bat`` or
+        ``.ps1`` launcher hands its arguments to another interpreter that re-parses
+        them, so the exact argv could not be guaranteed. A raised ``OSError`` means
+        no process exists.
         """
 
-    def observe_cli_process(self, process: Any) -> None:
-        """Refresh ownership evidence while the root runs; raises if it is unavailable."""
-
     def stop_cli_process(self, process: Any) -> None:
-        """Stop every owned process and confirm closure within a bound, or raise."""
+        """Stop the started process with host-native control and confirm its exit, or raise.
 
-    def release_cli_process(self, process: Any) -> None:
-        """Release native resources after stopping; never evidence of a stopped tree."""
+        POSIX signals the session group Runtime created; Windows terminates the
+        started process. The bound is a few seconds. CLI-internal processes are
+        never enumerated or verified: they belong to the CLI.
+        """
+
+    def read_material_file(self, root: Path, parts: tuple[str, ...]) -> tuple[bytes, bool | None]:
+        """Read ``root/parts`` without following links; return bytes and its execute bit.
+
+        The execute bit is None where the host has none (Windows). A link, special
+        file or a change during the read raises ``LocalResourceError`` or ``OSError``.
+        """
+
+    def write_material_tree(self, source: Path, files: Sequence[tuple[tuple[str, ...], bytes, bool]]) -> None:
+        """Create ``source`` with exactly these files, then make the copy read-only.
+
+        ``source`` must not exist. Directories and files are created exclusively
+        without following links; executable files keep an execute bit where the
+        host has one.
+        """
+
+    def material_tree_state(self, source: Path) -> tuple[dict[str, tuple[str, bool | None]], set[str]]:
+        """Return {relative path: (sha256, execute bit or None)} and the directory set.
+
+        Links, reparse points, special files and entries that lost their read-only
+        state raise ``LocalResourceError``.
+        """
 
 
 class UnsupportedHostError(RuntimeError):
@@ -118,12 +135,6 @@ class UnsupportedHostPlatform:
     def create_private_directory(self, **kwargs):
         raise UnsupportedHostError("Private directories are unsupported on this host")
 
-    def protected_read_roots(self):
-        raise UnsupportedHostError("Protected locations are unsupported on this host")
-
-    def credential_locations(self):
-        raise UnsupportedHostError("Credential locations are unsupported on this host")
-
     def provider_environment(self, *args, **kwargs):
         raise UnsupportedHostError("Provider environment is unsupported on this host")
 
@@ -133,23 +144,23 @@ class UnsupportedHostPlatform:
     def remove_private_directory(self, *args, **kwargs):
         raise UnsupportedHostError("Private directory disposal is unsupported on this host")
 
-    def mount_codex_credential(self, *args, **kwargs):
-        raise UnsupportedHostError("Codex credential mounting is unsupported on this host")
-
-    def remove_codex_state(self, *args, **kwargs):
-        raise UnsupportedHostError("Codex credential disposal is unsupported on this host")
+    def resolve_cli_program(self, *args, **kwargs):
+        raise UnsupportedHostError("CLI program resolution is unsupported on this host")
 
     def create_cli_process(self, *args, **kwargs):
-        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
-
-    def observe_cli_process(self, *args, **kwargs):
-        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+        raise UnsupportedHostError("CLI processes are unsupported on this host")
 
     def stop_cli_process(self, *args, **kwargs):
-        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+        raise UnsupportedHostError("CLI processes are unsupported on this host")
 
-    def release_cli_process(self, *args, **kwargs):
-        raise UnsupportedHostError("Owned CLI processes are unsupported on this host")
+    def read_material_file(self, *args, **kwargs):
+        raise UnsupportedHostError("Local materials are unsupported on this host")
+
+    def write_material_tree(self, *args, **kwargs):
+        raise UnsupportedHostError("Local materials are unsupported on this host")
+
+    def material_tree_state(self, *args, **kwargs):
+        raise UnsupportedHostError("Local materials are unsupported on this host")
 
 
 _WINDOWS_PLATFORM = "win32"
@@ -178,7 +189,8 @@ HOST_PLATFORM: HostPlatform = select_host_platform(sys.platform)
 
 
 @contextmanager
-def private_temporary_directory(*, prefix: str, short_path: bool = False, parent: Path | None = None):
+def private_temporary_directory(*, prefix: str, short_path: bool = False, parent: Path | None = None,
+                                retain: Callable[[], bool] | None = None):
     """Allocate through the host, yield it, then have the host dispose that same allocation.
 
     The host captures the allocation identity before the caller receives the
@@ -188,6 +200,10 @@ def private_temporary_directory(*, prefix: str, short_path: bool = False, parent
     this shared code neither interprets identities nor deletes by path, and the
     cleanup guarantee is the selected host's. A disposal ``OSError`` keeps an
     in-flight caller exception in its displayed chain.
+
+    ``retain`` is asked once at exit. When it returns True (the CLI process the
+    caller started was not confirmed stopped), nothing is disposed and an
+    ``OSError`` reports the retained location instead.
     """
     directory = HOST_PLATFORM.create_private_directory(prefix=prefix, short_path=short_path, parent=parent)
     try:
@@ -198,6 +214,9 @@ def private_temporary_directory(*, prefix: str, short_path: bool = False, parent
     try:
         yield directory
     finally:
+        if retain is not None and retain():
+            raise OSError(f"Runtime private directory retained at {directory}: "
+                          "the CLI process started by Runtime was not confirmed stopped")
         HOST_PLATFORM.remove_private_directory(directory, identity)
 
 

@@ -1,12 +1,11 @@
-"""Owned CLI process trees with controlled synthetic native Python processes.
+"""The started CLI process on Windows, with controlled synthetic native Python processes.
 
-Every probe knows its own processes: each synthetic process records its own PID
-and creation time, the test locks that identity with psutil, and hygiene after a
-failed regression stops only those identities. An independently started
-unrelated process must survive. No model credentials, process-name scans,
-unrelated PID signals or user terminals are involved. Names that a candidate
-adds are looked up inside tests, so the public-entry regression also runs
-against an exported earlier source tree.
+Runtime starts one native program, stops that process with TerminateProcess and
+a bounded wait, and reports exit, stop confirmation and log completeness as
+separate facts. Processes the CLI starts itself are not supervised. Each
+synthetic process records its own PID and creation time; test hygiene stops only
+those identities and an independently started unrelated process must survive.
+No model credentials, process-name scans or user terminals are involved.
 """
 import importlib.util
 import json
@@ -26,9 +25,8 @@ import pytest
 from agent_runtime.invocation import invocation_process_execution as processes
 from agent_runtime.invocation.invocation_host_platform_selection import HOST_PLATFORM as HOST
 from agent_runtime.invocation.invocation_process_execution import run_cli_process
-WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="native Windows Job ownership")
+WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="native Windows process control")
 pytestmark = pytest.mark.deterministic
-KILL_ON_JOB_CLOSE = 0x2000
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 DESCENDANT = r'''
@@ -159,75 +157,7 @@ def tree_argv(tree, mode):
 
 
 @WINDOWS
-@pytest.mark.parametrize("stop", ["early_parent_exit", "timeout", "resource_cancel", "user_cancel", "output_limit"])
-def test_owned_job_stops_every_descendant_on_each_stop_path(tree, stop):
-    record, requested, sampled = tree.record, Event(), {}
-
-    def guard(create):
-        process = create()
-        wait_for([record / f"{label}.pid" for label in TREE] + [record / "breakaway.result"])
-        labels = TREE + (("breakaway",) if (record / "breakaway.result").read_text() == "started" else ())
-        wait_for([record / f"{label}.pid" for label in labels])
-        sampled.update(members=set(process.job_process_ids()), limits=process.job_limits())
-        for label in labels:
-            tree.owned[label] = owned_identity(record, label)
-        (record / "release").write_text("sampled")
-        if stop in ("resource_cancel", "user_cancel"):
-            Timer(0.3, requested.set).start()
-        return process
-
-    options = {"timeout_seconds": 1 if stop == "timeout" else 30}
-    if stop == "resource_cancel":
-        options["cancel_requested"] = requested.is_set
-    if stop == "user_cancel":
-        options["user_cancel_requested"] = requested.is_set
-    if stop == "output_limit":
-        options["max_output_bytes"] = 4096
-    mode = {"early_parent_exit": "exit", "output_limit": "flood"}.get(stop, "sleep")
-    try:
-        outcome = run_cli_process(argv=tree_argv(tree, mode), prompt="", cwd=record,
-                                  environment=dict(os.environ), launch_guard=guard, **options)
-    except (processes.CliProcessError, processes.CliProcessTimeout, processes.CliProcessInterrupted) as error:
-        outcome = error
-    expected = {"early_parent_exit": subprocess.CompletedProcess, "timeout": processes.CliProcessTimeout,
-                "resource_cancel": processes.CliProcessError, "user_cancel": processes.CliProcessInterrupted,
-                "output_limit": processes.CliProcessError}[stop]
-    assert type(outcome) is expected
-    if stop == "early_parent_exit":
-        assert outcome.returncode == 0 and outcome.stdout_bytes == b"tree ready\n"
-    else:
-        assert outcome.cleanup_error is None and outcome.stdout_bytes.startswith(b"tree ready\n")
-        assert outcome.stop_reason == {"timeout": "timeout", "resource_cancel": "resource_closed",
-                                       "user_cancel": "cancelled", "output_limit": "output_limit"}[stop]
-    if stop == "output_limit":
-        assert len(outcome.stdout_bytes) + len(outcome.stderr_bytes) == 4096
-    assert all(identity is not None for identity in tree.owned.values())
-    assert {identity.pid for identity in tree.owned.values()} <= sampled["members"]
-    assert tree.unrelated.pid not in sampled["members"]
-    assert sampled["limits"] == KILL_ON_JOB_CLOSE
-    # A breakaway request is refused or, under an outer Job that allows breakaway,
-    # creates a process that still stays inside the owned Job (asserted above).
-    assert (record / "breakaway.result").read_text() in ("refused:5", "started")
-    assert all(gone(identity) for identity in tree.owned.values())
-    assert tree.unrelated.poll() is None
-
-
-@WINDOWS
-def test_descendants_of_an_exited_root_do_not_outlive_the_invocation(tree):
-    """Public entry only: the root starts a child (which starts a late canary) and a detached
-    process-group descendant, waits until they run, then exits successfully."""
-    result = run_cli_process(argv=tree_argv(tree, "quiet_exit"), prompt="", cwd=tree.record, timeout_seconds=30,
-                             environment=dict(os.environ))
-    assert result.returncode == 0 and result.stdout_bytes == b"tree ready\n"
-    for label in ("child", "detached", "late_canary"):
-        tree.owned[label] = owned_identity(tree.record, label)
-    survivors = [label for label, identity in tree.owned.items() if not gone(identity, seconds=2)]
-    assert survivors == [], "descendants outlived the invocation"
-    assert tree.unrelated.poll() is None
-
-
-@WINDOWS
-def test_root_exit_code_survives_stopping_its_remaining_descendant(tree):
+def test_root_exit_code_is_reported_without_supervising_its_descendant(tree):
     record = tree.record
     script = ("import subprocess,sys,time; from pathlib import Path;"
               f"subprocess.Popen([sys.executable,{str(tree.descendant)!r},{str(record)!r},'child',''],"
@@ -236,8 +166,41 @@ def test_root_exit_code_survives_stopping_its_remaining_descendant(tree):
               "sys.exit(7)")
     result = run_cli_process(argv=[sys.executable, "-c", script], prompt="", cwd=record, timeout_seconds=30,
                              environment=dict(os.environ))
-    tree.owned["child"] = owned_identity(record, "child")
-    assert result.returncode == 7 and gone(tree.owned["child"])
+    # The started process's own exit code; its descendant is the CLI's business (test hygiene stops it).
+    assert result.returncode == 7 and result.output_streams_closed is True
+
+
+@WINDOWS
+def test_descendant_holding_stdout_is_a_log_gap_not_a_stop_failure(tree):
+    record = tree.record
+    script = ("import subprocess,sys,time; from pathlib import Path;"
+              f"subprocess.Popen([sys.executable,{str(tree.descendant)!r},{str(record)!r},'child',''],"
+              "stdin=-3,stdout=sys.stdout.fileno(),stderr=-3);"
+              f"[time.sleep(.02) for _ in range(1000) if not Path({str(record)!r},'child.pid').exists()];"
+              "sys.stdout.write('root done\\n'); sys.stdout.flush()")
+    started = time.monotonic()
+    result = run_cli_process(argv=[sys.executable, "-c", script], prompt="", cwd=record, timeout_seconds=30,
+                             environment=dict(os.environ))
+    assert result.returncode == 0 and result.stdout_bytes.startswith(b"root done")
+    assert result.output_streams_closed is False  # A CLI-internal process still holds the pipe: a log gap.
+    assert time.monotonic() - started < 15  # Bounded join, no wait for the descendant's 60 s lifetime.
+    assert owned_identity(record, "child") is not None  # Not supervised by Runtime; hygiene stops it.
+
+
+@WINDOWS
+def test_timeout_and_cancel_stop_the_started_process(tmp_path):
+    script = "import sys,time; sys.stdout.buffer.write(b'alive\\n'); sys.stdout.flush(); time.sleep(60)"
+    with pytest.raises(processes.CliProcessTimeout) as timed_out:
+        run_cli_process(argv=[sys.executable, "-c", script], prompt="", cwd=tmp_path, timeout_seconds=1,
+                        environment=dict(os.environ))
+    assert timed_out.value.cleanup_error is None and timed_out.value.returncode is not None
+    assert timed_out.value.stdout_bytes == b"alive\n"
+    cancel = Event()
+    Timer(0.5, cancel.set).start()
+    with pytest.raises(processes.CliProcessInterrupted) as interrupted:
+        run_cli_process(argv=[sys.executable, "-c", script], prompt="", cwd=tmp_path, timeout_seconds=30,
+                        environment=dict(os.environ), user_cancel_requested=cancel.is_set)
+    assert interrupted.value.cleanup_error is None and interrupted.value.returncode is not None
 
 
 @WINDOWS
@@ -250,116 +213,16 @@ def test_actual_native_exit_code_is_reported_after_the_handle_is_signaled(tmp_pa
     assert result.returncode == code
 
 
-OWNER = r'''
-import json, os, sys
-from pathlib import Path
-from agent_runtime.invocation.invocation_process_execution import run_cli_process
-record, root, descendant, moment = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-argv = [sys.executable, root, str(record), descendant, "sleep"]
-if moment == "before_resume":
-    import ctypes
-    import psutil
-    from agent_runtime.invocation import invocation_windows_process_operation as native
-    verify = native._verify_membership
-    def crash_after_assignment(process, job):
-        verify(process, job)  # Creation-time Job membership is already in place.
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetProcessId.argtypes = [ctypes.c_void_p]
-        pid = kernel.GetProcessId(process)
-        (record / "suspended.json").write_text(json.dumps([pid, psutil.Process(pid).create_time()]))
-        os._exit(9)  # Abrupt owner death before the child's first instruction.
-    native._verify_membership = crash_after_assignment
-    argv = [sys.executable, "-c", "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('executed')",
-            str(record / "canary")]
-run_cli_process(argv=argv, prompt="", cwd=record, timeout_seconds=60, environment=dict(os.environ))
-'''
-
-
-@WINDOWS
-@pytest.mark.parametrize("moment", ["running_tree", "before_resume"])
-def test_owner_death_closes_its_job_and_stops_every_member(tree, moment):
-    record = tree.record
-    owner_script = record.parent / "owner.py"
-    owner_script.write_text(OWNER)
-    log = (record.parent / "owner.log").open("wb")
-    source = Path(processes.__file__).resolve().parents[2]
-    owner = subprocess.Popen([sys.executable, str(owner_script), str(record), str(tree.root), str(tree.descendant), moment],
-                             stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                             env={**os.environ, "PYTHONPATH": str(source)})
-    try:
-        if moment == "running_tree":
-            wait_for([record / f"{label}.pid" for label in TREE] + [record / "breakaway.result"])
-            labels = TREE + (("breakaway",) if (record / "breakaway.result").read_text() == "started" else ())
-            wait_for([record / f"{label}.pid" for label in labels])
-            for label in labels:
-                tree.owned[label] = owned_identity(record, label)
-            assert all(identity is not None for identity in tree.owned.values())
-            owner.kill()  # TerminateProcess: no Python cleanup runs in the owner.
-            owner.wait(timeout=10)
-            assert all(gone(identity) for identity in tree.owned.values())
-        else:
-            assert owner.wait(timeout=30) == 9
-            pid, created = json.loads((record / "suspended.json").read_text())
-            assert recorded_gone(pid, created)
-            time.sleep(0.5)
-            assert not (record / "canary").exists(), "the suspended child executed"
-    finally:
-        if owner.poll() is None:
-            owner.kill()
-            owner.wait(timeout=10)
-        log.close()
-    assert tree.unrelated.poll() is None
-
-
 CANARY = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('executed')"
 
 
 @WINDOWS
-@pytest.mark.parametrize("fault", ["job_limits", "attribute_list", "not_native_image", "membership", "resume"])
-def test_refused_setup_or_failed_start_never_executes_the_child(tmp_path, monkeypatch, fault):
-    import ctypes
-    from agent_runtime.invocation import invocation_windows_process_operation as native
-    canary = tmp_path / "canary"
-    argv = [sys.executable, "-c", CANARY, str(canary)]
-    created = []
-
-    def refuse(code):
-        def call(*args):
-            ctypes.set_last_error(code)
-            return 0xFFFFFFFF if fault == "resume" else 0
-        return call
-
-    verify = native._verify_membership
-
-    def record_created(process, job):
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetProcessId.argtypes = [ctypes.c_void_p]
-        pid = kernel.GetProcessId(process)
-        created.append((pid, psutil.Process(pid).create_time()))
-        verify(process, job)
-        if fault == "membership":
-            raise OSError("synthetic membership verification failure")
-
-    if fault == "job_limits":
-        monkeypatch.setattr(native, "_set_job", refuse(5))
-    elif fault == "attribute_list":
-        monkeypatch.setattr(native, "_update_attribute", refuse(50))  # ERROR_NOT_SUPPORTED
-    elif fault == "not_native_image":
-        image = tmp_path / "not_native.exe"
-        image.write_bytes(b"MZ synthetic bytes that are not a Windows image")
-        argv = [str(image)]
-    else:
-        monkeypatch.setattr(native, "_verify_membership", record_created)
-        if fault == "resume":
-            monkeypatch.setattr(native, "_resume_thread", refuse(5))
+def test_failed_start_creates_no_process(tmp_path):
+    image = tmp_path / "not_native.exe"
+    image.write_bytes(b"MZ synthetic bytes that are not a Windows image")
     with pytest.raises(processes.CliProcessStartupError) as error:
-        run_cli_process(argv=argv, prompt="", cwd=tmp_path, timeout_seconds=10, environment=dict(os.environ))
-    assert error.value.process_created is (fault in ("membership", "resume"))
-    assert error.value.cleanup_error is None
-    assert len(created) == (1 if fault in ("membership", "resume") else 0)
-    assert all(recorded_gone(pid, created_at) for pid, created_at in created)
-    time.sleep(0.5)
-    assert not canary.exists(), "the refused child executed"
+        run_cli_process(argv=[str(image)], prompt="", cwd=tmp_path, timeout_seconds=10, environment=dict(os.environ))
+    assert error.value.process_created is False and error.value.cleanup_error is None
 
 
 @WINDOWS
@@ -373,72 +236,16 @@ def test_script_launchers_are_refused_before_any_process(tmp_path):
         run_cli_process(argv=["provider"], prompt="", cwd=tmp_path, timeout_seconds=10,
                         environment={**os.environ, "PATH": str(tmp_path)})
     assert explicit.value.process_created is False and explicit.value.cleanup_error is None
-    assert "launcher dispatch is refused" in str(explicit.value)
-    assert "script launcher exists" in str(bare.value) and bare.value.process_created is False
+    # Argument fidelity, not a security policy: the launcher's interpreter would re-parse argv.
+    assert "re-parses its arguments" in str(explicit.value) and "native" in str(explicit.value)
+    assert "only a script launcher exists" in str(bare.value) and bare.value.process_created is False
+    assert HOST.resolve_cli_program("provider", {"PATH": str(tmp_path)}) is None
     found = run_cli_process(argv=[Path(sys.executable).stem, "-c", "import sys; sys.stdout.buffer.write(sys.executable.encode())"],
                             prompt="", cwd=tmp_path, timeout_seconds=10,
                             environment={**os.environ, "PATH": str(Path(sys.executable).parent)})
     assert Path(found.stdout_bytes.decode()).parent == Path(sys.executable).parent
     time.sleep(0.3)
     assert not canary.exists()
-
-
-HANDLE_CHILD = r'''
-import ctypes, json, sys, time
-from ctypes import wintypes as w
-from pathlib import Path
-kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel.GetStdHandle.argtypes, kernel.GetStdHandle.restype = [w.DWORD], w.HANDLE
-kernel.GetFileType.argtypes = [w.HANDLE]
-kernel.GetFinalPathNameByHandleW.argtypes = [w.HANDLE, w.LPWSTR, w.DWORD, w.DWORD]
-kernel.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
-kernel.GetConsoleWindow.restype = w.HWND
-marker_handle, marker_name, job_file = int(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-while not job_file.exists():
-    time.sleep(0.01)
-job_handle = int(job_file.read_text())
-name = ctypes.create_unicode_buffer(32768)
-length = kernel.GetFinalPathNameByHandleW(marker_handle, name, 32768, 0)
-accounting = ctypes.create_string_buffer(48)
-sys.stdout.buffer.write(json.dumps({
-    "standard": [kernel.GetFileType(kernel.GetStdHandle(code)) for code in (0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4)],
-    "marker_visible": bool(length) and name.value.lower().endswith(marker_name.lower()),
-    "job_visible": bool(kernel.QueryInformationJobObject(job_handle, 1, accounting, 48, None)),
-    "console_window": bool(kernel.GetConsoleWindow()),
-}).encode())
-'''
-
-
-@WINDOWS
-def test_only_the_standard_pipes_are_inherited_and_job_limits_are_exact(tmp_path):
-    import msvcrt
-    from agent_runtime.invocation import invocation_windows_process_operation as native
-    marker = tmp_path / "inheritable_marker.txt"
-    marker.write_text("parent-only handle target")
-    descriptor = os.open(marker, os.O_RDONLY)
-    facts, job_file = {}, tmp_path / "job_handle"
-    try:
-        os.set_inheritable(descriptor, True)
-        handle = msvcrt.get_osfhandle(descriptor)
-        assert native._inheritable(handle)  # A blanket inheritance would hand this to the child.
-
-        def guard(create):
-            process = create()
-            facts.update(limits=process.job_limits(), members=process.job_process_ids(), pid=process.pid,
-                         job_inheritable=native._inheritable(process._job))
-            job_file.write_text(str(process._job))
-            return process
-
-        result = run_cli_process(argv=[sys.executable, "-c", HANDLE_CHILD, str(handle), marker.name, str(job_file)],
-                                 prompt="", cwd=tmp_path, timeout_seconds=20, environment=dict(os.environ),
-                                 launch_guard=guard)
-    finally:
-        os.close(descriptor)
-    assert json.loads(result.stdout_bytes) == {"standard": [3, 3, 3], "marker_visible": False,
-                                               "job_visible": False, "console_window": False}
-    # A virtual-environment launcher may already have started its interpreter in the Job.
-    assert facts["limits"] == KILL_ON_JOB_CLOSE and facts["pid"] in facts["members"]
-    assert facts["job_inheritable"] is False
 
 
 ECHO = r'''
@@ -472,86 +279,28 @@ def test_exact_argv_cwd_environment_large_stdin_and_raw_bytes(tmp_path):
 
 
 @WINDOWS
-@pytest.mark.parametrize("fault", ["terminate", "query", "release"])
-def test_native_cleanup_failure_is_never_reported_as_success(tmp_path, monkeypatch, fault):
-    import ctypes
-    from agent_runtime.invocation import invocation_windows_process_operation as native
-    created = []
-    original_create, original_release = HOST.create_cli_process, HOST.release_cli_process
+@pytest.mark.parametrize("live", [False, True])
+def test_unconfirmed_stop_is_never_reported_as_success(tmp_path, monkeypatch, live):
+    original_stop = HOST.stop_cli_process
 
-    def spy(argv, **kwargs):
-        process = original_create(argv, **kwargs)
-        created.append(psutil.Process(process.pid))
-        return process
+    def uncertain(process):
+        original_stop(process)
+        raise RuntimeError("synthetic stop confirmation failure")
 
-    def guard(create):
-        process = create()
-        if fault == "terminate":
-            monkeypatch.setattr(native, "_terminate_job", lambda *args: (ctypes.set_last_error(5), 0)[1])
-        elif fault == "query":
-            def unavailable(job):
-                raise OSError("synthetic Job query failure")
-            monkeypatch.setattr(native, "active_processes", unavailable)
-        else:
-            def failed_release(process):
-                original_release(process)
-                raise OSError("synthetic native handle close failure")
-            monkeypatch.setattr(HOST, "release_cli_process", failed_release)
-        return process
-
-    monkeypatch.setattr(HOST, "create_cli_process", spy)
+    monkeypatch.setattr(HOST, "stop_cli_process", uncertain)
     script = "import sys; sys.stdout.buffer.write(b'evidence\\n'); sys.stdout.flush()"
-    if fault == "terminate":
+    if live:
         script += "; import time; time.sleep(60)"
     with pytest.raises((processes.CliProcessError, processes.CliProcessTimeout)) as error:
         run_cli_process(argv=[sys.executable, "-c", script], prompt="", cwd=tmp_path,
-                        timeout_seconds=1 if fault == "terminate" else 10, environment=dict(os.environ),
-                        launch_guard=guard)
+                        timeout_seconds=1 if live else 10, environment=dict(os.environ))
     assert error.value.stdout_bytes == b"evidence\n"
-    assert {"terminate": "Job termination failed", "query": "Job membership could not be confirmed",
-            "release": "native process release failed"}[fault] in error.value.cleanup_error
-    if fault == "terminate":
+    assert "synthetic stop confirmation failure" in error.value.cleanup_error
+    assert processes.cli_process_stop_confirmed(error.value) is False
+    if live:
         assert type(error.value) is processes.CliProcessTimeout and error.value.stop_reason == "timeout"
     else:
         assert type(error.value) is processes.CliProcessError and error.value.stop_reason == "cleanup_error"
-    # Closing the Job on release is best-effort finalization, reported separately from verified cleanup.
-    assert all(gone(identity) for identity in created)
-
-
-@WINDOWS
-def test_native_stop_uncertainty_retains_codex_private_state(tmp_path, monkeypatch):
-    from agent_runtime.invocation import invocation_codex_environment as private
-    from agent_runtime.invocation import invocation_windows_process_operation as native
-    import test_agent_runtime_windows_credentials as credential_cases
-    source = tmp_path / "synthetic_auth"
-    source.write_bytes(b"\x00opaque synthetic authentication; not JSON\xff")
-
-    def unavailable(job):
-        raise OSError("synthetic Job query failure")
-
-    def guard(create):
-        process = create()
-        monkeypatch.setattr(native, "active_processes", unavailable)
-        return process
-
-    state = None
-    try:
-        with pytest.raises(private.CodexEnvironmentCleanupError) as retained:
-            with private.prepare_codex_environment(workspace_root=tmp_path / "workspace", auth_file=source,
-                                                   source_environment=dict(os.environ)) as environment:
-                state = Path(environment["CODEX_HOME"])
-                environment.process_stop_confirmed = False
-                try:
-                    run_cli_process(argv=[sys._base_executable, "-I", "-S", "-c", "pass"], prompt="", cwd=tmp_path,
-                                    environment=environment, timeout_seconds=10, launch_guard=guard)
-                except processes.CliProcessError as error:
-                    assert error.cleanup_error and "Job membership" in error.cleanup_error
-                    environment.process_stop_confirmed = error.cleanup_error is None
-        assert retained.value.recovery_path == state
-        assert (state / "auth.json").read_bytes() == source.read_bytes()
-    finally:
-        if state is not None and state.exists():
-            credential_cases.dispose_test_state(state)
 
 
 @WINDOWS
@@ -592,25 +341,31 @@ def test_shared_runner_contains_no_operating_system_dispatch():
         assert platform_knowledge not in source, platform_knowledge
 
 
-def test_posix_host_keeps_session_group_launch_and_cleanup_mapping_without_native_posix(monkeypatch, tmp_path):
-    """Maps the moved POSIX operations on this host; actual POSIX enforcement needs a POSIX host."""
+def test_posix_host_keeps_session_group_launch_and_stop_mapping_without_native_posix(monkeypatch, tmp_path):
+    """Maps the POSIX operations on this host; actual POSIX enforcement needs a POSIX host."""
     path = Path(processes.__file__).with_name("invocation_posix_host_operation.py")
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace())
     spec = importlib.util.spec_from_file_location("posix_process_probe", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    assert "psutil" not in Path(path).read_text(encoding="utf-8")
     launches, seen = [], []
     monkeypatch.setattr(module.subprocess, "Popen", lambda argv, **kwargs: launches.append((argv, kwargs)) or "process")
-    monkeypatch.setattr(module, "_remember_descendants", lambda process: seen.append(("observe", process)))
-    monkeypatch.setattr(module, "_stop_process_group", lambda process: seen.append(("stop", process)))
+    monkeypatch.setattr(module.os, "killpg", lambda pid, sig: seen.append(("killpg", pid)), raising=False)
+    monkeypatch.setattr(module.signal, "SIGKILL", 9, raising=False)
     host = module.PosixHostPlatform()
     assert host.create_cli_process(["cli", "--flag"], cwd=tmp_path, environment={"A": "1"}) == "process"
     assert launches == [(["cli", "--flag"], {"cwd": tmp_path, "env": {"A": "1"}, "stdin": subprocess.PIPE,
                                              "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
                                              "start_new_session": True})]
-    host.observe_cli_process("p")
-    host.stop_cli_process("p")
-    assert host.release_cli_process("p") is None and seen == [("observe", "p"), ("stop", "p")]
+    waited = SimpleNamespace(pid=41, poll=lambda: None, wait=lambda timeout: seen.append(("wait", timeout)))
+    host.stop_cli_process(waited)
+    assert seen == [("killpg", 41), ("wait", 3)]
+    stuck = SimpleNamespace(pid=42, poll=lambda: None,
+                            wait=lambda timeout: (_ for _ in ()).throw(subprocess.TimeoutExpired("cli", timeout)))
+    with pytest.raises(RuntimeError, match="did not exit"):
+        host.stop_cli_process(stuck)
+    assert not hasattr(host, "observe_cli_process") and not hasattr(host, "release_cli_process")
 
 
 PROBE = r'''
@@ -666,8 +421,7 @@ def test_claude_preflight_probe_runs_in_the_owned_runner(tree, monkeypatch, case
     if case == "exits_before_descendant":
         assert claude._run_cli_preflight(argv, environment=dict(os.environ), deadline=None).strip() == \
             "2.1.999 (synthetic probe)"
-        assert gone(owned_identity(record, "probe_descendant"))
-        return
+        return  # The probe's own detached descendant is not supervised; fixture hygiene stops it.
     expected = {"nonzero": subprocess.CalledProcessError, "deadline": processes.CliProcessTimeout,
                 "expired": processes.CliProcessTimeout, "refused": processes.CliProcessStartupError,
                 "uncertain": processes.CliProcessError}[case]
@@ -705,7 +459,7 @@ if probe == "--version":
             time.sleep(0.02)
     print("2.1.999 (Claude Code synthetic)")
     sys.exit(3 if behavior == "nonzero" else 0)
-print("--safe-mode --restricted --tools --settings --effort --json-schema --setting-sources --strict-mcp-config --add-dir")
+print("--safe-mode --restricted --tools --allowedTools --permission-mode --settings --effort --json-schema --setting-sources --strict-mcp-config --add-dir")
 '''
 
 
@@ -779,7 +533,6 @@ def test_claude_adapter_preflight_sites_use_the_owned_runner(tree, monkeypatch):
     assert all(event[2] == Path.cwd() and event[3] == trace["environment"] for event in preflights)
     assert [event[0] for event in env.events] == ["preflight", "preflight", "main"]
     assert trace["cli_version"] == "2.1.999 (Claude Code synthetic)"  # CRLF text parsed as before.
-    assert gone(owned_identity(tree.record, "probe_descendant"))
 
 
 @WINDOWS
@@ -804,6 +557,10 @@ def test_failed_or_uncertain_claude_preflight_never_starts_the_main_invocation(t
     if case == "deadline":
         assert result.failure.failure_class == "timeout" and detail["failure_code"] == "claude_cli_timeout"
         assert time.monotonic() - started < 15  # The live deadline, not the 30 s probe limit.
+    elif case == "uncertain":
+        # An unconfirmed stop retains the private crt- folder and reports where (plan 4.8, R7).
+        assert result.failure.failure_class == "transport" and detail["failure_code"] == "claude_cli_cleanup_failed"
+        assert "retained at" in detail["provider_error_message"]
     else:
         assert result.failure.failure_class == "dependency_unavailable"
         assert detail["failure_code"] == "ADAPTER_BINDING_UNAVAILABLE"
@@ -819,7 +576,7 @@ def test_failed_or_uncertain_claude_preflight_never_starts_the_main_invocation(t
 
 
 @WINDOWS
-def test_codex_version_probe_uncertainty_blocks_exec_and_retains_private_state(tmp_path, monkeypatch):
+def test_codex_version_probe_uncertainty_blocks_exec(tmp_path, monkeypatch):
     import test_agent_runtime_codex_execution_outcomes as cases
     from agent_runtime.invocation import invocation_codex_module_invocation as codex
     executable = tmp_path / "synthetic_codex"
@@ -831,14 +588,13 @@ def test_codex_version_probe_uncertainty_blocks_exec_and_retains_private_state(t
     env = cases.environment(tmp_path, lambda _: pytest.fail("injected invoker must not execute"))
     env.executor._invoker = codex._default_invoke
     env.executor._codex_bin = str(executable)
-    order, probes, homes = [], {}, []
+    order, probes = [], {}
     original_create, original_stop = HOST.create_cli_process, HOST.stop_cli_process
 
     def create(argv, **kwargs):
         if str(argv[0]) == str(executable):
             kind = "version" if "--version" in argv else "exec"
             order.append(kind)
-            homes.append(Path(kwargs["environment"]["CODEX_HOME"]))
             process = original_create([sys.executable, str(executable), *argv[1:]], **kwargs)
             probes[id(process)] = kind
             return process
@@ -851,17 +607,15 @@ def test_codex_version_probe_uncertainty_blocks_exec_and_retains_private_state(t
 
     monkeypatch.setattr(HOST, "create_cli_process", create)
     monkeypatch.setattr(HOST, "stop_cli_process", stop)
-    state = None
-    try:
-        result, _ = cases.execute(env)
-        state = homes[0]
-        assert order == ["version"] and result.terminal_status == "failed"
-        diagnostic = cases.detail(env, result)
-        assert diagnostic["failure_code"] == "codex_cli_cleanup_failed"
-        assert str(state) in diagnostic["provider_error_message"]
-        assert (state / "auth.json").read_bytes() == b"SYNTHETIC_CREDENTIAL_NOT_PARSED"
-    finally:
-        if state is not None and state.exists():
-            assert state.parent == Path(tempfile.gettempdir()).resolve()
-            assert state.name.startswith("agent-runtime-codex-state-")
-            shutil.rmtree(state)
+    result, trace = cases.execute(env)
+    # The unconfirmed probe stop is reported and the main exec never starts. The private
+    # schema folder is retained at its reported location (plan 4.8), so the result is a
+    # cleanup failure rather than a plain process failure. No private login state exists.
+    assert order == ["version"] and result.terminal_status == "failed"
+    assert "synthetic version-probe cleanup uncertainty" in trace["cleanup_error"]
+    detail = cases.detail(env, result)
+    assert detail["failure_code"] == "codex_cli_cleanup_failed"
+    assert "retained at" in detail["provider_error_message"] and "not confirmed stopped" in detail["provider_error_message"]
+    retained = [path for path in (tmp_path / "workspaces").iterdir() if path.name.startswith(".")
+                and "_schema_" in path.name]
+    assert len(retained) == 1 and (retained[0] / "output_schema.json").is_file()

@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from agent_runtime.invocation import invocation_host_platform_selection as selection
-import test_agent_runtime_windows_credentials as credential_cases  # Synthetic native junction helpers.
+import windows_junction_helpers as junction_cases  # Synthetic native junction helpers.
 
 
 pytestmark = pytest.mark.deterministic
@@ -28,9 +28,9 @@ def displayed_chain(failure):
 
 def scratch_external(tmp_path):
     """External synthetic canaries, verified to sit inside this test's own fresh scratch root."""
-    external = credential_cases.make_external(tmp_path)
+    external = junction_cases.make_external(tmp_path)
     assert external.parent == tmp_path
-    return external, credential_cases.folder_bytes(external)
+    return external, junction_cases.folder_bytes(external)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows ACL")
@@ -167,21 +167,24 @@ def test_identity_capture_failure_yields_nothing_and_retains_the_allocation(tmp_
     retained[0].rmdir()
 
 
+@pytest.mark.deterministic
 def test_unsupported_host_refuses_new_operations():
     unsupported = selection.UnsupportedHostPlatform()
     for call in (lambda: unsupported.create_private_directory(prefix="x"),
-                 unsupported.protected_read_roots, unsupported.credential_locations,
                  lambda: unsupported.provider_environment({}, ()),
                  lambda: unsupported.private_directory_identity(None),
                  lambda: unsupported.remove_private_directory(None, None),
-                 lambda: unsupported.mount_codex_credential(None, None),
-                 lambda: unsupported.remove_codex_state(None, None, None, mounted=True, process_stopped=True),
+                 lambda: unsupported.resolve_cli_program("x", {}),
                  lambda: unsupported.create_cli_process(["x"], cwd=None, environment={}),
-                 lambda: unsupported.observe_cli_process(None),
                  lambda: unsupported.stop_cli_process(None),
-                 lambda: unsupported.release_cli_process(None)):
+                 lambda: unsupported.read_material_file(None, ()),
+                 lambda: unsupported.write_material_tree(None, ()),
+                 lambda: unsupported.material_tree_state(None)):
         with pytest.raises(selection.UnsupportedHostError):
             call()
+    for removed in ("observe_cli_process", "release_cli_process", "mount_codex_credential",
+                    "remove_codex_state", "protected_read_roots", "credential_locations"):
+        assert not hasattr(unsupported, removed) and not hasattr(selection.HostPlatform, removed)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows environment")
@@ -193,23 +196,6 @@ def test_windows_environment_only_adds_host_startup_keys():
     result = selection.HOST_PLATFORM.provider_environment(source, {"LANG"})
     assert set(result) == {"systemroot", "USERPROFILE", "COMSPEC", "LANG"}
     assert "synthetic-private" not in repr(result)
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
-def test_windows_native_protected_locations_and_temp_root():
-    import tempfile
-    platform = selection.HOST_PLATFORM
-    roots = platform.protected_read_roots()
-    assert roots and all(path.is_absolute() for path in roots)
-    assert Path(tempfile.gettempdir()).resolve() in roots
-    credentials = platform.credential_locations()
-    assert Path.home().resolve() / ".codex" in credentials
-    assert all("Library/Keychains" not in path.as_posix() for path in credentials)
-    directory = platform.create_private_directory(prefix="runtime-native-", short_path=True)
-    try:
-        assert directory.parent == Path(tempfile.gettempdir()).resolve()
-    finally:
-        directory.rmdir()
 
 
 def test_posix_environment_and_short_directory_contract_without_native_posix(monkeypatch, tmp_path):
@@ -226,31 +212,6 @@ def test_posix_environment_and_short_directory_contract_without_native_posix(mon
     assert host.create_private_directory(prefix="short-", short_path=True) == tmp_path.resolve()
     assert calls == [{"prefix": "short-", "dir": "/tmp"}]
     assert host.provider_environment({"HOME":"chosen","SECRET":"excluded"}, {"HOME"}) == {"HOME":"chosen"}
-
-
-def test_posix_state_disposal_keeps_identity_contract_without_native_posix(monkeypatch, tmp_path):
-    """Reference cases need POSIX symlinks; the identity and tree rules run on every host."""
-    import importlib.util
-    from types import SimpleNamespace
-    path = Path(selection.__file__).with_name("invocation_posix_host_operation.py")
-    monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace())
-    spec = importlib.util.spec_from_file_location("posix_host_disposal_probe", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    host = module.PosixHostPlatform()
-    state, other = tmp_path / "state", tmp_path / "other"
-    (state / "nested").mkdir(parents=True)
-    (state / "nested" / "synthetic").write_text("owned")
-    other.mkdir()
-    identity = host.private_directory_identity(state)
-    with pytest.raises(OSError, match="replaced"):
-        host.remove_codex_state(None, state, host.private_directory_identity(other), mounted=False,
-                                process_stopped=True)
-    assert (state / "nested" / "synthetic").read_text() == "owned"
-    host.remove_codex_state(None, state, identity, mounted=False, process_stopped=True)
-    assert not state.exists() and other.is_dir()
-    with pytest.raises(OSError, match="allocated path"):
-        host.remove_codex_state(None, state, identity, mounted=True, process_stopped=True)
 
 
 def test_posix_private_directory_disposal_keeps_existing_contract_without_native_posix(monkeypatch, tmp_path):
@@ -295,33 +256,6 @@ def test_setup_cleanup_failure_retains_only_its_new_empty_directory(tmp_path, mo
     remaining[0].rmdir()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="native Windows junction")
-def test_codex_state_parent_junction_inside_workspace_is_rejected_before_mount(tmp_path, monkeypatch):
-    from agent_runtime.invocation import invocation_windows_directory_preparation as native
-    from agent_runtime.invocation.invocation_codex_environment import prepare_codex_environment
-    workspace = tmp_path / "workspace"
-    actual_temp = workspace / "temporary"
-    actual_temp.mkdir(parents=True)
-    alias = tmp_path / "temporary_alias"
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(alias), str(actual_temp)], check=True, capture_output=True)
-    source = tmp_path / "synthetic_auth.json"
-    source.write_text("synthetic opaque authentication")
-    original = native.tempfile.mkdtemp
-    def through_alias(**kwargs):
-        return original(prefix=kwargs["prefix"], dir=alias)
-    try:
-        with monkeypatch.context() as patch:
-            patch.setattr(native.tempfile, "mkdtemp", through_alias)
-            patch.setattr(Path, "symlink_to", lambda *a, **kw: pytest.fail("credential mount must not start"))
-            with pytest.raises(ValueError, match="cleanup tree"):
-                with prepare_codex_environment(workspace_root=workspace, auth_file=source, source_environment={}):
-                    pytest.fail("private state inside the workspace was accepted")
-        assert list(actual_temp.iterdir()) == []
-        assert source.read_text() == "synthetic opaque authentication"
-    finally:
-        alias.rmdir()
-
-
 @_WINDOWS_ONLY
 @pytest.mark.parametrize("attack", ["rename_to_junction", "in_place_reparse"])
 def test_root_redirect_after_disposal_validation_never_reaches_external_files(tmp_path, monkeypatch, attack):
@@ -346,18 +280,18 @@ def test_root_redirect_after_disposal_validation_never_reaches_external_files(tm
                 observed["rename_refused"] = refused.winerror
             else:
                 observed["moved"] = moved
-                credential_cases.create_junction(directory, external)
+                junction_cases.create_junction(directory, external)
         else:
             (directory / "synthetic.bin").unlink()  # A mount point needs an empty directory.
-            credential_cases.mount_in_place(directory, external)
+            junction_cases.mount_in_place(directory, external)
             observed["converted"] = directory.is_junction()
 
     original_remove = host.remove_held_directory
 
-    def after_held_root_validation(handle, identity):
+    def after_held_root_validation(handle, identity, **options):
         if not fired:
             redirect()
-        return original_remove(handle, identity)
+        return original_remove(handle, identity, **options)
 
     monkeypatch.setattr(host, "remove_held_directory", after_held_root_validation)
     original_check = getattr(shutil, "_rmtree_islink", None)
@@ -378,7 +312,7 @@ def test_root_redirect_after_disposal_validation_never_reaches_external_files(tm
         except OSError as error:
             reported = error
         assert fired == [True]
-        assert credential_cases.folder_bytes(external) == before
+        assert junction_cases.folder_bytes(external) == before
         if attack == "rename_to_junction":
             # The held root refuses rename, so disposal of the owned allocation completes.
             assert observed == {"rename_refused": 32} and reported is None
@@ -388,12 +322,12 @@ def test_root_redirect_after_disposal_validation_never_reaches_external_files(tm
             assert reported is not None and directory.name in str(reported)
     finally:
         if allocated and allocated[0].is_junction():
-            credential_cases.remove_test_junction(allocated[0])
+            junction_cases.remove_test_junction(allocated[0])
         moved = observed.get("moved")
         if moved is not None and moved.exists():
             assert moved.parent == tmp_path
             shutil.rmtree(moved)
-    assert credential_cases.folder_bytes(external) == before
+    assert junction_cases.folder_bytes(external) == before
 
 
 @_WINDOWS_ONLY
@@ -408,19 +342,19 @@ def test_nested_redirect_during_disposal_is_retained_without_following(tmp_path,
         def replace_before_open(parent, name, *, directory):
             if name == "nested" and not attacked:
                 os.rename(allocated[0] / "nested", moved)
-                credential_cases.create_junction(allocated[0] / "nested", external)
+                junction_cases.create_junction(allocated[0] / "nested", external)
                 attacked.append(name)
             return original_open(parent, name, directory=directory)
         monkeypatch.setattr(native, "open_child", replace_before_open)
     else:
         original_remove = native._remove_contents
 
-        def convert_held_child(handle, depth):
+        def convert_held_child(handle, depth, *options):
             if depth == 1 and not attacked:
                 (allocated[0] / "nested" / "record.bin").unlink()
-                credential_cases.mount_in_place(allocated[0] / "nested", external)
+                junction_cases.mount_in_place(allocated[0] / "nested", external)
                 attacked.append(depth)
-            return original_remove(handle, depth)
+            return original_remove(handle, depth, *options)
         monkeypatch.setattr(native, "_remove_contents", convert_held_child)
     try:
         with pytest.raises(OSError) as reported:
@@ -430,17 +364,17 @@ def test_nested_redirect_during_disposal_is_retained_without_following(tmp_path,
                 (directory / "nested" / "record.bin").write_bytes(b"synthetic nested record")
         assert attacked and directory.name in str(reported.value)
         assert (directory / "nested").is_junction()
-        assert credential_cases.folder_bytes(external) == before
+        assert junction_cases.folder_bytes(external) == before
         if attack == "rename_to_junction":
             assert (moved / "record.bin").read_bytes() == b"synthetic nested record"
     finally:
         if allocated and os.path.lexists(allocated[0] / "nested") and (allocated[0] / "nested").is_junction():
-            credential_cases.remove_test_junction(allocated[0] / "nested")
+            junction_cases.remove_test_junction(allocated[0] / "nested")
         for owned in (*allocated, moved):
             if owned.exists():
                 assert owned.parent == tmp_path
                 shutil.rmtree(owned)
-    assert credential_cases.folder_bytes(external) == before
+    assert junction_cases.folder_bytes(external) == before
 
 
 @_WINDOWS_ONLY
@@ -455,12 +389,12 @@ def test_root_changed_before_disposal_is_retained_without_touching_targets(tmp_p
                 (directory / "synthetic.bin").write_bytes(b"synthetic owned state")
                 if change == "in_place_junction":
                     (directory / "synthetic.bin").unlink()
-                    credential_cases.mount_in_place(directory, external)
+                    junction_cases.mount_in_place(directory, external)
                 else:
                     moved = directory.with_name(directory.name + "-moved")
                     directory.rename(moved)
                     if change == "replacement_junction":
-                        credential_cases.create_junction(directory, external)
+                        junction_cases.create_junction(directory, external)
                     else:
                         directory.mkdir()
                         (directory / "foreign.bin").write_bytes(b"foreign replacement")
@@ -473,15 +407,15 @@ def test_root_changed_before_disposal_is_retained_without_touching_targets(tmp_p
             assert "not an ordinary owned entry" in message and directory.is_junction()
         if moved is not None:
             assert (moved / "synthetic.bin").read_bytes() == b"synthetic owned state"
-        assert credential_cases.folder_bytes(external) == before
+        assert junction_cases.folder_bytes(external) == before
     finally:
         if allocated and allocated[0].is_junction():
-            credential_cases.remove_test_junction(allocated[0])
+            junction_cases.remove_test_junction(allocated[0])
         for owned in (*allocated, *((moved,) if moved is not None else ())):
             if owned.exists():
                 assert owned.parent == tmp_path
                 shutil.rmtree(owned)
-    assert credential_cases.folder_bytes(external) == before
+    assert junction_cases.folder_bytes(external) == before
 
 
 @_WINDOWS_ONLY
@@ -526,12 +460,12 @@ def test_unconfirmable_entries_are_retained_without_forcing_or_touching_targets(
                 if entry == "hard_link":
                     os.link(external / "sentinel.bin", directory / "nested" / "linked.bin")
                 elif entry == "junction":
-                    credential_cases.create_junction(directory / "nested" / "linked", external)
+                    junction_cases.create_junction(directory / "nested" / "linked", external)
                 else:
                     (directory / "nested" / "readonly.bin").write_bytes(b"synthetic read-only state")
                     (directory / "nested" / "readonly.bin").chmod(stat.S_IREAD)
         assert directory.name in str(reported.value) and directory.is_dir()
-        assert credential_cases.folder_bytes(external) == before
+        assert junction_cases.folder_bytes(external) == before
         if entry == "readonly":
             kept = directory / "nested" / "readonly.bin"
             assert kept.read_bytes() == b"synthetic read-only state"
@@ -540,14 +474,14 @@ def test_unconfirmable_entries_are_retained_without_forcing_or_touching_targets(
         if allocated and allocated[0].exists():
             nested = allocated[0] / "nested"
             if os.path.lexists(nested / "linked") and (nested / "linked").is_junction():
-                credential_cases.remove_test_junction(nested / "linked")
+                junction_cases.remove_test_junction(nested / "linked")
             if os.path.lexists(nested / "linked.bin"):
                 os.unlink(nested / "linked.bin")  # Removes only this extra name of a synthetic file.
             if os.path.lexists(nested / "readonly.bin"):
                 (nested / "readonly.bin").chmod(stat.S_IREAD | stat.S_IWRITE)
             assert allocated[0].parent == tmp_path
             shutil.rmtree(allocated[0])
-    assert credential_cases.folder_bytes(external) == before
+    assert junction_cases.folder_bytes(external) == before
 
 
 @_WINDOWS_ONLY
@@ -557,11 +491,11 @@ def test_failed_native_delete_reports_location_retains_remainder_and_keeps_body_
     from agent_runtime.invocation import invocation_windows_directory_preparation as native
     original, calls = native.dispose_entry, []
 
-    def refuse_second(handle):
+    def refuse_second(handle, **options):
         calls.append(handle)
         if len(calls) == 2:
             raise PermissionError(13, "synthetic delete refusal")
-        return original(handle)
+        return original(handle, **options)
 
     monkeypatch.setattr(native, "dispose_entry", refuse_second)
     allocated = []

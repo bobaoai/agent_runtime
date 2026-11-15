@@ -1,28 +1,29 @@
-# Windows host platform program
+# Windows Runtime 文档入口
 
-This folder tracks how Agent Runtime gains a Windows host implementation. It records the structure and batch order agreed with the Runtime owner, and the owner decisions that later batches depend on. Each batch has its own CodeDesignBasis and review records.
+## 当前职责边界
 
-## Structure
+Runtime 按本次参数配置并启动 `claude -p`、`codex exec`，处理自己发起的外层调用的时限与取消，接收日志、退出状态和最终结果，并保存执行事实与任务留档。
 
-Every operating-system difference sits behind one host platform interface with two implementations: one for POSIX hosts (macOS and Linux) and one for Windows. The implementation is selected once, from `sys.platform`, when the selection module is imported. Callers use the interface and contain no platform branches. When a capability has no correct implementation on a host, that implementation refuses explicitly; it never degrades silently.
+本次资源范围包括可读文件、可写目录、可用 MCP，以及网关／数据库绑定。CLI 内部如何运行由 CLI 负责；MCP、网关和数据库内部授权由对应服务负责。Runtime 不另建权限判定器、默认回调桥、平台沙箱或内部进程监督方案。
 
-## Platform differences and batches
+| 设计层级 | 当前权威文档 |
+| --- | --- |
+| T0 总章 | [Agent Runtime §5.1](../../../designDoc/the_agent_runtime.md#51-external-executor-boundary) |
+| T1 执行总约与四种常用场景 | [Execution Charter §5.1–5.2](../../../designDoc/agent_runtime_00_execution_charter.md#52-常用调用场景) |
+| T2 场景配置、调用与留档 | [Invocation §4.3](../../../designDoc/agent_runtime_08_agent_execution_adapter_contract.md#43-常用调用场景) 及 §6.6 |
+| T2 默认定义与验证 | [Registry §6.1](../../../designDoc/agent_runtime_01_module_contract_and_assembly.md#61-module-共用行为与-reviewer-默认环境)、[Capability Verification §4](../../../designDoc/agent_runtime_11_agent_capability_verification.md#4-capability-and-operation) |
+| T2 授权集成边界 | [External Authority Integration §4](../../../designDoc/agent_runtime_09_authorization_integration_contract.md#4-capability-and-operation) |
 
-| Batch | Difference | Current POSIX mechanism | Windows gap |
-| --- | --- | --- | --- |
-| 1 | Attempt workspace lease | `fcntl.flock` | Implemented in commit 8704f37 inside one function with branches; batch 1 moves it behind the interface. |
-| 2 | Private temporary directories and protected locations | `/tmp`; `/Users`, `/Volumes`, `/private/tmp`, `~/Library/Keychains` | Paths do not exist or protect nothing on Windows. |
-| 3 | Codex credential mount | Symlink to `auth.json`, `readlink` to find the source | WinError 1314 without symlink privilege. |
-| 4 | Process tree termination | `start_new_session` and `killpg`; ownership check on POSIX only | Child processes can outlive a timeout or cancellation. |
-| 5 | Command and tool isolation | macOS `sandbox-exec`; resource preparation gated to Darwin | No equivalent OS sandbox. |
+## 当前状态
 
-Batches 1, 2 and 4 are engineering changes. Batches 3 and 5 change meaning owned by Runtime Design 08 and require a Design revision through the design authoring and review process before their engineering plans.
+Design 已完成收敛与旧方案删除。2026-11-15 用户授权按新 Design 继续改代码并删除多余实现；原 Orca Opus 5.5 xhigh worker 已确认续接，当前先准备准确工程方案，再由 Astra 独立审核方案与代码，Primary 负责整体验收。现有代码尚未验收；没有切换共享 Python 环境或启用定期清理。
 
-## Owner decisions, 2026-11-05
+旧 IPC、沙箱和深入进程管理方案及其配套草稿、规格、方案审核材料已删除，不保留历史副本。它们不再是后续任务。
 
-- **Codex credential on Windows (batch 3):** copy `auth.json` into the invocation's private Provider state, and delete the copy when the invocation ends. A token refreshed during the invocation is not written back to the source file.
-- **Isolation on Windows (batch 5):** tool-using Modules may run on Windows with the tool allowlist as the only restriction. The execution record must state that isolation is weaker than on hosts with an OS sandbox.
+四个常用场景为纯文本／结构化输出、文件审核、代码开发并运行命令、已有 MCP／网关查询。普通 agent／Reviewer 默认采用 `provider_managed`，沿用所选 CLI／宿主配置；不强制断网或操作系统沙箱。已明确选择的严格要求与历史定义保持原义。
 
-## Review execution
+当前设计审核与验证见 [Design 落地记录](outer_cli_boundary_design/status.json)，当前任务事实见 [当前协调状态](PRIMARY_CONTINUATION_20261114.json)。
 
-Until Agent Runtime can execute the registered `engineering_change_reviewer` on this Windows host, plan and implementation reviews run through `claude -p --model opus` with the same reviewer prompt, schemas and checklist. They are recorded as substitute reviews.
+MCP 数据研究包含基本的本地保存和读回处理；最小 MCP-only 用例不代表整个场景。Reviewer 允许范围按真实历史用量及本次审核需要配置，不默认开放全量 Shell；见 [Invocation §8.2](../../../designDoc/agent_runtime_08_agent_execution_adapter_contract.md#82-必做命令限制命令与领域许可)。
+
+当前总章明确三阶段外层合同：启动前任务组装、运行中外层控制和日志接收、结束结果／记录／留档。普通 Agent 要提供实际原生文件读写；CLI 内部执行由 CLI 自己负责。

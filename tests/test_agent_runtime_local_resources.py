@@ -19,7 +19,7 @@ import test_agent_runtime_native_structured_output as native
 
 
 def profile(tmp_path, **overrides):
-    fields = dict(executor_adapter_id="claude_cli_adapter", executor_adapter_revision="v3",
+    fields = dict(executor_adapter_id="claude_cli_adapter", executor_adapter_revision="v4",
         transport_kind="claude_cli", provider_id="anthropic", execution_mode="agent",
         attempt_workspace_policy="own_draft_read_write", tool_policy=("read", "search", "shell"))
     fields.update(overrides)
@@ -77,12 +77,12 @@ def test_capture_freezes_exact_binary_tree_modes_and_only_selected_files(tmp_pat
 @pytest.mark.parametrize("binding", ["claude_old", "codex", "new_no_tools"])
 def test_absent_resources_do_not_open_roots_or_change_old_envelopes(tmp_path, monkeypatch, binding):
     options = {"executor_adapter_revision": "v1"} if binding == "claude_old" else (
-        {"executor_adapter_id": "codex_cli_agent_executor", "executor_adapter_revision": "v4",
+        {"executor_adapter_id": "codex_cli_agent_executor", "executor_adapter_revision": "v5",
          "transport_kind": "codex_cli", "provider_id": "openai", "execution_mode": "tool_free",
          "attempt_workspace_policy": "none", "tool_policy": ()} if binding == "codex" else
         {"execution_mode": "tool_free", "attempt_workspace_policy": "none", "tool_policy": ()})
     selected = profile(tmp_path, **options)
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("unused origin opened"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("unused origin opened"))
     assert resources.capture_local_resources(profile=selected, material_root=tmp_path / "missing") is None
     description = resources.describe_local_resources(profile=selected, body=None)
     assert description == "" if binding != "new_no_tools" else "materials/task_input" in description
@@ -90,7 +90,7 @@ def test_absent_resources_do_not_open_roots_or_change_old_envelopes(tmp_path, mo
 
 @pytest.mark.parametrize("path", ["../escape", "/absolute", "a/../b", "./file", "a//b", "a/", "a\\b", "a\x00b"])
 def test_invalid_material_paths_rejected_before_file_io(tmp_path, monkeypatch, path):
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("unsafe path reached IO"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("unsafe path reached IO"))
     with pytest.raises(resources.LocalResourceError):
         resources.capture_local_resources(profile=profile(tmp_path), material_root=tmp_path,
             material_files=({"relative_path": path, "sha256": "1"*64, "executable": False},))
@@ -112,6 +112,11 @@ def test_bad_file_manifests_are_rejected(tmp_path, kind):
         row["executable"] = True
     else:
         row["ignored"] = 1
+    if kind == "mode" and os.name == "nt":
+        # Windows represents no execute bit: the manifest flag is kept, never inferred or checked.
+        body = resources.capture_local_resources(profile=profile(tmp_path), material_root=root, material_files=tuple(rows))
+        assert b'"executable":true' in body
+        return
     with pytest.raises(resources.LocalResourceError):
         resources.capture_local_resources(profile=profile(tmp_path), material_root=root, material_files=tuple(rows))
 
@@ -318,14 +323,14 @@ def test_unrelated_schema_is_not_classified_by_the_same_logical_name():
 @pytest.mark.parametrize("payload", [b"{}", b"[]", b"null", b"\xff", b'{"schema_version":NaN}',
     b'{"schema_version":"runtime_local_resources_v1","schema_version":"runtime_local_resources_v1"}'])
 def test_malformed_private_packages_reject_without_filesystem_probing(payload, monkeypatch):
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("parser must not open paths"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("parser must not open paths"))
     with pytest.raises(resources.LocalResourceError):
         resources.parse_local_resources(payload)
 
 
 def test_unsupported_platform_rejects_resources_before_capture(tmp_path, monkeypatch):
     monkeypatch.setattr(resources.sys, "platform", "unsupported-platform")
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("unsupported platform read files"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("unsupported platform read files"))
     with pytest.raises(resources.LocalResourceError) as failure:
         resources.capture_local_resources(profile=profile(tmp_path), commands=(command(),))
     assert failure.value.error_code == "ADAPTER_CAPABILITY_UNSUPPORTED"
@@ -403,7 +408,7 @@ def test_no_resource_prompt_bytes_preserve_existing_order(mode):
 def test_captured_commands_cannot_borrow_the_original_profiles_capabilities(tmp_path, monkeypatch, changes, error_code):
     body, _, _ = package(tmp_path, commands=(command(),))
     narrower = profile(tmp_path, **changes)
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("validation cannot reopen origins"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("validation cannot reopen origins"))
     with pytest.raises(resources.LocalResourceError) as caught:
         resources.validate_local_resources(profile=narrower, body=body)
     assert caught.value.error_code == error_code
@@ -415,7 +420,7 @@ def test_validate_captured_resources_is_pure_for_same_profile_and_none(tmp_path,
     selected = profile(tmp_path)
     body, _, _ = package(tmp_path, commands=(command(),))
     expected = resources.parse_local_resources(body)
-    monkeypatch.setattr(resources, "_directory", lambda *_: pytest.fail("validation cannot reopen origins"))
+    monkeypatch.setattr(resources.HOST_PLATFORM, "read_material_file", lambda *_: pytest.fail("validation cannot reopen origins"))
     monkeypatch.setattr(Path, "resolve", lambda *_args, **_kwargs: pytest.fail("validation cannot resolve live resources"))
     assert resources.validate_local_resources(profile=selected, body=body) == expected
     assert resources.validate_local_resources(profile=selected, body=None) is None

@@ -13,7 +13,9 @@ from agent_runtime import Module, ModuleReviewer, ReviewerDefaults, RuntimeModul
 from agent_runtime.registry import (RuntimeReleaseRegistry, RuntimeReleaseBundle, compile_execution_variant_policy_release,
     load_module_registration, AgentModuleReleaseCandidate, compile_agent_module_release, runtime_owned_policy_schema_assets)
 from agent_runtime.contracts.registry_release_definition import ExecutionProfileRelease
-from test_agent_runtime_module_authoring import _project, _task_project, _requirements, _policies, _profile, SKILL_ID, MODULE_ID
+from test_agent_runtime_module_authoring import (
+    _project, _task_project, _requirements, _reviewer_requirements, _policies, _profile, SKILL_ID, MODULE_ID,
+)
 from test_agent_runtime_postgres_release_store import postgres_release_test_schema
 
 
@@ -88,7 +90,7 @@ def test_source_registration_defaults_and_exact_workflow_closure(tmp_path):
     bundle = result.submitted_bundle
     module, workflow = bundle.modules[0], bundle.workflows[0]
     assert module.reviewer_defaults is None
-    assert module.execution_requirements == _requirements()
+    assert module.execution_requirements == _reviewer_requirements()
     assert bundle.execution_profiles == bundle.execution_variant_policies == ()
     assert bundle.evaluation_policies[0].policy_document()["evaluation_mode"] == "none"
     assert workflow.workflow_id == MODULE_ID
@@ -347,7 +349,7 @@ def test_two_reviewers_share_one_default_base_without_model_profiles(tmp_path):
     first = _register(root, first_source).submitted_bundle
     second = register_reviewer(root, source_root=second_source, skill_id=SKILL_ID,
                                module_id=other_id, module_version="v1").submitted_bundle
-    assert first.modules[0].execution_requirements == second.modules[0].execution_requirements == _requirements()
+    assert first.modules[0].execution_requirements == second.modules[0].execution_requirements == _reviewer_requirements()
     assert first.execution_profiles == second.execution_profiles == ()
     assert first.modules[0].release_ref != second.modules[0].release_ref
     assert first.workflows[0].workflow_id != second.workflows[0].workflow_id

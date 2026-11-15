@@ -204,7 +204,8 @@ def test_cli_passes_pg_locator_and_constraints_to_the_api_unchanged(tmp_path, mo
                     "release_database_url_env": "RUNTIME_RELEASE_DSN", "release_schema": "agent_runtime",
                     "workflow_release_ref": "runtime-workflow:x@v1", "workflow_release_sha256": "a" * 64,
                     "transport_kind": "claude_cli", "model_id": None, "reasoning_profile": None, "run_timeout_seconds": None,
-                    "cli_path": None, "resources_path": Path("resources.json")}
+                    "cli_path": None, "resources_path": Path("resources.json"),
+                    "project_directory": None, "command_permits": ()}
 
 
 @pytest.mark.real_run

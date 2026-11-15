@@ -2219,7 +2219,7 @@ def _assert_admitted_test_evaluation_profile(
     if (
         profile.execution_mode in {"tool_free", "agent"}
         and profile.semantic_input_delivery_mode == "inline"
-        and profile.network_policy == "denied"
+        and profile.network_policy in {"denied", "provider_managed"}
         and not profile.gateway_access_reasons
         and not non_model_operations
     ):

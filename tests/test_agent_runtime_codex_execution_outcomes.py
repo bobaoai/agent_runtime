@@ -3,10 +3,8 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -47,7 +45,7 @@ def process(events=None, *, raw=None, stderr=b"", returncode=0, exact=True):
 
 
 def environment(tmp_path, invocation, *, host=None, **compile_options):
-    compile_options.setdefault("executor_adapter_revision", "v4")
+    compile_options.setdefault("executor_adapter_revision", "v5")
     compiled = native._compile_native_module(tmp_path, **compile_options)
     registry = native._register_compiled_for_evaluation(compiled)
     artifacts = native.InMemoryCellArtifactStore()
@@ -58,11 +56,8 @@ def environment(tmp_path, invocation, *, host=None, **compile_options):
         calls.append(fields)
         return invocation(fields)
 
-    auth = tmp_path / "fixture_auth.json"
-    auth.write_text("SYNTHETIC_CREDENTIAL_NOT_PARSED")
     executor = codex.CodexCliModuleExecutor(release_registry=registry, artifact_host=artifacts,
-        workspace_root=tmp_path / "workspaces", invoker=invoker, codex_bin="never-executed-codex",
-        auth_file=auth)
+        workspace_root=tmp_path / "workspaces", invoker=invoker, codex_bin="never-executed-codex")
     request = native._direct_adapter_request(compiled, prompt, suffix="codex_outcome")
     return SimpleNamespace(compiled=compiled, registry=registry, artifacts=artifacts, prompt=prompt,
         calls=calls, executor=executor, request=request, host=host or native._RecordingHost())
@@ -76,17 +71,6 @@ def execute(env):
 
 def detail(env, result):
     return native._direct_failure_detail(result, env.artifacts)
-
-
-def cleanup_unconfirmed_synthetic_state(env, result):
-    """These injected failures start no process; clean only their recorded synthetic copy."""
-    if os.name == "nt":
-        assert detail(env, result)["failure_code"] == "codex_cli_cleanup_failed"
-        state = Path(env.calls[0]["environment"]["CODEX_HOME"]).resolve(strict=True)
-        assert state.parent == Path(tempfile.gettempdir()).resolve()
-        assert state.name.startswith("agent-runtime-codex-state-")
-        assert (state / "auth.json").read_bytes() == b"SYNTHETIC_CREDENTIAL_NOT_PARSED"
-        shutil.rmtree(state)
 
 
 @pytest.mark.parametrize("events", [
@@ -277,11 +261,11 @@ def test_standard_timeout_partial_bytes_are_retained_without_inferred_exit(tmp_p
 
     env = environment(tmp_path, invoke)
     result, trace = execute(env)
-    assert result.failure.failure_class == ("transport" if os.name == "nt" else "timeout")
+    # An injected invoker error carries no process facts: no stop uncertainty is inferred.
+    assert result.failure.failure_class == "timeout"
     assert trace["adapter_failure"]["failure_class"] == "timeout"
     assert cli_stream_bytes(trace, "stdout") == raw
     assert trace["returncode"] is None and result.input_tokens is None
-    cleanup_unconfirmed_synthetic_state(env, result)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -375,23 +359,27 @@ def test_run_module_reads_failed_tool_and_replays_without_another_provider_call(
 
 
 def test_default_invoker_preserves_effective_arguments_and_environment(tmp_path, monkeypatch):
-    captured = {}
+    calls = []
 
     def runner(**fields):
-        captured.clear()
-        captured.update(fields)
-        result = subprocess.CompletedProcess(fields["argv"], 0, "out", "err")
-        result.stdout_bytes, result.stderr_bytes = b"out", b"err"
+        calls.append(dict(fields))
+        out = "[]" if fields["argv"][-3:] == ["mcp", "list", "--json"] else "out"
+        result = subprocess.CompletedProcess(fields["argv"], 0, out, "err")
+        result.stdout_bytes, result.stderr_bytes = out.encode(), b"err"
         return result
 
     monkeypatch.setattr(codex, "run_cli_process", runner)
     monkeypatch.setenv("RUNTIME_CODEX_TEST_SENTINEL", "unchanged")
-    argv = ["codex-fixed", "exec", "--json", "-"]
+    argv = ["codex-fixed", "exec", "-c", "mcp_servers={}", "--json", "-"]
     result = codex._default_invoke(argv=argv, prompt="same prompt", cwd=tmp_path, timeout_seconds=17,
                                    environment=dict(os.environ))
-    assert captured == {"argv": argv, "prompt": "same prompt", "cwd": tmp_path,
-                        "timeout_seconds": 17, "environment": dict(os.environ), "launch_guard": None}
-    assert result.stdout_bytes == b"out" and result.stderr_bytes == b"err"
+    # Version, then the host MCP listing with the same cwd, environment and overrides, then exec.
+    assert [call["argv"] for call in calls[:2]] == [["codex-fixed", "--version"],
+                                                    ["codex-fixed", "-c", "mcp_servers={}", "mcp", "list", "--json"]]
+    assert all(call["cwd"] == tmp_path and call["environment"] == dict(os.environ) for call in calls)
+    assert calls[-1] == {"argv": argv, "prompt": "same prompt", "cwd": tmp_path,
+                         "timeout_seconds": 17, "environment": dict(os.environ), "launch_guard": None}
+    assert result.stdout_bytes == b"out" and result.stderr_bytes == b"err" and result.host_mcp_disabled == ()
 
 
 def test_default_invoker_real_local_process_preserves_large_non_utf8_streams(tmp_path):
@@ -417,12 +405,11 @@ def test_exception_with_captured_streams_keeps_original_evidence(tmp_path, kind)
     env = environment(tmp_path, invoke)
     result, trace = execute(env)
     original_class = "provider" if kind == "checked_exit" else "unknown"
-    assert result.failure.failure_class == ("transport" if os.name == "nt" else original_class)
+    assert result.failure.failure_class == original_class
     assert trace["adapter_failure"]["failure_class"] == original_class
     assert cli_stream_bytes(trace, "stdout") == raw
     assert cli_stream_bytes(trace, "stderr") == b"actual stderr"
     assert result.input_tokens == 12 and not result.outputs
-    cleanup_unconfirmed_synthetic_state(env, result)
 
 
 def test_output_permission_failure_preserves_trace_and_its_owner(tmp_path, monkeypatch):
@@ -601,10 +588,10 @@ def test_non_result_stdout_bytes_are_archived_without_rejecting_the_final_result
     "automatic", "model_custom", "future:v2",
 ])
 def test_codex_named_and_custom_effort_preserve_exact_profile_and_command(tmp_path, effort):
-    compiled = native._compile_native_module(tmp_path, executor_adapter_revision="v4", reasoning_profile=effort)
+    compiled = native._compile_native_module(tmp_path, executor_adapter_revision="v5", reasoning_profile=effort)
     profile = compiled.execution_profile
     before = profile.as_dict()
-    assert codex._execution_expectation(profile).executor_adapter_revision == "v4"
+    assert codex._execution_expectation(profile).executor_adapter_revision == "v5"
     command = codex.build_command(profile=profile, workspace=tmp_path, codex_bin="not-invoked")
     settings = [command[index + 1] for index, value in enumerate(command) if value == "-c"]
     assert "model_reasoning_effort=" + json.dumps(effort) in settings

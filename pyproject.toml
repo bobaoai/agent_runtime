@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["jsonschema>=4.23", "psutil>=7.2.2,<8"]
+dependencies = ["jsonschema>=4.23"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Programming Language :: Python :: 3",
@@ -27,6 +27,7 @@ temporal = ["temporalio>=1.31"]
 postgres = ["psycopg[binary]>=3.2"]
 test = [
   "build>=1.2",
+  "psutil>=7.2.2,<8",
   "psycopg[binary]>=3.2",
   "pytest>=8",
   "setuptools>=77",

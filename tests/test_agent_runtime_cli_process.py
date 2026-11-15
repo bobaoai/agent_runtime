@@ -165,17 +165,17 @@ def test_cleanup_failure_preserves_output_and_primary_failure(tmp_path, monkeypa
     assert "before cleanup" in error.value.stdout and "stderr evidence" in error.value.stderr
 
 
-def test_unclosed_pipe_preserves_captured_diagnostic(tmp_path, monkeypatch):
+@pytest.mark.deterministic
+def test_unclosed_pipe_is_a_log_gap_not_a_stop_failure(tmp_path, monkeypatch):
     class ReportedAlive(cli_process.Thread):
         def is_alive(self):
             return True
     monkeypatch.setattr(cli_process, "Thread", ReportedAlive)
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        run_cli_process(argv=[sys.executable, "-u", "-c", "print('pipe evidence')"], prompt="", cwd=tmp_path,
-            timeout_seconds=5, environment=dict(os.environ))
-    assert error.value.returncode == 0 and error.value.stop_reason == "cleanup_error"
-    assert "pipe evidence" in error.value.stdout
-    assert "pipe did not close" in error.value.cleanup_error
+    result = run_cli_process(argv=[sys.executable, "-u", "-c", "print('pipe evidence')"], prompt="", cwd=tmp_path,
+        timeout_seconds=5, environment=dict(os.environ))
+    # Stop of the started process is confirmed; only log completeness is unknown.
+    assert result.returncode == 0 and "pipe evidence" in result.stdout
+    assert result.output_streams_closed is False
 
 
 def test_timeout_is_not_replaced_by_late_observer_failure(tmp_path, monkeypatch):

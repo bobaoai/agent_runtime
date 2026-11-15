@@ -64,7 +64,7 @@ def provider_adapter_descriptor(
     transport_kind: str,
     execution_mode: str,
     input_delivery_mode: str,
-    network_policy: str,
+    network_policies: tuple[str, ...],
     supports_dynamic_operation_authorization: bool = False,
     admission_state: str = "integration_tested",
 ) -> AgentExecutionAdapterDescriptor:
@@ -87,7 +87,7 @@ def provider_adapter_descriptor(
         supported_read_isolation_modes=("entitled_refs",),
         supported_execution_modes=(execution_mode,),
         supported_input_delivery_modes=(input_delivery_mode,),
-        supported_network_policies=(network_policy,),
+        supported_network_policies=tuple(network_policies),
         supports_dynamic_operation_authorization=(
             supports_dynamic_operation_authorization
         ),
