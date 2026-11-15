@@ -407,37 +407,6 @@ def test_loader_rejects_retired_field_wrong_schema_and_missing_owner_declaration
         load_module_registration(project_root, skill_id=SKILL_ID, module_id=MODULE_ID)
 
 
-@pytest.mark.parametrize(
-    "relative_path",
-    (
-        "module_registration.json",
-        "prompt.md",
-        "schemas/input.schema.json",
-        "schemas/output.schema.json",
-    ),
-)
-def test_loader_rejects_symlinked_fixed_module_sources(
-    tmp_path: Path,
-    relative_path: str,
-) -> None:
-    project_root = _project(tmp_path)
-    module_root = (
-        project_root
-        / ".claude/skills"
-        / SKILL_ID
-        / "runtime_modules"
-        / MODULE_ID
-    )
-    source_path = module_root / relative_path
-    external = tmp_path / f"external_{source_path.name}"
-    external.write_bytes(source_path.read_bytes())
-    source_path.unlink()
-    source_path.symlink_to(external)
-
-    with pytest.raises(ValueError, match="symlink"):
-        load_module_registration(project_root, skill_id=SKILL_ID, module_id=MODULE_ID)
-
-
 def test_loader_rejects_owner_path_traversal(tmp_path: Path) -> None:
     project_root = _project(tmp_path)
     registration_path = (

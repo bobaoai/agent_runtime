@@ -94,24 +94,30 @@ def test_preparation_consumes_budget_and_observation_does_not_serialize_clock():
     json.dumps(record,allow_nan=False)
 
 
-_REAL=pytest.mark.skipif(os.environ.get('AGENT_RUNTIME_REAL_RUN')!='1',reason='real process budget check requires AGENT_RUNTIME_REAL_RUN=1')
+_REAL=pytest.mark.skipif(os.environ.get('AGENT_RUNTIME_REAL_RUN')!='1',
+    reason='unverified: real Provider budget run; set AGENT_RUNTIME_REAL_RUN=1 with an authenticated CLI')
+
+
+def _interpreter_environment():
+    """The minimum environment the local interpreter needs to start on this host (no Provider keys)."""
+    return {key: os.environ[key] for key in ("SYSTEMROOT",) if key in os.environ} if os.name == "nt" else {"PATH": "/usr/bin:/bin"}
 
 
 @pytest.mark.real_run
-@_REAL
 def test_actual_process_is_stopped_by_shorter_enclosing_deadline(tmp_path):
+    """Local process only (no Provider): the enclosing deadline stops the Runtime-started process."""
     started=time.monotonic()
     with pytest.raises(CliProcessTimeout) as caught:
         run_cli_process(argv=[sys.executable,'-I','-c','import time;print("started",flush=True);time.sleep(20)'],
-            prompt='',cwd=tmp_path,timeout_seconds=20,environment={'PATH':'/usr/bin:/bin'},deadline_monotonic=started+1)
+            prompt='',cwd=tmp_path,timeout_seconds=20,environment=_interpreter_environment(),deadline_monotonic=started+1)
     assert 'started' in caught.value.stdout
     assert caught.value.stop_reason=='timeout'
     assert time.monotonic()-started<10
 
 
 @pytest.mark.real_run
-@_REAL
 def test_expired_deadline_never_launches_actual_command(tmp_path):
+    """Local prelaunch check (no Provider): an expired deadline never creates the process."""
     marker=tmp_path/'unexpected'
     with pytest.raises(CliProcessTimeout):
         run_cli_process(argv=[sys.executable,'-I','-c',f'from pathlib import Path;Path({str(marker)!r}).write_text("started")'],

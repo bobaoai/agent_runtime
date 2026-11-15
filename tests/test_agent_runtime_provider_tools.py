@@ -200,7 +200,7 @@ def callback_run(tmp_path, monkeypatch, factory, *, payload=None, missing_observ
         return result
     monkeypatch.setattr(claude, "ClaudeAdapter", lambda **fields: adapter_type(**fields, process_runner=process))
     return run_local_workflow_test(root, "summarize_note", input_payload={},
-        cli_path=_fake_cli(tmp_path), tool_session_factory=factory)
+        cli_path=_fake_cli(tmp_path, monkeypatch), tool_session_factory=factory)
 
 
 @pytest.mark.fake_run
@@ -343,7 +343,7 @@ def test_callback_executes_only_the_prepared_child_through_kernel(tmp_path, monk
             workspace.mkdir()
             artifacts, ledger = InMemoryCellArtifactStore(), InMemoryModuleExecutionLedger()
             adapter = claude.ClaudeAdapter(release_registry=child.registry, artifact_host=artifacts,
-                workspace_root=workspace, cli_path=_fake_cli(tmp_path / "child_source"))
+                workspace_root=workspace, cli_path=_fake_cli(tmp_path / "child_source", monkeypatch))
             run, record = local._run_prepared_workflow_node(registry=child.registry, workflow=child.release,
                 selection=selection, input_payload=payload["input_payload"], idempotency_key="child_requested",
                 artifact_host=artifacts, ledger=ledger, workspace_root=workspace, adapter=adapter)
@@ -415,7 +415,8 @@ def test_process_cancellation_from_other_thread_stops_actual_process(tmp_path, u
     started = time.monotonic()
     try:
         with pytest.raises(CliProcessInterrupted if user else CliProcessError) as caught:
-            run_cli_process(argv=[sys.executable, "-I", "-B", "-c", "import time;print('started',flush=True);time.sleep(15)"],
+            # Fixed bytes: text-mode print would write CRLF on Windows; Runtime keeps the bytes it receives.
+            run_cli_process(argv=[sys.executable, "-I", "-B", "-c", "import os,time;os.write(1,b'started\\n');time.sleep(15)"],
                 prompt="", cwd=tmp_path, timeout_seconds=20, environment={},
                 **{("user_cancel_requested" if user else "cancel_requested"): event.is_set})
         assert time.monotonic() - started < 5
@@ -426,23 +427,21 @@ def test_process_cancellation_from_other_thread_stops_actual_process(tmp_path, u
 
 
 @pytest.mark.parametrize("user", [True, False])
-def test_node_helper_cancels_actual_child_process_with_distinct_reason(tmp_path, user):
+def test_node_helper_cancels_actual_child_process_with_distinct_reason(tmp_path, monkeypatch, user):
     from agent_runtime.execution import execution_local_invocation as local
     from agent_runtime.invocation.invocation_claude_cli_execution import ClaudeAdapter
     from test_agent_runtime_local_model_preparation import _resource_test_module
-    from test_agent_runtime_claude_native_tools import _init
+    from test_agent_runtime_claude_native_tools import _init, _scripted_cli, SYNTHETIC_CLAUDE_HELP
     root = _resource_test_module(tmp_path / "definition", tools=())
     saved, selection = local.prepare_local_workflow_module(root, "summarize_note")
     marker = tmp_path / "child_started"
-    executable = tmp_path / "local_cli"
-    executable.write_text(f"#!{sys.executable}\n" + "import json,os,sys,time\n"
+    executable = _scripted_cli(tmp_path / "local_cli", "import json,os,sys,time\n"
         + "if '--help' in sys.argv or '--version' in sys.argv:\n"
-        + " print('fixture --safe-mode --restricted --tools --settings --effort --json-schema --strict-mcp-config --add-dir')\n"
+        + f" print({SYNTHETIC_CLAUDE_HELP!r})\n"
         + "else:\n"
         + f" open({str(marker)!r},'w').write(str(os.getpid()))\n"
         + f" print({json.dumps(_init(()))!r},flush=True)\n"
-        + " time.sleep(30)\n")
-    executable.chmod(0o700)
+        + " time.sleep(30)\n", monkeypatch)
     workspace = tmp_path / "child_workspace"
     workspace.mkdir()
     artifacts, ledger = InMemoryCellArtifactStore(), InMemoryModuleExecutionLedger()

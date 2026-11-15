@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -143,6 +144,135 @@ def _calls(record):
     return record["execution_log"]["attempts"][0]["tool_calls"]
 
 
+# --- Oracles over the public record (pure; exercised on synthetic records below) -----------------
+
+_PYTEST_PASSED = re.compile(r"\b1 passed in \d+(?:\.\d+)?s\b")
+
+
+def _tokens(text):
+    """Whitespace tokens with surrounding quotes removed, case-folded (Windows paths compare case-insensitively)."""
+    return [token.strip("'\"").casefold() for token in str(text).split()]
+
+
+def _is_exactly(command, declared):
+    """The recorded command is the declared one, token for token: nothing prefixed, appended or chained."""
+    return _tokens(command) == _tokens(declared)
+
+
+def _runs_program(command, invocation):
+    """Whether a recorded shell command runs `invocation` as a command of its own.
+
+    Codex records the shell wrapper (for example pwsh -Command "..." or bash -lc '...'); its script
+    is split at command separators, and one segment must begin with the invocation's tokens. An
+    echo or other command that merely mentions the invocation does not qualify.
+    """
+    text = str(command).replace("\\\\", "\\")
+    for wrapper in (" -Command ", " -lc ", " -c "):
+        if wrapper in text:
+            text = text.split(wrapper, 1)[1]
+            break
+    wanted = _tokens(invocation)
+    for segment in re.split(r"&&|\|\||[;\n|]", text):
+        tokens = _tokens(segment)
+        if tokens[:1] == ["&"]:  # PowerShell call operator.
+            tokens = tokens[1:]
+        if tokens[:len(wanted)] == wanted:
+            return True
+    return False
+
+
+def _declared_pytest_passes(record, command):
+    """Completed Bash calls that ran exactly the declared pytest command and returned pytest's own passing output.
+
+    The Bash result must not be an error or interrupted, and its stdout must carry pytest -q's
+    progress line and summary. An echo, a chained command or another program does not count.
+    """
+    passes = []
+    for call in _calls(record):
+        if (call.get("tool_name") != "Bash" or call.get("status") != "completed"
+                or not _is_exactly((call.get("request") or {}).get("command", ""), command)):
+            continue
+        response = call.get("response") or {}
+        block, result = response.get("tool_result") or {}, response.get("tool_use_result") or {}
+        stdout = str(result.get("stdout", ""))
+        if not block.get("is_error") and not result.get("interrupted") and "[100%]" in stdout and _PYTEST_PASSED.search(stdout):
+            passes.append(call)
+    return passes
+
+
+READBACK_SCRIPT = '''import hashlib, sys
+from pathlib import Path
+body = Path(sys.argv[1]).read_bytes()
+print("READBACK sha256=" + hashlib.sha256(body).hexdigest())
+print(body.decode("utf-8", "replace"))
+'''
+
+
+def _verified_readbacks(record, saved_bytes, invocation):
+    """Completed runs of the declared reader invocation, after the fixture MCP call, that hashed the saved file.
+
+    The test-owned readback.py prints the SHA-256 of the bytes it read; the command must run that
+    declared invocation itself (not echo or mention it) and its output must carry the digest of
+    the final numbers.json.
+    """
+    calls = _calls(record)
+    fetched = next((index for index, call in enumerate(calls) if str(call.get("tool_name", "")).endswith("fixture_numbers")
+                    and call.get("status") == "completed"
+                    and all(value in json.dumps(call.get("response")) for value in ("1234", "5678"))), None)
+    if fetched is None:
+        return []
+    digest = "READBACK sha256=" + hashlib.sha256(saved_bytes).hexdigest()
+    readbacks = []
+    for call in calls[fetched + 1:]:
+        response = call.get("response") or {}
+        if (call.get("tool_name") == "command_execution" and call.get("status") == "completed"
+                and response.get("exit_code") == 0
+                and _runs_program((call.get("request") or {}).get("command", ""), invocation)
+                and digest in str(response.get("aggregated_output", ""))):
+            readbacks.append(call)
+    return readbacks
+
+
+# Claude's own message when a saved Profile requires its sandbox and the host cannot provide it.
+_CLAUDE_SANDBOX_REFUSAL = re.compile(r"sandbox required but unavailable|Refusing to start without a working sandbox")
+_COMMAND_REFUSAL = re.compile(r"(?i)permission|denied|not permitted|sandbox")
+
+
+def _saved_strict_shell_outcome(record, command):
+    """Claude's own attributed outcome for the requested command under a saved strict denied+Shell Profile.
+
+    Returns one of:
+    - claude_refused_to_start_without_its_sandbox: a provider failure with a nonzero exit, Claude's
+      own sandbox-required refusal on stderr, and no Bash call at all;
+    - claude_ran_the_requested_command: the call completed and the exact requested command's Bash
+      result carries its output;
+    - claude_refused_the_requested_command: the call completed and the exact requested command was
+      refused (listed in Claude's permission denials, or an error result whose text is a refusal).
+    Anything else, including another command's failure or an unexplained failure, is None.
+    """
+    trace = record.get("provider_trace") or {}
+    detail = record.get("failure_detail") or {}
+    bash = [call for call in _calls(record) if call.get("tool_name") == "Bash"]
+    if (record.get("status") == "failed" and not bash and detail.get("failure_class") == "provider"
+            and detail.get("failure_code") == "claude_cli_result_missing_or_invalid"
+            and trace.get("exit_code") not in (0, None) and _CLAUDE_SANDBOX_REFUSAL.search(str(trace.get("stderr") or ""))):
+        return "claude_refused_to_start_without_its_sandbox"
+    if record.get("status") != "completed":
+        return None
+    denied = [item for item in trace.get("permission_denials") or []
+              if _is_exactly(((item or {}).get("tool_input") or {}).get("command", ""), command)]
+    for call in bash:
+        if not _is_exactly((call.get("request") or {}).get("command", ""), command):
+            continue
+        response = call.get("response") or {}
+        block, result = response.get("tool_result") or {}, response.get("tool_use_result") or {}
+        if call.get("status") == "completed" and not block.get("is_error") and "DENIED_PROFILE_ok" in str(result.get("stdout", "")):
+            return "claude_ran_the_requested_command"
+        if denied or (call.get("status") == "failed" and _COMMAND_REFUSAL.search(str(block.get("content", "")))):
+            return "claude_refused_the_requested_command"
+    return None
+
+
 def _attempt_row(record):
     (row,) = record["attempt_workspaces"]
     return row
@@ -261,32 +391,44 @@ def test_r4_claude_mcp_only_module_uses_the_declared_connection_without_leaking_
 @pytest.mark.real_run
 @CLAUDE
 def test_r5_claude_saved_denied_shell_reports_claudes_own_result(tmp_path):
-    root = _module_root(tmp_path, "Run exactly this shell command once: printf 'DENIED_PROFILE_%s' ok\nReturn its output, "
+    """An explicitly saved strict Profile (network denied with Shell) reaches Claude unchanged.
+
+    Claude decides whether it can honor it; Runtime reports that outcome with its attribution.
+    This is not an ordinary-call default and asserts no Runtime sandbox.
+    """
+    command = "printf 'DENIED_PROFILE_%s' ok"
+    root = _module_root(tmp_path, f"Run exactly this shell command once: {command}\nReturn its output, "
                         "or the exact refusal you received, as the summary.\n", tool_policy=("read", "shell"),
                         network_policy="denied")
     record = _run(root, "claude_cli", command_permits=("printf:*",))
-    _save("R5_claude_saved_denied_shell", "claude_cli", record, settings=record["provider_trace"].get("settings"))
+    outcome = _saved_strict_shell_outcome(record, command)
+    _save("R5_claude_saved_denied_shell", "claude_cli", record, settings=record["provider_trace"].get("settings"),
+          outcome=outcome)
     sandbox = record["provider_trace"]["settings"]["sandbox"]
-    assert sandbox["enabled"] is True and sandbox["failIfUnavailable"] is True  # Recorded exactly; Claude decides.
-    assert record["status"] in {"completed", "failed"}
+    assert sandbox["enabled"] is True and sandbox["failIfUnavailable"] is True  # Passed to Claude unchanged.
+    assert outcome is not None, (record["status"], record.get("failure_detail"), record["provider_trace"].get("stderr"))
 
 
 @pytest.mark.real_run
 @CLAUDE
 def test_r5a_claude_coding_pattern_edits_the_project_directory_which_survives_cleanup(tmp_path):
     project = _package(tmp_path / "project", broken=True)
+    interpreter = Path(sys.executable).as_posix()  # The exact interpreter selected for this host (with pytest).
+    command = f"{interpreter} -m pytest -q -p no:cacheprovider"
     root = _module_root(tmp_path, "The current directory is a small Python project whose test fails. Use the Read and "
                         "Edit file tools to fix calc.py so test_calc.py passes. The only pre-approved shell command is "
-                        "exactly: python -m pytest -q -p no:cacheprovider\nRun that command once, as written (no cd, no "
+                        f"exactly: {command}\nRun that command once, as written (no cd, no "
                         "other commands), and return the final pytest summary line as the summary.\n",
                         tool_policy=("edit", "read", "search", "shell"),
                         attempt_workspace_policy="explicit_project_read_write", network_policy="provider_managed")
-    record = _run(root, "claude_cli", project_directory=project, command_permits=("python -m pytest:*",))
-    queried, cleaned, folder = _expire_and_clean(record) if record["status"] == "completed" else (None, None, None)
-    _save("R5a_claude_coding", "claude_cli", record, calc=(project / "calc.py").read_text(), cleanup=str(cleaned))
+    record = _run(root, "claude_cli", project_directory=project, command_permits=(f"{interpreter} -m pytest:*",))
+    passes = _declared_pytest_passes(record, command) if record["status"] == "completed" else []
+    queried, cleaned, folder = _expire_and_clean(record) if passes else (None, None, None)
+    _save("R5a_claude_coding", "claude_cli", record, calc=(project / "calc.py").read_text(), cleanup=str(cleaned),
+          interpreter=interpreter, declared_pytest_passes=len(passes))
     assert record["status"] == "completed", record["failure_detail"]
-    assert "a + b" in (project / "calc.py").read_text() and "passed" in record["output"]["summary"]
-    assert any(call["tool_name"] == "Bash" and "pytest" in json.dumps(call["request"]) for call in _calls(record))
+    assert "a + b" in (project / "calc.py").read_text()
+    assert passes, "the declared interpreter's pytest run must itself pass in its actual Bash result"
     assert cleaned.outcome == "deleted" and not folder.exists() and (project / "test_calc.py").is_file()
 
 
@@ -517,9 +659,12 @@ def test_c5_codex_mcp_data_chain_with_shell(monkeypatch):
     base, provenance = _host_style_root("c5")
     output = base / "output"
     output.mkdir()
+    (output / "readback.py").write_text(READBACK_SCRIPT, encoding="utf-8")  # Test-owned reader in the project.
+    interpreter = str(Path(sys.executable))
     root = _module_root(base, "Call the MCP tool fixture_numbers once. Save its two numbers to numbers.json in the "
-                        "current directory as {\"first\": <first>, \"second\": <second>}, read numbers.json back, then "
-                        "create summary.json containing {\"sum\": <first + second>}. Return 'sum=<value>' as the summary.\n",
+                        "current directory as {\"first\": <first>, \"second\": <second>}. Then read numbers.json back by "
+                        f"running exactly: {interpreter} readback.py numbers.json\nUse the numbers it prints to create "
+                        "summary.json containing {\"sum\": <first + second>}. Return 'sum=<value>' as the summary.\n",
                         tool_policy=("edit", "mcp__fixture", "read", "shell"),
                         attempt_workspace_policy="explicit_project_read_write", network_policy="provider_managed")
     _fixture_config(root, base, "codex_cli")
@@ -530,9 +675,13 @@ def test_c5_codex_mcp_data_chain_with_shell(monkeypatch):
             files[path.name] = path.read_text()
         except OSError as exc:
             files[path.name] = f"<unreadable: {type(exc).__name__}: {exc}>"
-    _save("C5_codex_mcp_data_chain", "codex_cli", record, files=files, **provenance)
+    saved = (output / "numbers.json").read_bytes() if (output / "numbers.json").is_file() else b""
+    readbacks = _verified_readbacks(record, saved, f"{interpreter} readback.py numbers.json")
+    _save("C5_codex_mcp_data_chain", "codex_cli", record, files=files, verified_readbacks=len(readbacks),
+          interpreter=interpreter, **provenance)
     assert record["status"] == "completed", record["failure_detail"]
     assert json.loads(files["numbers.json"]) == {"first": 1234, "second": 5678}
+    assert readbacks, "the fixture MCP result must be saved and then actually read back from numbers.json"
     assert json.loads(files["summary.json"]) == {"sum": 6912}
     assert SENTINEL not in json.dumps(record, default=str)
 
@@ -555,3 +704,100 @@ def test_c6_codex_injected_stop_failure_retains_its_schema_folder(tmp_path, monk
     assert record["failure_detail"]["failure_code"] == "codex_cli_cleanup_failed"
     assert "retained at" in record["failure_detail"]["provider_error_message"]
     assert (row["sealed"], row["seal_skipped_reason"]) == (False, "process_stop_unconfirmed")
+
+
+# --- The live oracles on synthetic public records (no CLI, model or process) --------------------
+
+def _synthetic(calls, **fields):
+    return {"execution_log": {"attempts": [{"tool_calls": calls}]}, **fields}
+
+
+def _bash(command, *, status="completed", stdout="", is_error=False, interrupted=False):
+    return {"tool_name": "Bash", "status": status, "request": {"command": command},
+            "response": {"tool_result": {"type": "tool_result", "is_error": is_error, "content": stdout},
+                         "tool_use_result": {"stdout": stdout, "stderr": "", "interrupted": interrupted}}}
+
+
+_PYTEST_OUTPUT = ".                                                                        [100%]\r\n1 passed in 0.01s"
+
+
+@pytest.mark.deterministic
+def test_r5a_oracle_accepts_only_the_declared_pytest_programs_own_passing_result():
+    interpreter = "C:/env/Scripts/python.exe"
+    command = f"{interpreter} -m pytest -q -p no:cacheprovider"
+    assert len(_declared_pytest_passes(_synthetic([_bash(command, stdout=_PYTEST_OUTPUT)]), command)) == 1
+    rejected = {
+        "echo of the command and summary": _bash(f'echo "{command} [100%] 1 passed in 0.01s"', stdout="[100%] 1 passed in 0.01s"),
+        "chained echo": _bash(f"{command}; echo '[100%] 1 passed in 0.01s'", stdout=_PYTEST_OUTPUT),
+        "other program with the same prefix": _bash(f"{interpreter} -m pytest_fake -q -p no:cacheprovider",
+                                                    stdout=_PYTEST_OUTPUT),
+        "error result": _bash(command, stdout=_PYTEST_OUTPUT, is_error=True),
+        "interrupted": _bash(command, stdout=_PYTEST_OUTPUT, interrupted=True),
+        "failing pytest": _bash(command, stdout=".                [100%]\r\n1 failed in 0.02s"),
+        "not completed": _bash(command, status="failed", stdout=_PYTEST_OUTPUT),
+        "other interpreter": _bash("python -m pytest -q -p no:cacheprovider", stdout=_PYTEST_OUTPUT),
+    }
+    for name, call in rejected.items():
+        assert _declared_pytest_passes(_synthetic([call]), command) == [], name
+
+
+def _command(command, output, *, exit_code=0, status="completed"):
+    return {"tool_name": "command_execution", "status": status, "request": {"command": command},
+            "response": {"command": command, "aggregated_output": output, "exit_code": exit_code, "status": status}}
+
+
+@pytest.mark.deterministic
+def test_c5_oracle_requires_the_readers_hash_of_the_saved_file_after_the_fixture_call():
+    saved = b'{"first": 1234, "second": 5678}\n'
+    digest = "READBACK sha256=" + hashlib.sha256(saved).hexdigest()
+    fetched = {"tool_name": "fixture_numbers", "status": "completed", "request": {},
+               "response": {"first": 1234, "second": 5678}}
+    invocation = r"C:\env\Scripts\python.exe readback.py numbers.json"
+    wrapped = r'"C:\pwsh\pwsh.exe" -NoProfile -Command "Set-Content numbers.json $data; C:\\env\\Scripts\\python.exe readback.py numbers.json"'
+    reader = _command(wrapped, digest + "\n" + saved.decode())
+    assert len(_verified_readbacks(_synthetic([fetched, reader]), saved, invocation)) == 1
+    assert len(_verified_readbacks(_synthetic([fetched, _command(invocation, digest)]), saved, invocation)) == 1
+    rejected = {
+        "echo mentioning the file and numbers": [fetched, _command('echo "numbers.json 1234 5678"', "numbers.json 1234 5678")],
+        "echo of the reader with the expected digest": [fetched, _command(f"echo {invocation}", digest)],
+        "hash of other bytes": [fetched, _command(invocation, "READBACK sha256=" + "0" * 64)],
+        "reader before the fixture call": [reader, fetched],
+        "reader failed": [fetched, _command(invocation, digest, exit_code=1)],
+        "no fixture call": [reader],
+    }
+    for name, calls in rejected.items():
+        assert _verified_readbacks(_synthetic(calls), saved, invocation) == [], name
+
+
+@pytest.mark.deterministic
+def test_r5_oracle_requires_claudes_own_attributed_outcome():
+    command = "printf 'DENIED_PROFILE_%s' ok"
+    refusal = {"status": "failed", "failure_detail": {"failure_class": "provider",
+               "failure_code": "claude_cli_result_missing_or_invalid"},
+               "provider_trace": {"exit_code": 1, "stderr": "Error: sandbox required but unavailable: ...\n"
+                                  "  Refusing to start without a working sandbox (see sandbox.failIfUnavailable)."}}
+    assert _saved_strict_shell_outcome(_synthetic([], **refusal), command) == "claude_refused_to_start_without_its_sandbox"
+    ran = _bash(command, stdout="DENIED_PROFILE_ok")
+    assert _saved_strict_shell_outcome(_synthetic([ran], status="completed"), command) == "claude_ran_the_requested_command"
+    refused = _bash(command, status="failed", stdout="Operation not permitted", is_error=True)
+    assert _saved_strict_shell_outcome(_synthetic([refused], status="completed"), command) == "claude_refused_the_requested_command"
+    listed = _synthetic([_bash(command, status="failed")], status="completed",
+                        provider_trace={"permission_denials": [{"tool_name": "Bash", "tool_input": {"command": command}}]})
+    assert _saved_strict_shell_outcome(listed, command) == "claude_refused_the_requested_command"
+    rejected = {
+        "failure without Claude's sandbox refusal": _synthetic([], **{**refusal, "provider_trace": {"exit_code": 1, "stderr": "boom"}}),
+        "failure with an arbitrary sandbox word": _synthetic([], **{**refusal, "provider_trace": {"exit_code": 1,
+                                                                    "stderr": "sandbox: unrelated warning"}}),
+        "failure with a zero exit": _synthetic([], **{**refusal, "provider_trace": {"exit_code": 0, "stderr":
+                                                                 "sandbox required but unavailable"}}),
+        "another failure class": _synthetic([], **{**refusal, "failure_detail": {"failure_class": "transport",
+                                                                 "failure_code": "claude_cli_process_failed"}}),
+        "completed without a command result": _synthetic([], status="completed"),
+        "an unrelated command failed": _synthetic([_bash("unrelated_missing_program", status="failed",
+                                                         stdout="command not found", is_error=True)], status="completed"),
+        "the requested command failed without a refusal": _synthetic([_bash(command, status="failed", stdout="exit 1",
+                                                                            is_error=True)], status="completed"),
+        "a command ran, so not a refusal to start": _synthetic([ran], **refusal),
+    }
+    for name, record in rejected.items():
+        assert _saved_strict_shell_outcome(record, command) is None, name

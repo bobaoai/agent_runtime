@@ -100,8 +100,7 @@ def environment(tmp_path, monkeypatch):
 
 def _outside_attempts(root):
     """Host files apart from the retained Attempt folders a Test Run now keeps."""
-    retained = str(Path(".runtime") / "attempt_workspaces")
-    return {name: body for name, body in _files(root).items() if not name.startswith(retained)}
+    return {name: body for name, body in _files(root).items() if not name.startswith(".runtime/attempt_workspaces/")}
 
 
 def _assert_retained(root, record):
@@ -221,8 +220,8 @@ def test_public_codex_cli_resolves_relative_executable_before_actual_attempt_cwd
     from agent_runtime.invocation.invocation_process_execution import run_cli_process
     monkeypatch.setattr(codex, "run_cli_process", run_cli_process)
     root, _, resources, _, _, _ = environment
+    from test_agent_runtime_claude_native_tools import _scripted_cli
     executable = root / "bin" / "codex"
-    executable.parent.mkdir()
     launched = tmp_path / "launched.jsonl"
     events = [
         {"type": "thread.started", "thread_id": "synthetic"}, {"type": "turn.started"},
@@ -230,7 +229,8 @@ def test_public_codex_cli_resolves_relative_executable_before_actual_attempt_cwd
             "text": json.dumps({"summary": "relative executable ran"})}},
         {"type": "turn.completed", "usage": {"input_tokens": 8, "output_tokens": 3}},
     ]
-    executable.write_text(f"#!{sys.executable}\n" + f'''
+    # Named substitute for the Codex executable, launched natively on POSIX and through the interpreter on Windows.
+    _scripted_cli(executable, f'''
 import json, os, sys
 with open({str(launched)!r}, "a") as output:
     output.write(json.dumps({{"argv": sys.argv, "cwd": os.getcwd()}}) + "\\n")
@@ -242,8 +242,7 @@ else:
     assert "exec" in sys.argv and sys.stdin.read()
     for event in {events!r}:
         print(json.dumps(event))
-''')
-    executable.chmod(0o700)
+''', monkeypatch)
     payload = tmp_path / "input.json"
     payload.write_text("{}")
     monkeypatch.chdir(root)

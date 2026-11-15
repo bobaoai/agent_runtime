@@ -72,7 +72,8 @@ def _prepared_bundle(root, **kwargs):
                                   for f in fields(RuntimeReleaseBundle)})
 
 def _files(root):
-    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    """Every file under root by its POSIX relative path (the same keys on every host)."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def _cli(root, source, version="v1", *extra):
@@ -338,13 +339,11 @@ def test_cli_exit_codes_and_output_channels(tmp_path):
 
 def test_two_reviewers_share_one_default_base_without_model_profiles(tmp_path):
     first_source, _ = _source(tmp_path / "first")
-    second_source, registration = _source(tmp_path / "second")
     other_id = "another_test_reviewer"
-    for path in second_source.rglob("*"):
-        if path.is_file():
-            path.write_text(path.read_text().replace(MODULE_ID, other_id))
-    (registration.parent / "prompt.md").write_text("Review a different frozen subject and return the required typed JSON.\n")
-    registration.parent.rename(registration.parent.with_name(other_id))
+    # A second task source built directly with its own Module ID (no rename of a populated tree).
+    second_source = _task_project(tmp_path / "second", module_id=other_id)
+    module_root = second_source / ".claude/skills" / SKILL_ID / "runtime_modules" / other_id
+    (module_root / "prompt.md").write_text("Review a different frozen subject and return the required typed JSON.\n")
     root = tmp_path / "host"
     first = _register(root, first_source).submitted_bundle
     second = register_reviewer(root, source_root=second_source, skill_id=SKILL_ID,

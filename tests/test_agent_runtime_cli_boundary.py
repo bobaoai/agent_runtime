@@ -1,11 +1,13 @@
 """Outer CLI boundary (R6): native configuration, selected MCP, project folders and retention.
 
 Deterministic tests cover the exact recorded-tool mapping, Claude rules and
-settings per layout, host command permits, MCP admission, rendering and
-redaction, the Codex host-MCP selection, project directory validation,
-material operations on the current host, private-directory retention, and
-Attempt seal and maintenance. One real_run test checks the Codex config merge
-against the host-named binary with a synthetic CODEX_HOME (no model call).
+settings per layout, host command permits, MCP admission and rendering, the
+Codex host-MCP selection, project directory validation, material operations on
+the current host, private-directory retention, and Attempt seal and maintenance.
+fake_run tests drive the real Adapters with a named substitute for the Provider
+process (canned events or an injected invoker) to check redaction, layouts and
+refusals end to end. One real_run test checks the Codex config merge against the
+host-named binary with a synthetic CODEX_HOME (no model call).
 """
 import hashlib
 import json
@@ -29,13 +31,13 @@ from agent_runtime.invocation.invocation_tool_definition import callback_tool_na
 from agent_runtime.registry.registry_module_authoring import ModuleReviewer
 import test_agent_runtime_codex_execution_outcomes as codex_cases
 import test_agent_runtime_native_structured_output as native
+from test_agent_runtime_claude_native_tools import SYNTHETIC_CLAUDE_HELP
 from test_agent_runtime_module_authoring import _requirements
 
 
 WINDOWS = os.name == "nt"
 SENTINEL = "SENTINEL-VALUE-7f3a9c"
-_HELP = ("--safe-mode --tools --allowedTools --permission-mode --settings --effort --json-schema "
-         "--strict-mcp-config --add-dir")
+_HELP = SYNTHETIC_CLAUDE_HELP  # One synthetic help text for every Claude test.
 
 
 def _claude_profile(**changes):
@@ -191,7 +193,7 @@ _FIXTURE = {"config": {"command": "python", "args": ["server.py"], "env": {"FIXT
             "environment_keys": ["FIXTURE_TOKEN"]}
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_claude_declared_mcp_reaches_the_cli_only_through_a_private_mcp_json(tmp_path, monkeypatch):
     monkeypatch.setenv("FIXTURE_TOKEN", SENTINEL)
     monkeypatch.setenv("RUNTIME_DATABASE_URL", "postgres://never-forwarded")
@@ -217,7 +219,7 @@ def test_claude_declared_mcp_reaches_the_cli_only_through_a_private_mcp_json(tmp
     assert mcp_loaded or "mcp" not in sys.modules  # An ordinary call imports no MCP library.
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_claude_unconfigured_mcp_is_refused_and_undeclared_is_not_passed(tmp_path, monkeypatch):
     result, trace, seen, cell = _claude_call(tmp_path, monkeypatch,
         _claude_compiled(tmp_path, tools=("mcp__missing",)), suffix="missing", mcp_servers={"fixture": _FIXTURE})
@@ -233,7 +235,7 @@ def test_claude_unconfigured_mcp_is_refused_and_undeclared_is_not_passed(tmp_pat
     assert argv[argv.index("--mcp-config") + 1] == '{"mcpServers":{}}'
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_claude_project_directory_is_the_cwd_and_only_write_grant(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
@@ -251,7 +253,7 @@ def test_claude_project_directory_is_the_cwd_and_only_write_grant(tmp_path, monk
     assert "sandbox" not in trace["settings"]
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_claude_draft_layout_runs_in_work_with_scratch_writes_and_materials_denied(tmp_path, monkeypatch):
     compiled = _claude_compiled(tmp_path, tools=("edit", "read", "search"), workspace="own_draft_read_write")
     result, trace, seen, _ = _claude_call(tmp_path, monkeypatch, compiled, suffix="draft")
@@ -262,7 +264,7 @@ def test_claude_draft_layout_runs_in_work_with_scratch_writes_and_materials_deni
     assert trace["effective_configuration"]["command_scope"] == "none"
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 @pytest.mark.parametrize("case", ["missing_project", "unexpected_project", "permits_without_shell"])
 def test_claude_refuses_inconsistent_call_resources_before_any_process(tmp_path, monkeypatch, case):
     project = tmp_path / "project"
@@ -303,7 +305,7 @@ def _codex_execute(executor, request, artifacts):
     return result, trace
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_codex_sentinel_reaches_only_the_child_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("FIXTURE_TOKEN", SENTINEL)
     servers = {"fixture": {"config": {"command": "python", "args": ["server.py"], "env_vars": ["FIXTURE_TOKEN"]},
@@ -324,7 +326,7 @@ def test_codex_sentinel_reaches_only_the_child_environment(tmp_path, monkeypatch
     assert effective["host_mcp_disabled"] == [] and effective["host_mcp_overlaid"] == []
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_codex_unconfigured_mcp_and_command_permits_are_refused_before_the_invoker(tmp_path):
     executor, request, artifacts, calls = _codex_mcp_env(tmp_path, lambda _: pytest.fail("invoker reached"))
     result, _ = _codex_execute(executor, request, artifacts)
@@ -336,7 +338,7 @@ def test_codex_unconfigured_mcp_and_command_permits_are_refused_before_the_invok
     assert calls == []
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_codex_valid_result_with_incomplete_capture_is_accepted(tmp_path):
     raw = codex_cases.raw_events([codex_cases.message(), codex_cases.terminal()])
     env = codex_cases.environment(tmp_path, lambda _: codex.CodexCliInvocationResult(
@@ -846,7 +848,7 @@ def _listing_failure(kind, argv):
     return result
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 @pytest.mark.parametrize("kind,failure_class,failure_code", [
     ("subprocess_timeout", "timeout", "codex_cli_timeout"),
     ("runtime_timeout", "timeout", "codex_cli_timeout"),
@@ -949,7 +951,7 @@ def test_codex_profile_declares_the_attempt_materials_as_read_and_writes_only_de
     assert rendered == ["permissions.runtime_attempt.filesystem=" + codex._toml(profile["filesystem"])]
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_codex_workspace_call_passes_its_materials_folder_as_a_read_entry(tmp_path):
     seen = []
 
@@ -979,7 +981,7 @@ def _explicit_access_entries(folder):
     return [entry for entry in entries if "(I)" not in entry], entries
 
 
-@pytest.mark.deterministic
+@pytest.mark.fake_run
 def test_attempt_task_folders_keep_inherited_host_access_and_host_readback(tmp_path):
     import shutil
     import stat

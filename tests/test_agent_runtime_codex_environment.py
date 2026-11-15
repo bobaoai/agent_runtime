@@ -1,6 +1,5 @@
 """Codex tool-free v5 configuration, host-login reuse and launch-guard tests."""
 from dataclasses import asdict
-import os
 import subprocess
 
 import pytest
@@ -152,10 +151,9 @@ def test_missing_live_host_rejected_before_private_state_preparation(tmp_path, m
 @pytest.mark.fake_run
 @pytest.mark.parametrize("closed", [False, True])
 def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, closed):
-    import sys
     from agent_runtime.invocation import invocation_process_execution as processes
-    executable = tmp_path / "synthetic_codex"
-    executable.write_text(f"#!{sys.executable}\n" +
+    from test_agent_runtime_claude_native_tools import _scripted_cli
+    executable = _scripted_cli(tmp_path / "synthetic_codex",
         "import sys\n"
         "if sys.argv[1:] == ['--version']:\n"
         "    print('codex synthetic-local-process')\n"
@@ -165,8 +163,7 @@ def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, c
         "    sys.stdin.read()\n"
         f"    sys.stdout.buffer.write({cases.raw_events([cases.message(), cases.terminal()])!r})\n"
         "else:\n"
-        "    raise SystemExit(3)\n")
-    executable.chmod(0o700)
+        "    raise SystemExit(3)\n", monkeypatch)
     env = cases.environment(tmp_path, lambda _: pytest.fail("injected path must not execute"))
     env.request = self_test_request(env.request)
     env.executor._invoker = codex._default_invoke
@@ -187,10 +184,7 @@ def test_default_invoker_real_process_launch_is_guarded(tmp_path, monkeypatch, c
     def recorded_create(argv, **kwargs):
         if str(argv[0]) == str(executable):
             order.append("version" if "--version" in argv else "list" if "mcp" in argv else "exec")
-            if os.name == "nt":
-                # Windows runs only native executables: name the interpreter explicitly.
-                argv = [sys._base_executable, str(executable), *argv[1:]]
-        return create(argv, **kwargs)
+        return create(argv, **kwargs)  # The shared launch seam starts the script on Windows.
     monkeypatch.setattr(processes.HOST_PLATFORM, "create_cli_process", recorded_create)
     env.host = Host()
     result, trace = cases.execute(env)

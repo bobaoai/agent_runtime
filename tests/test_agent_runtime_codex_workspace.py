@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -315,13 +316,21 @@ _PASSING = ("Then return verdict 'passed', one check_result with check_id 'steps
             "assessment and finding_ids [], findings [] and safe_next_step 'none'.\n")
 
 
-@pytest.mark.real_run
-@REAL_GATE
-def test_real_test_run_refuses_the_filesystem_root_as_a_dependency(tmp_path):
+@pytest.mark.deterministic
+def test_real_test_run_refuses_the_filesystem_root_as_a_dependency(tmp_path, monkeypatch):
+    """Prelaunch validation through the public Test Run entry; no Provider, CLI or process is involved.
+
+    The placeholder executable only satisfies argument resolution; any process creation fails the test.
+    """
+    from agent_runtime.invocation.invocation_host_platform_selection import HOST_PLATFORM
+    monkeypatch.setattr(HOST_PLATFORM, "create_cli_process",
+                        lambda *args, **kwargs: pytest.fail("refused resources must not start any process"))
     root = _register(tmp_path, "Capability refusal test.\n" + _PASSING)
+    filesystem_root = Path(Path.cwd().anchor)
     with pytest.raises(LocalResourceError, match="filesystem root"):
         run_local_workflow_test(root, MODULE_ID, input_payload={}, transport_kind="codex_cli", model_id=REAL_MODEL,
-            reasoning_profile=REAL_EFFORT, resources_path=_resources(tmp_path, dependencies=(Path("/"),)))
+            reasoning_profile=REAL_EFFORT, cli_path=Path(sys.executable),
+            resources_path=_resources(tmp_path, dependencies=(filesystem_root,)))
 
 
 _COMMANDS = (
