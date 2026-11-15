@@ -141,6 +141,10 @@ class PosixHostPlatform:
     def provider_environment(self, source, allowed_keys):
         return {key: value for key, value in source.items() if key in allowed_keys}
 
+    def create_task_directory(self, directory):
+        """Owner-only task folder, unchanged POSIX behavior."""
+        Path(directory).mkdir(mode=0o700, exist_ok=True)
+
     def private_directory_identity(self, directory):
         current = directory.stat()
         return current.st_dev, current.st_ino

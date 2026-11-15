@@ -38,6 +38,16 @@ class HostPlatform(Protocol):
     def provider_environment(self, source: Mapping[str, str], allowed_keys) -> dict[str, str]:
         """Filter existing allowed keys and host startup variables."""
 
+    def create_task_directory(self, directory: Path) -> None:
+        """Create one Runtime-owned Attempt task folder (work, materials, scratch), if absent.
+
+        These are ordinary host task folders, not private control state. POSIX
+        keeps owner-only mode 0o700. Windows uses normal creation, so the folder
+        inherits its parent's access: the host user can read back what the CLI
+        wrote and a CLI's own sandbox identity keeps the access its host setup
+        granted on the parent tree. Access control is never edited here.
+        """
+
     def private_directory_identity(self, directory: Path) -> Any:
         """Identity of a directory, compared again before disposal."""
 
@@ -137,6 +147,9 @@ class UnsupportedHostPlatform:
 
     def provider_environment(self, *args, **kwargs):
         raise UnsupportedHostError("Provider environment is unsupported on this host")
+
+    def create_task_directory(self, *args, **kwargs):
+        raise UnsupportedHostError("Attempt task folders are unsupported on this host")
 
     def private_directory_identity(self, *args, **kwargs):
         raise UnsupportedHostError("Private directory identity is unsupported on this host")

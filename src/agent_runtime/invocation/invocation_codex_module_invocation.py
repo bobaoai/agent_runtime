@@ -169,23 +169,50 @@ def _without_declared_servers(overrides: list[str]) -> list[str]:
     return kept
 
 
+MCP_LISTING_PROBE = "codex mcp list"
+
+
+def _without_probe_content(failure: BaseException, codex_bin: str) -> None:
+    """Remove the listing's captured bytes and -c values from a runner failure, in place.
+
+    The failure keeps its own type, exit code, stop reason and cleanup facts, so
+    the call is classified and its stop certainty handled exactly as before. Its
+    streams (transport details, possibly credentials) and the probe command line
+    (declared connection tables) are dropped, so nothing of the listing reaches
+    the Attempt trace or is parsed as provider output.
+    """
+    for name, empty in (("output", ""), ("stderr", ""), ("stdout_bytes", b""), ("stderr_bytes", b"")):
+        if hasattr(failure, name):
+            setattr(failure, name, empty)
+    if isinstance(failure, KeyboardInterrupt) and hasattr(failure, "stdout"):
+        failure.stdout = ""  # CliProcessInterrupted keeps its own stdout attribute.
+    if hasattr(failure, "cmd"):
+        failure.cmd = [codex_bin, "mcp", "list", "--json"]
+
+
 def _listed_codex_mcp_servers(codex_bin: str, overrides: list[str], *, cwd: Path, environment: dict[str, str],
                               timeout_seconds: int, launch_guard, cancellation: dict) -> dict[str, bool]:
     """Names and enabled flags from the selected binary's own ``codex mcp list --json``.
 
     Same cwd, environment and -c overrides as the exec call, so the listing is the
     configuration that call would load. Only name and enabled are kept; the rest
-    of the listing (transport details) is discarded and never recorded.
+    of the listing (transport details) is discarded and never recorded, including
+    when the listing process fails (see _without_probe_content).
     """
-    process = run_cli_process(argv=[codex_bin, *overrides, "mcp", "list", "--json"], prompt="", cwd=cwd,
-        timeout_seconds=min(timeout_seconds, 30), environment=environment,
-        max_output_bytes=_MCP_LIST_OUTPUT_LIMIT, launch_guard=launch_guard, **cancellation)
+    try:
+        process = run_cli_process(argv=[codex_bin, *overrides, "mcp", "list", "--json"], prompt="", cwd=cwd,
+            timeout_seconds=min(timeout_seconds, 30), environment=environment,
+            max_output_bytes=_MCP_LIST_OUTPUT_LIMIT, launch_guard=launch_guard, **cancellation)
+    except BaseException as failure:
+        _without_probe_content(failure, codex_bin)
+        raise
     if process.returncode != 0:
         raise OSError(f"Codex CLI could not list its configured MCP servers (exit {process.returncode})")
     try:
         listed = json.loads(process.stdout or "")
-    except ValueError as exc:
-        raise OSError("Codex CLI MCP server list is not JSON") from exc
+    except ValueError:
+        # Not chained: the decode error holds the listing text.
+        raise OSError("Codex CLI MCP server list is not JSON") from None
     if type(listed) is not list or any(type(item) is not dict or type(item.get("name")) is not str
                                        or type(item.get("enabled")) is not bool for item in listed):
         raise OSError("Codex CLI MCP server list has an unexpected shape")
@@ -213,8 +240,13 @@ def select_codex_mcp_servers(argv: list[str], *, cwd: Path, environment: dict[st
         The argv to execute, the sorted names disabled for this call, and the
         sorted declared names overlaid on a host-configured server.
     Raises:
-        OSError: The listing failed or was not understood, a name cannot be
-            addressed by a -c key, or the CLI would enable a different server set.
+        OSError: The listing exited nonzero or was not understood, a name cannot
+            be addressed by a -c key, or the CLI would enable a different server
+            set. The executor records this pre-exec refusal as
+            dependency_unavailable / ADAPTER_BINDING_UNAVAILABLE.
+        Exception: A failure of a listing process itself (timeout, output
+            limit, stream or stop failure, interruption, start failure) keeps the
+            runner's own type and stop facts, without the listing's bytes.
     """
     declared = _declared_codex_mcp_names(argv)
     overrides = _codex_config_overrides(argv)
@@ -270,8 +302,13 @@ def _default_invoke(
     disabled, overlaid = (), ()
     try:
         if len(argv) > 1 and argv[1] == "exec":
-            argv, disabled, overlaid = select_codex_mcp_servers(argv, cwd=cwd, environment=environment,
-                timeout_seconds=timeout_seconds, launch_guard=launch_guard, **cancellation)
+            try:
+                argv, disabled, overlaid = select_codex_mcp_servers(argv, cwd=cwd, environment=environment,
+                    timeout_seconds=timeout_seconds, launch_guard=launch_guard, **cancellation)
+            except BaseException as failure:
+                # Before exec: the trace names the probe; no provider output exists.
+                failure.cli_probe = MCP_LISTING_PROBE
+                raise
         process = run_cli_process(
             argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
             environment=environment, launch_guard=launch_guard, **cancellation,
@@ -388,17 +425,25 @@ def check_codex_external_grants(grants: tuple[Path, ...], *, workspace_root: Pat
             raise PermissionError(f"Codex read grant {grant} overlaps the Runtime Attempt workspace root")
 
 
-def codex_permission_profile(*, write_folders: tuple[Path, ...], network_policy: str) -> dict:
+def codex_permission_profile(*, write_folders: tuple[Path, ...], network_policy: str,
+                             read_folders: tuple[Path, ...] = ()) -> dict:
     """Return the Codex permission profile expressing this call's declared directory scope.
 
-    The profile extends Codex's own read-only base and grants write access to
-    exactly the declared writable folders (the Attempt's private draft or the
-    caller's project directory, and its temporary folder). Tool network is
-    switched off only when the Profile explicitly records ``denied``; with
-    ``provider_managed`` Codex's own configuration applies. Read scope, other
-    paths and command policy stay Codex's and the host's.
+    The profile extends Codex's own read-only base, declares the Runtime-selected
+    read folders (the Attempt's read-only materials) as ``read`` and grants write
+    access to exactly the declared writable folders (the Attempt's private draft
+    or the caller's project directory, and its temporary folder). The ``read``
+    entry states the intended input; it is not claimed as enforcement. Observed
+    on Windows with codex-cli 0.166.0: the sandbox runs commands under its own
+    identity, Codex adds access entries only for write folders, and reading
+    elsewhere relies on the access the host set up on the parent tree (Attempt
+    task folders therefore inherit it). Tool network is switched off only when
+    the Profile explicitly records ``denied``; with ``provider_managed`` Codex's
+    own configuration applies. Other paths and command policy stay Codex's and
+    the host's.
     """
-    filesystem = {str(Path(folder).resolve()): "write" for folder in write_folders}
+    filesystem = {str(Path(folder).resolve()): "read" for folder in read_folders}
+    filesystem.update({str(Path(folder).resolve()): "write" for folder in write_folders})
     profile = {"extends": ":read-only", "filesystem": filesystem}
     if network_policy == "denied":
         profile["network"] = {"enabled": False}
@@ -1108,7 +1153,7 @@ class _CodexCliExecutorBase:
                     if directory.is_symlink():
                         policy_refusal = "Codex workspace directory is a symlink"
                         raise AttemptWorkspaceConflictError(policy_refusal)
-                    directory.mkdir(mode=0o700, exist_ok=True)
+                    HOST_PLATFORM.create_task_directory(directory)
                 def set_stage(value):
                     nonlocal stage
                     stage = value
@@ -1131,7 +1176,8 @@ class _CodexCliExecutorBase:
                 stage = "isolation_preparation"
                 if write_folders:
                     permission = codex_permission_profile(write_folders=write_folders,
-                                                          network_policy=profile.network_policy)
+                                                          network_policy=profile.network_policy,
+                                                          read_folders=(materials,))
                 if resources_body is not None and parse_local_resources(resources_body)["commands"]:
                     # Explicit local-command extension only: its own sandbox read roots
                     # must not include the Runtime temp root or the Codex login location.
@@ -1252,6 +1298,9 @@ class _CodexCliExecutorBase:
                 raise  # Before any Provider or command process; the caller sees the refusal.
             if getattr(exc, "cli_version", None) is not None:
                 trace["cli_version"] = exc.cli_version
+            if getattr(exc, "cli_probe", None) is not None:
+                # The failure happened in a pre-exec probe: codex exec never started.
+                trace["cli_probe"] = exc.cli_probe
             if stage != "local_command_validation" and (
                     isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired, CliProcessInterrupted))
                     or any(getattr(exc, name, None) is not None

@@ -82,6 +82,7 @@ Runtime CLI 负责 setup、注册、执行和查询。Portable CLI 负责准备�
 - [select_codex_mcp_servers](#select_codex_mcp_servers)
 - [seal_attempt_workspace](#seal_attempt_workspace)
 - [maintain_attempt_workspaces](#maintain_attempt_workspaces)
+- [write_attempt_archive](#write_attempt_archive)
 - [AttemptWorkspaceRetentionFacts](#attemptworkspaceretentionfacts)
 - [AttemptWorkspaceMaintenanceResult](#attemptworkspacemaintenanceresult)
 - [PostgresWorkflowInspectionRepository](#postgresworkflowinspectionrepository)
@@ -3123,8 +3124,13 @@ The argv to execute, the sorted names disabled for this call, and the
 sorted declared names overlaid on a host-configured server.
 **Raises**
 
-- `OSError`: The listing failed or was not understood, a name cannot be
-  addressed by a -c key, or the CLI would enable a different server set.
+- `OSError`: The listing exited nonzero or was not understood, a name cannot
+  be addressed by a -c key, or the CLI would enable a different server
+  set. The executor records this pre-exec refusal as
+  dependency_unavailable / ADAPTER_BINDING_UNAVAILABLE.
+- `Exception`: A failure of a listing process itself (timeout, output
+  limit, stream or stop failure, interruption, start failure) keeps the
+  runner's own type and stop facts, without the listing's bytes.
 
 ## seal_attempt_workspace
 
@@ -3188,6 +3194,42 @@ deletion. Runtime folders only: caller project directories are never listed.
 **Raises**
 
 - `ValueError`: Invalid intent, retention, instant, fact or Attempt id.
+
+## write_attempt_archive
+
+Public import: `from agent_runtime.invocation.invocation_workspace_preparation import write_attempt_archive`
+
+```python
+def write_attempt_archive(
+    *,
+    workspace_root: Path,
+    attempt_id: str,
+    file_name: str,
+    content: bytes,
+) -> Path:
+```
+
+Write one archive file inside this Attempt's own archive folder, or refuse.
+
+Under the Attempt's lease, the Attempt must be an ordinary directory whose
+marker names ``attempt_id``, and ``archive`` inside it must be an ordinary
+directory (created here when absent) - never a symlink, junction or other
+reparse point. The file is created exclusively, then the Attempt, archive
+folder and file are checked again. These are path checks (as for Windows
+material checks): a redirection seen before writing means nothing is
+written; one seen afterwards is reported as a refusal, never as success.
+Existing content is never replaced or removed, so a refused scene stays as
+found.
+
+**Returns**
+
+The written file's path.
+**Raises**
+
+- `ValueError`: Invalid Attempt id or file name, or content not bytes.
+- `AttemptWorkspaceConflictError`: The Attempt or archive folder is not
+  Runtime's own ordinary directory, or a check after writing failed.
+- `OSError`: The file could not be created (including one that already exists).
 
 ## AttemptWorkspaceRetentionFacts
 

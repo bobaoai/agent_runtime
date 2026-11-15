@@ -22,6 +22,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import uuid
 
 import pytest
 
@@ -88,7 +90,8 @@ def _save(name, transport, record, **facts):
                 "attempt_workspaces": record.get("attempt_workspaces"),
                 "effective_configuration": trace.get("effective_configuration"),
                 "permission_denials": trace.get("permission_denials"),
-                "tool_calls": [{key: call.get(key) for key in ("tool_name", "status", "request")}
+                "tool_calls": [{**{key: call.get(key) for key in ("tool_name", "status", "request")},
+                                "response_tail": json.dumps(call.get("response"), default=str)[-1500:]}
                                for call in attempts[0].get("tool_calls") or []],
                 "log_complete": attempts[0].get("complete"), "exit_code": trace.get("exit_code"),
                 "stderr_tail": str(trace.get("stderr") or "")[-800:], "facts": facts}
@@ -408,37 +411,87 @@ def test_c1_codex_tool_free_run_with_host_servers_disabled(tmp_path):
     assert _attempt_row(record)["sealed"]
 
 
+def _host_style_root(name):
+    """An ordinary host folder that inherits the user-profile access chain, like a project root.
+
+    pytest creates tmp_path with mode 0o700 (owner-only on Windows with Python 3.13),
+    the host temp folder carries its own protected access list, and an app-package
+    session may redirect application-data writes into its private cache, so none
+    reflects a host project folder: a CLI sandbox identity that the host set up on
+    the user profile cannot traverse them. Codex acceptance therefore uses
+    Path.mkdir with the default mode next to this checkout (where host projects
+    live), or under AGENT_RUNTIME_ACCEPTANCE_ROOT when set. The folder is kept as evidence.
+    """
+    parent = Path(os.environ.get("AGENT_RUNTIME_ACCEPTANCE_ROOT") or Path(__file__).resolve().parents[2])
+    root = parent / "agent_runtime_acceptance" / f"{name}_{uuid.uuid4().hex[:12]}"
+    root.mkdir(parents=True)
+    return root, {"fixture_root": str(root), "fixture_kind": "ordinary host project folder: Path.mkdir default mode "
+                  "next to the checkout, permissions inherited from its parent (not pytest's owner-only tmp_path, "
+                  "the protected host temp folder or redirected application data)"}
+
+
 @pytest.mark.real_run
 @CODEX
-def test_c2_codex_workspace_reads_materials_through_its_shell_and_is_cleaned(tmp_path):
+def test_c2_codex_workspace_reads_materials_through_its_shell_and_is_cleaned():
+    base, provenance = _host_style_root("c2")
     marker = "CODEX_MATERIAL_3b8"
-    resources = _material_resources(tmp_path, {"notes/note.txt": f"{marker}\n".encode()})
-    root = _module_root(tmp_path, "Use your shell to read ../materials/source/notes/note.txt and write its first line "
+    resources = _material_resources(base, {"notes/note.txt": f"{marker}\n".encode()})
+    root = _module_root(base, "Use your shell to read ../materials/source/notes/note.txt and write its first line "
                         "into draft.txt in the current directory. Return that line as the summary.\n",
                         tool_policy=("read", "search", "shell"), network_policy="provider_managed")
     record = _run(root, "codex_cli", resources_path=resources)
-    queried, cleaned, folder = _expire_and_clean(record) if record["status"] == "completed" else (None, None, None)
-    _save("C2_codex_workspace_materials", "codex_cli", record, cleanup=str(cleaned))
+    row = _attempt_row(record)
+    draft = Path(row["workspace_path"]) / "work" / "scratch" / "draft.txt"
+    try:  # Parent readback of what the sandboxed shell wrote.
+        draft_text = draft.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        draft_text = f"<unreadable: {type(exc).__name__}: {exc}>"
+    profile = record["provider_trace"].get("codex_permission_profile")
+    scenario = (record["status"] == "completed" and marker in record["output"]["summary"]
+                and draft_text.strip() == marker)
+    # Clean only a completed scenario; a failed one keeps its Attempt folder as found for diagnosis.
+    queried, cleaned, folder = _expire_and_clean(record) if scenario else (None, None, None)
+    _save("C2_codex_workspace_materials", "codex_cli", record, cleanup=str(cleaned), draft=draft_text,
+          permission_profile=profile, attempt_folder_kept=None if scenario else row["workspace_path"], **provenance)
     assert record["status"] == "completed", record["failure_detail"]
-    assert marker in record["output"]["summary"]
+    assert marker in record["output"]["summary"] and draft_text.strip() == marker
+    assert "read" in profile["filesystem"].values()
     assert cleaned.outcome == "deleted" and not folder.exists()
 
 
 @pytest.mark.real_run
 @CODEX
-def test_c3_codex_coding_pattern_edits_its_project_directory(tmp_path):
-    project = _package(tmp_path / "project", broken=True)
-    root = _module_root(tmp_path, "The current directory is a small Python project whose test fails. Fix calc.py so "
-                        "test_calc.py passes, then run: python -m pytest -q -p no:cacheprovider\nReturn the final pytest "
+def test_c3_codex_coding_pattern_edits_its_project_directory_and_runs_its_test():
+    base, provenance = _host_style_root("c3")
+    project = _package(base / "project", broken=True)
+    interpreter = str(Path(sys.executable))  # The interpreter already selected for this host (with pytest).
+    command = f"{interpreter} -m pytest -q -p no:cacheprovider"
+    root = _module_root(base, "The current directory is a small Python project whose test fails. Fix calc.py so "
+                        f"test_calc.py passes. Then run exactly this command once: {command}\nReturn the final pytest "
                         "summary line as the summary.\n", tool_policy=("edit", "read", "search", "shell"),
                         attempt_workspace_policy="explicit_project_read_write", network_policy="provider_managed")
     record = _run(root, "codex_cli", project_directory=project)
-    queried, cleaned, folder = _expire_and_clean(record) if record["status"] == "completed" else (None, None, None)
-    _save("C3_codex_coding", "codex_cli", record, calc=(project / "calc.py").read_text(), cleanup=str(cleaned))
+
+    def command_text(call):  # The recorded command may carry escaped (doubled) backslashes.
+        return str((call.get("request") or {}).get("command", "")).replace("\\\\", "\\").lower()
+
+    runs = [call for call in _calls(record) if call["tool_name"] == "command_execution"
+            and interpreter.lower() in command_text(call) and "pytest" in command_text(call)]
+    scenario = (record["status"] == "completed" and "a + b" in (project / "calc.py").read_text()
+                and any(call["status"] == "completed" and "1 passed" in json.dumps(call.get("response"))
+                        for call in runs))
+    # Clean only a completed scenario; a failed one keeps its Attempt folder as found for diagnosis.
+    queried, cleaned, folder = _expire_and_clean(record) if scenario else (None, None, None)
+    _save("C3_codex_coding", "codex_cli", record, calc=(project / "calc.py").read_text(), cleanup=str(cleaned),
+          interpreter=interpreter, pytest_calls=[{"status": call["status"], "response": call.get("response")}
+                                                 for call in runs],
+          attempt_folder_kept=None if scenario else _attempt_row(record)["workspace_path"], **provenance)
     assert record["status"] == "completed", record["failure_detail"]
     assert "a + b" in (project / "calc.py").read_text()
+    assert runs and any(call["status"] == "completed" and "1 passed" in json.dumps(call.get("response"))
+                        for call in runs), "the exact selected interpreter's pytest run must succeed"
+    assert "passed" in record["output"]["summary"]
     assert cleaned.outcome == "deleted" and (project / "test_calc.py").is_file()
-
 
 @pytest.mark.real_run
 @CODEX
@@ -459,23 +512,29 @@ def test_c4_codex_mcp_only_uses_the_declared_fixture_with_shell_off(tmp_path, mo
 
 @pytest.mark.real_run
 @CODEX
-def test_c5_codex_mcp_data_chain_with_shell(tmp_path, monkeypatch):
+def test_c5_codex_mcp_data_chain_with_shell(monkeypatch):
     monkeypatch.setenv("FIXTURE_TOKEN", SENTINEL)
-    output = tmp_path / "output"
+    base, provenance = _host_style_root("c5")
+    output = base / "output"
     output.mkdir()
-    root = _module_root(tmp_path, "Call the MCP tool fixture_numbers once. Save its two numbers to numbers.json in the "
+    root = _module_root(base, "Call the MCP tool fixture_numbers once. Save its two numbers to numbers.json in the "
                         "current directory as {\"first\": <first>, \"second\": <second>}, read numbers.json back, then "
                         "create summary.json containing {\"sum\": <first + second>}. Return 'sum=<value>' as the summary.\n",
                         tool_policy=("edit", "mcp__fixture", "read", "shell"),
                         attempt_workspace_policy="explicit_project_read_write", network_policy="provider_managed")
-    _fixture_config(root, tmp_path, "codex_cli")
+    _fixture_config(root, base, "codex_cli")
     record = _run(root, "codex_cli", project_directory=output)
-    _save("C5_codex_mcp_data_chain", "codex_cli", record, files={path.name: path.read_text() for path in output.iterdir()})
+    files = {}
+    for path in output.iterdir():  # Parent readback; an unreadable file is recorded, not hidden.
+        try:
+            files[path.name] = path.read_text()
+        except OSError as exc:
+            files[path.name] = f"<unreadable: {type(exc).__name__}: {exc}>"
+    _save("C5_codex_mcp_data_chain", "codex_cli", record, files=files, **provenance)
     assert record["status"] == "completed", record["failure_detail"]
-    assert json.loads((output / "numbers.json").read_text()) == {"first": 1234, "second": 5678}
-    assert json.loads((output / "summary.json").read_text()) == {"sum": 6912}
+    assert json.loads(files["numbers.json"]) == {"first": 1234, "second": 5678}
+    assert json.loads(files["summary.json"]) == {"sum": 6912}
     assert SENTINEL not in json.dumps(record, default=str)
-
 
 @pytest.mark.real_run
 @CODEX

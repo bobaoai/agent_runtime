@@ -19,6 +19,8 @@ from .invocation_host_platform_selection import HOST_PLATFORM
 
 
 DEFAULT_PROCESS_OUTPUT_BYTES = 16 * 1024 * 1024
+# Bound on waiting for an observer call in flight at the result handoff.
+_DELIVERY_FENCE_SECONDS = 5.0
 _PROGRESS_PENDING_LIMIT = 16
 _PROGRESS_HEARTBEAT_SECONDS = 10.0
 
@@ -404,7 +406,10 @@ def _run_cli_process(
     log completeness. A worker still blocked after the bounded join, for
     example on a pipe a CLI-internal process kept open, sets
     ``output_streams_closed`` False on the result instead of failing the call;
-    True only means both pipes reached EOF. CompletedProcess and capture
+    True only means both pipes reached EOF. The handoff is fenced: once the
+    returned or raised snapshot is fixed, such a worker neither appends bytes nor
+    calls on_stdout_line, so the caller's observer state cannot change after
+    return (later bytes are not part of this invocation's record). CompletedProcess and capture
     exceptions expose stdout_bytes/stderr_bytes; the original string attributes
     remain display-compatible. Decode replacement characters never replace the
     raw bytes. User interruption raises CliProcessInterrupted after cleanup,
@@ -457,6 +462,10 @@ def _run_cli_process(
         raise CliProcessStartupError(OSError(f"CLI launch did not complete after process creation: {failure}"),
                                      process_created=True, cleanup_error=cleanup_error) from failure
     lock = Lock()
+    # Held while the observer runs and while the result is handed off, so no
+    # observer call can happen once the returned snapshot is fixed.
+    delivery = Lock()
+    handed_off = False
     exhausted = Event()
     stopped = Event()
     callback_errors: list[Exception] = []
@@ -470,12 +479,25 @@ def _run_cli_process(
             if failure is None:
                 failure = reason
 
+    def deliver(text: str) -> bool:
+        """Pass one line to the observer unless the result was already handed off."""
+        with delivery:
+            if handed_off:
+                return False
+            if not on_stdout_line(text):
+                mark_failure("observer_stopped")
+                stopped.set()
+                return False
+            return True
+
     def drain(stream, index: int) -> None:
         nonlocal total, failure
         pending = bytearray()
         try:
             while block := stream.read1(8192):
                 with lock:
+                    if handed_off:
+                        return  # Bytes after the handoff are neither captured nor delivered.
                     available = max_output_bytes - total
                     accepted = block[:available]
                     captured[index].extend(accepted)
@@ -489,14 +511,10 @@ def _run_cli_process(
                     while b"\n" in pending:
                         line, _, rest = pending.partition(b"\n")
                         pending = rest
-                        if not on_stdout_line(line.decode("utf-8")):
-                            mark_failure("observer_stopped")
-                            stopped.set()
+                        if not deliver(line.decode("utf-8")):
                             break
-            if pending and not stopped.is_set() and not exhausted.is_set():
-                if not on_stdout_line(pending.decode("utf-8")):
-                    mark_failure("observer_stopped")
-                    stopped.set()
+            if pending and on_stdout_line is not None and not stopped.is_set() and not exhausted.is_set():
+                deliver(pending.decode("utf-8"))
         except Exception as exc:
             callback_errors.append(exc)
             mark_failure("stream_error")
@@ -574,12 +592,26 @@ def _run_cli_process(
     # Workers close their own streams; one still blocked (a pipe another process
     # holds open) is a log-completeness fact, not a failure to stop the started process.
     output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
+    # Fix the handoff: wait for any observer call in flight, then close delivery and
+    # capture together. A worker still blocked on a held pipe neither appends nor
+    # calls the observer after this point, so the returned facts cannot change.
+    fenced = delivery.acquire(timeout=_DELIVERY_FENCE_SECONDS)
+    try:
+        with lock:
+            handed_off = True
+            stdout_bytes, stderr_bytes = map(bytes, captured)
+    finally:
+        if fenced:
+            delivery.release()
+    if not fenced:
+        # An observer call is still running: it may change caller state after return,
+        # so this invocation cannot be reported as a clean result.
+        callback_errors.append(RuntimeError("CLI event observer did not return before the result handoff"))
+        mark_failure("stream_error")
     cleanup_error = "; ".join(cleanup_errors) or None
     stream_error = "; ".join(map(str, callback_errors)) or None
     if cleanup_error:
         mark_failure("cleanup_error")
-    with lock:
-        stdout_bytes, stderr_bytes = map(bytes, captured)
     if progress_channel is not None:
         progress_channel._finish()
     stdout, stderr = (value.decode("utf-8", errors="replace") for value in (stdout_bytes, stderr_bytes))

@@ -758,14 +758,21 @@ A tool-free Module binds `codex_cli_agent_executor@v5`. An agent Module (tools
 including shell with a private draft or an explicit project directory, or only
 declared MCP connections with shell off; denied or provider-managed tool network;
 inline input) binds `codex_cli_agent_workspace_executor@v4`. Codex's permission
-profile extends its own read-only base and grants writes only to the declared
-folder; tool network is switched off only for a recorded `denied`.
+profile extends its own read-only base, declares the Attempt's materials folder
+as readable (the intended input, not claimed as enforcement) and grants writes
+only to the declared folder; tool network is switched off only for a recorded
+`denied`. On Windows the Codex sandbox runs commands under its own identity and
+Codex adds access only for write folders, so Attempt task folders are created to
+inherit the host's access (POSIX keeps 0o700); roots under a protected temp folder
+or redirected application data are not reachable by that sandbox.
 Codex uses the host's own login and configuration (CODEX_HOME passes through;
 config.toml and execpolicy rules load), with project docs, Skills, plugins,
 agents and web search suppressed and `approval_policy="never"`. Before each
 exec the same binary lists its configured MCP servers and every server the call
 does not declare is disabled for that call (`host_mcp_disabled` in the trace);
-the call is refused if Codex would enable a different set.
+the call is refused before exec (`ADAPTER_BINDING_UNAVAILABLE`) if Codex would
+enable a different set. The listing's content is never recorded, including
+when the listing process itself fails.
 The real process launch is ordered against temporary-resource closure; no
 Product Authorization decision is fabricated for this path.
 

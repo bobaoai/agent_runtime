@@ -249,9 +249,9 @@ agent Module 可以选择 `codex_cli` 执行：本次调用、Workflow 或 works
 | --- | --- |
 | 支持的组合 | agent、inline、network `denied` 或 `provider_managed`。含 Shell 时需要私有草稿或显式 `project_directory`；Codex 没有独立的 Read、Grep、Edit 工具，read、search、edit 由 shell 承担，没有 shell 的 read/search/edit 组合在准备时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。只声明 `mcp__<name>` 时 shell 关闭，workspace 可为 `none`，`file_io` 记录为 `unavailable_without_shell` |
 | 主文件夹 | 私有草稿：每个 Attempt 的 scratch，`TMPDIR` 为其中的 `.tmp`；显式项目：调用者的 `project_directory`，`TMPDIR` 为 Attempt 的 `work/tmp`。给 Agent 的说明写明可写区域，其他位置按 CLI 自身权限 |
-| 权限配置 | 每次调用生成的权限 profile 以 Codex 的 `:read-only` 为基线，只对声明的可写文件夹授予写入；仅当 Profile 记录 `denied` 时关闭工具网络。trace 的 `codex_permission_profile` 保存实际配置 |
+| 权限配置 | 每次调用生成的权限 profile 以 Codex 的 `:read-only` 为基线，把本次 Attempt 的只读材料文件夹声明为 `read`（表明预期输入，不声称由此强制），只对声明的可写文件夹授予写入；仅当 Profile 记录 `denied` 时关闭工具网络。Windows 上（codex-cli 0.166.0 实测）Codex sandbox 以自身身份运行命令，Codex 只为可写文件夹加入其 sandbox 访问项，其余读取依赖宿主在上层目录树设置的访问；因此 Attempt 的 work/materials/scratch 以继承宿主访问的普通方式创建（POSIX 仍为 0o700）。根目录位于受保护的临时目录或被应用包重定向的 AppData 时，sandbox 的 shell 无法进入工作目录。trace 的 `codex_permission_profile` 保存实际配置 |
 | 登录与配置 | 使用宿主自身的 Codex 登录（CODEX_HOME 原样传递，Runtime 不读取认证文件），`config.toml` 与 execpolicy 规则正常加载；项目文档、Skills、agents、Web 搜索与 apps/plugins/hooks 等功能关闭，`approval_policy="never"` |
-| MCP | 只渲染声明的连接（`-c mcp_servers.<name>`，凭据仅以 `env_vars`、`bearer_token_env_var`、`env_http_headers` 引用环境变量名）。`-c mcp_servers={}` 不会清除宿主配置里的服务器，因此每次 exec 前由同一程序执行 `mcp list --json`，对未声明的已启用服务器追加 `-c mcp_servers.<name>.enabled=false` 并再次列出核对；启用集合与声明不一致时在 exec 前拒绝。trace 只记录名称（`host_mcp_disabled`）与配置哈希 |
+| MCP | 只渲染声明的连接（`-c mcp_servers.<name>`，凭据仅以 `env_vars`、`bearer_token_env_var`、`env_http_headers` 引用环境变量名）。`-c mcp_servers={}` 不会清除宿主配置里的服务器，因此每次 exec 前由同一程序执行 `mcp list --json`，对未声明的已启用服务器追加 `-c mcp_servers.<name>.enabled=false` 并再次列出核对；启用集合与声明不一致时在 exec 前拒绝（`ADAPTER_BINDING_UNAVAILABLE`）；列出进程本身超时、超限或停止未确认时保留原有失败类别与停止事实。列出内容在任何情况下都不写入 trace 或原始日志，trace 以 `cli_probe` 标明失败发生在 exec 之前。trace 只记录名称（`host_mcp_disabled`）与配置哈希 |
 | 命令许可 | Codex 没有逐次的命令许可，`command_permits` 报告 `ADAPTER_CAPABILITY_UNSUPPORTED`；Shell 记为 `command_scope=provider_policy`（宿主的 execpolicy 规则生效） |
 | 本地命令 | 仅 macOS：资源声明 commands 时挂载唯一的 MCP 服务 `runtime_commands`，只暴露 `sandbox_command_execute`；命令由 Runtime 在 §2.1 的命令 sandbox 中执行，记录进同一执行日志 |
 

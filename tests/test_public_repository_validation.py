@@ -45,6 +45,21 @@ def test_current_repository_matches_public_boundary() -> None:
     assert validate_public_repository(root=REPOSITORY_ROOT) == ()
 
 
+def test_current_tracked_tree_matches_public_boundary_independently_of_history() -> None:
+    """Reachable-history findings must not hide a new boundary violation in the current tree."""
+    manifest = load_public_repository_manifest()
+    findings = validate_public_repository_tree(
+        root=REPOSITORY_ROOT,
+        tracked_paths=tracked_repository_paths(REPOSITORY_ROOT),
+        manifest=manifest,
+    )
+    assert findings == ()
+    for path in (".gitattributes", "tests/windows_junction_helpers.py"):
+        assert public_path_is_allowed(path, manifest=manifest)
+    assert not public_path_is_allowed(".gitattributes.local", manifest=manifest)
+    assert not public_path_is_allowed("tests/private_helpers.py", manifest=manifest)
+
+
 def test_api_documentation_builder_has_an_exact_public_path_only():
     manifest = load_public_repository_manifest()
     assert public_path_is_allowed("tools/build_agent_runtime_api_reference.py", manifest=manifest)

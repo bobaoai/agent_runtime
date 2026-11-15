@@ -816,3 +816,193 @@ def test_test_run_archives_then_seals_only_confirmed_ended_attempts(tmp_path):
     running = _archive_and_seal({"status": "running", "execution_log": {"attempts": [{"attempt_id": "attempt_b"}]}},
                                 workspace_root=root, project_directory=None)
     assert running[0]["seal_skipped_reason"] == "execution_not_ended"
+
+# --- Review r1 repairs: listing failures carry no listing content (F1) -------------------------
+
+_LISTING_SECRET = "LISTING-PRIVATE-Authorization-3c1e"
+
+
+def _listing_failure(kind, argv):
+    content = json.dumps([{"name": "host_http", "enabled": True,
+                           "http_headers": {"Authorization": _LISTING_SECRET}}])
+    from agent_runtime.invocation import invocation_process_execution as processes
+    raw = dict(output=content, stderr="stderr " + _LISTING_SECRET, stdout_bytes=content.encode(),
+               stderr_bytes=("stderr " + _LISTING_SECRET).encode())
+    if kind == "subprocess_timeout":
+        raise subprocess.TimeoutExpired(argv, 30, output=content, stderr=raw["stderr"])
+    if kind == "runtime_timeout":
+        raise processes.CliProcessTimeout(argv, 30, returncode=None, **raw)
+    if kind == "output_limit":
+        raise processes.CliProcessError(None, argv, stop_reason="output_limit",
+                                        message="Runtime process output limit reached; log incomplete", **raw)
+    if kind == "stop_unconfirmed":
+        raise processes.CliProcessError(None, argv, stop_reason="cleanup_error", message="CLI process cleanup failed",
+                                        cleanup_error="synthetic listing stop uncertainty", **raw)
+    if kind == "not_json":
+        result = subprocess.CompletedProcess(argv, 0, "not json " + _LISTING_SECRET, "")
+    else:  # "would_enable": the host server stays enabled after the disable override.
+        result = subprocess.CompletedProcess(argv, 0, content, "")
+    result.stdout_bytes, result.stderr_bytes = result.stdout.encode(), b""
+    return result
+
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("kind,failure_class,failure_code", [
+    ("subprocess_timeout", "timeout", "codex_cli_timeout"),
+    ("runtime_timeout", "timeout", "codex_cli_timeout"),
+    ("output_limit", "transport", "codex_cli_process_failed"),
+    ("stop_unconfirmed", "transport", "codex_cli_cleanup_failed"),
+    ("not_json", "dependency_unavailable", "ADAPTER_BINDING_UNAVAILABLE"),
+    ("would_enable", "dependency_unavailable", "ADAPTER_BINDING_UNAVAILABLE"),
+])
+def test_codex_listing_failure_keeps_its_class_and_stop_facts_but_no_listing_content(
+        tmp_path, monkeypatch, kind, failure_class, failure_code):
+    env = codex_cases.environment(tmp_path, lambda _: pytest.fail("injected invoker unused"))
+    env.executor._invoker = codex._default_invoke
+    calls = []
+
+    def runner(**fields):
+        argv = fields["argv"]
+        calls.append(argv)
+        if argv[-1] == "--version":
+            result = subprocess.CompletedProcess(argv, 0, "codex-cli 0.166.0", "")
+            result.stdout_bytes, result.stderr_bytes = b"codex-cli 0.166.0", b""
+            return result
+        if argv[-3:] == ["mcp", "list", "--json"]:
+            return _listing_failure(kind, argv)
+        pytest.fail("codex exec started after a failed MCP listing")
+
+    monkeypatch.setattr(codex, "run_cli_process", runner)
+    result, trace = codex_cases.execute(env)
+    detail = codex_cases.detail(env, result)
+    assert result.terminal_status == "failed" and result.outputs == ()
+    assert (result.failure.failure_class, detail["failure_code"]) == (failure_class, failure_code)
+    assert trace["cli_probe"] == "codex mcp list" and not any("exec" in argv for argv in calls)
+    assert _LISTING_SECRET not in json.dumps(trace) and _LISTING_SECRET not in json.dumps(detail)
+    if "raw_streams" in trace:  # Runner failures keep their (now empty) capture facts.
+        assert codex_cases.cli_stream_bytes(trace, "stdout") == b""
+        assert codex_cases.cli_stream_bytes(trace, "stderr") == b""
+    if kind == "stop_unconfirmed":  # Stop uncertainty is preserved: the schema folder is retained.
+        assert "synthetic listing stop uncertainty" in trace["cleanup_error"]
+        assert "retained at" in detail["provider_error_message"]
+
+
+# --- Review r1 repairs: archive only inside the owned Attempt (F2) ------------------------------
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("redirect", ["directory_link", "plain_file"])
+def test_archive_refuses_a_redirected_archive_folder_and_leaves_the_scene(tmp_path, redirect):
+    from agent_runtime.testing.conformance_local_test_run import _archive_and_seal
+    root = tmp_path / "attempts"
+    folder = _attempt(root, sealed_at=None)
+    outside = tmp_path / "outside_target"
+    outside.mkdir()
+    if redirect == "plain_file":
+        (folder / "archive").write_bytes(b"not a folder")
+    elif WINDOWS:
+        from windows_junction_helpers import create_junction
+        create_junction(folder / "archive", outside)
+    else:
+        (folder / "archive").symlink_to(outside, target_is_directory=True)
+    (row,) = _archive_and_seal({"status": "completed", "execution_log": {"attempts": [
+        {"attempt_id": "attempt_a", "provider_log": {}}]}}, workspace_root=root, project_directory=None)
+    assert (row["sealed"], row["seal_skipped_reason"], row["archive_path"]) == (False, "archive_not_saved", None)
+    assert "AttemptWorkspaceConflictError" in row["archive_error"]
+    assert list(outside.iterdir()) == [] and not (folder / ".agent_runtime_attempt_seal.json").exists()
+    if redirect == "plain_file":
+        assert (folder / "archive").read_bytes() == b"not a folder"
+
+
+@pytest.mark.deterministic
+def test_archive_writes_once_inside_the_owned_attempt(tmp_path):
+    root = tmp_path / "attempts"
+    folder = _attempt(root, sealed_at=None)
+    written = workspaces.write_attempt_archive(workspace_root=root, attempt_id="attempt_a",
+                                               file_name="execution_record.json", content=b"{}")
+    assert written == folder / "archive" / "execution_record.json" and written.read_bytes() == b"{}"
+    with pytest.raises(OSError):  # Exclusive create: an existing archive is never replaced.
+        workspaces.write_attempt_archive(workspace_root=root, attempt_id="attempt_a",
+                                         file_name="execution_record.json", content=b"changed")
+    assert written.read_bytes() == b"{}"
+    with pytest.raises(ValueError):
+        workspaces.write_attempt_archive(workspace_root=root, attempt_id="attempt_a",
+                                         file_name="../escape.json", content=b"{}")
+    (folder / ".agent_runtime_attempt.json").write_text(json.dumps({"attempt_id": "someone_else"}))
+    with pytest.raises(workspaces.AttemptWorkspaceConflictError):
+        workspaces.write_attempt_archive(workspace_root=root, attempt_id="attempt_a",
+                                         file_name="other.json", content=b"{}")
+
+
+# --- C2 acceptance gap: the selected materials folder is declared to Codex as readable ---------
+
+@pytest.mark.deterministic
+def test_codex_profile_declares_the_attempt_materials_as_read_and_writes_only_declared(tmp_path):
+    materials, scratch = (tmp_path / "work" / "materials").resolve(), (tmp_path / "work" / "scratch").resolve()
+    profile = codex.codex_permission_profile(write_folders=(scratch,), network_policy="provider_managed",
+                                             read_folders=(materials,))
+    assert profile == {"extends": ":read-only", "filesystem": {str(materials): "read", str(scratch): "write"}}
+    argv = codex.build_workspace_command(profile=_execution_profile_for_requirements(_requirements(
+        network_policy="provider_managed"), transport_kind="codex_cli", model_id="gpt-6-astra",
+        reasoning_profile="low", run_timeout_seconds=600), main_folder=scratch, codex_bin="/bin/codex",
+        permission_profile=profile)
+    rendered = [value for value in argv if value.startswith("permissions.runtime_attempt.filesystem=")]
+    assert rendered == ["permissions.runtime_attempt.filesystem=" + codex._toml(profile["filesystem"])]
+
+
+@pytest.mark.deterministic
+def test_codex_workspace_call_passes_its_materials_folder_as_a_read_entry(tmp_path):
+    seen = []
+
+    def invoke(fields):
+        seen.append(fields)
+        return codex_cases.process()
+
+    executor, request, artifacts, _ = _codex_mcp_env(tmp_path, invoke, tools=("read", "search", "shell"),
+                                                     workspace="own_draft_read_write")
+    result, trace = _codex_execute(executor, request, artifacts)
+    assert result.terminal_status == "completed", trace.get("adapter_failure")
+    filesystem = trace["codex_permission_profile"]["filesystem"]
+    materials = Path(trace["effective_configuration"]["read_directories"][0])
+    assert filesystem[str(materials.resolve())] == "read" and materials.name == "materials"
+    assert [path for path, access in filesystem.items() if access == "write"] == [trace["main_folder"]]
+
+# --- Attempt task folders follow the host convention (inherited on Windows, 0o700 on POSIX) -----
+
+def _explicit_access_entries(folder):
+    """icacls entries of a folder that are not inherited from its parent (Windows)."""
+    lines = subprocess.run(["icacls", str(folder)], capture_output=True, text=True).stdout.splitlines()
+    entries = []
+    for index, line in enumerate(lines):
+        if not line.strip():
+            break
+        entries.append(line[len(str(folder)):].strip() if index == 0 else line.strip())
+    return [entry for entry in entries if "(I)" not in entry], entries
+
+
+@pytest.mark.deterministic
+def test_attempt_task_folders_keep_inherited_host_access_and_host_readback(tmp_path):
+    import shutil
+    import stat
+    import tempfile
+    import uuid
+    # An ordinary parent (default creation), unlike pytest's owner-only tmp_path.
+    base = Path(tempfile.gettempdir()) / f"agent_runtime_task_inherit_{uuid.uuid4().hex[:12]}"
+    base.mkdir()
+    try:
+        executor, request, artifacts, _ = _codex_mcp_env(base, lambda _: codex_cases.process(),
+            tools=("read", "search", "shell"), workspace="own_draft_read_write")
+        result, trace = _codex_execute(executor, request, artifacts)
+        assert result.terminal_status == "completed", trace.get("adapter_failure")
+        work = Path(trace["main_folder"]).parent
+        for folder in (work, work / "materials", work / "scratch"):
+            if WINDOWS:
+                explicit, entries = _explicit_access_entries(folder)
+                assert explicit == [] and entries, (folder, entries)  # Fully inherited, never owner-only.
+                assert any(os.environ["USERNAME"].lower() in entry.lower() for entry in entries)
+            else:
+                assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        draft = work / "scratch" / "draft.txt"
+        draft.write_text("host readback")
+        assert draft.read_text() == "host readback"
+    finally:
+        shutil.rmtree(base, onexc=lambda function, path, _: (os.chmod(path, 0o700), function(path)))

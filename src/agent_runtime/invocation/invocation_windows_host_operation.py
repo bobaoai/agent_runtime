@@ -138,6 +138,15 @@ class WindowsHostPlatform:
         }
         return {key: value for key, value in source.items() if key.upper() in allowed}
 
+    def create_task_directory(self, directory):
+        """Normal creation: the folder inherits its parent's access (no mode 0o700).
+
+        On Python 3.13+ a 0o700 mode gives Windows folders an owner-only access
+        list, which would cut the inherited access the host user and a CLI's own
+        sandbox identity need. Task folders are not private control state.
+        """
+        Path(directory).mkdir(exist_ok=True)
+
     def private_directory_identity(self, directory):
         return directory_identity(directory)
 

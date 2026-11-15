@@ -178,6 +178,50 @@ def test_unclosed_pipe_is_a_log_gap_not_a_stop_failure(tmp_path, monkeypatch):
     assert result.output_streams_closed is False
 
 
+def test_no_observer_call_or_capture_after_the_result_handoff(tmp_path):
+    """A process the CLI started keeps the pipe and writes later: nothing reaches the caller after return."""
+    import time
+    child = tmp_path / "late_child.py"
+    child.write_text("import sys, time\ntime.sleep(2.5)\nsys.stdout.write('late\\n')\nsys.stdout.flush()\n")
+    root = tmp_path / "root.py"
+    root.write_text("import subprocess, sys\nsys.stdout.write('early\\n')\nsys.stdout.flush()\n"
+                    f"subprocess.Popen([sys.executable, {str(child)!r}], stdin=subprocess.DEVNULL,\n"
+                    "                 stdout=sys.stdout.fileno(), stderr=subprocess.DEVNULL)\n")
+    lines = []
+
+    def observe(line):
+        lines.append(line)
+        return True
+
+    result = run_cli_process(argv=[sys.executable, str(root)], prompt="", cwd=tmp_path, timeout_seconds=30,
+                             environment=dict(os.environ), on_stdout_line=observe)
+    delivered_at_return, captured_at_return = list(lines), result.stdout_bytes
+    time.sleep(4)  # The held pipe delivers 'late' well after the bounded join and handoff.
+    assert result.returncode == 0 and b"early" in captured_at_return and b"late" not in captured_at_return
+    assert lines == delivered_at_return and not any("late" in line for line in lines)
+    if os.name == "nt":  # POSIX stops the whole session group, so the child never writes there.
+        assert result.output_streams_closed is False
+
+
+def test_an_observer_still_running_at_handoff_is_a_stream_failure_not_a_result(tmp_path, monkeypatch):
+    from threading import Event
+    monkeypatch.setattr(cli_process, "_DELIVERY_FENCE_SECONDS", 0.5)
+    release = Event()
+
+    def observer(line):
+        release.wait(timeout=10)
+        return True
+
+    try:
+        with pytest.raises(cli_process.CliProcessError) as error:
+            run_cli_process(argv=[sys.executable, "-u", "-c", "print('event')"], prompt="", cwd=tmp_path,
+                            timeout_seconds=10, environment=dict(os.environ), on_stdout_line=observer)
+    finally:
+        release.set()
+    assert error.value.stop_reason == "stream_error"
+    assert "did not return before the result handoff" in str(error.value)
+
+
 def test_timeout_is_not_replaced_by_late_observer_failure(tmp_path, monkeypatch):
     from threading import Event
     release_observer = Event()

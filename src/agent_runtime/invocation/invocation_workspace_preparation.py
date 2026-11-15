@@ -266,6 +266,73 @@ def seal_attempt_workspace(*, workspace_root: Path, attempt_id: str, effective_a
     return workspace
 
 
+_ARCHIVE_NAME = "archive"
+_ARCHIVE_FILE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+
+
+def _ordinary_file(path: Path) -> bool:
+    """True only for a regular file that is not a symlink or reparse point."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REPARSE)
+
+
+def write_attempt_archive(*, workspace_root: Path, attempt_id: str, file_name: str, content: bytes) -> Path:
+    """Write one archive file inside this Attempt's own archive folder, or refuse.
+
+    Under the Attempt's lease, the Attempt must be an ordinary directory whose
+    marker names ``attempt_id``, and ``archive`` inside it must be an ordinary
+    directory (created here when absent) - never a symlink, junction or other
+    reparse point. The file is created exclusively, then the Attempt, archive
+    folder and file are checked again. These are path checks (as for Windows
+    material checks): a redirection seen before writing means nothing is
+    written; one seen afterwards is reported as a refusal, never as success.
+    Existing content is never replaced or removed, so a refused scene stays as
+    found.
+
+    Returns:
+        The written file's path.
+    Raises:
+        ValueError: Invalid Attempt id or file name, or content not bytes.
+        AttemptWorkspaceConflictError: The Attempt or archive folder is not
+            Runtime's own ordinary directory, or a check after writing failed.
+        OSError: The file could not be created (including one that already exists).
+    """
+    validate_id("attempt_id", attempt_id)
+    if type(file_name) is not str or not _ARCHIVE_FILE.fullmatch(file_name):
+        raise ValueError("archive file name must be a plain file name")
+    if type(content) is not bytes:
+        raise ValueError("archive content must be bytes")
+    root = Path(workspace_root).resolve()
+    workspace = root / attempt_id
+    archive = workspace / _ARCHIVE_NAME
+    target = archive / file_name
+
+    def owned(require_target: bool) -> bool:
+        marker = _read_record(workspace / _MARKER_NAME)
+        return (_ordinary_directory(workspace) and marker is not None and marker.get("attempt_id") == attempt_id
+                and _ordinary_directory(archive) and archive.resolve() == workspace.resolve() / _ARCHIVE_NAME
+                and (not require_target or (_ordinary_file(target)
+                                            and target.resolve() == archive.resolve() / file_name)))
+
+    with _hold_lease(workspace):
+        if not _ordinary_directory(workspace):
+            raise AttemptWorkspaceConflictError("Attempt to archive is not an ordinary Runtime directory")
+        if not os.path.lexists(archive):
+            os.mkdir(archive)  # Default mode: inherits the Attempt's access, as before.
+        if not owned(require_target=False):
+            raise AttemptWorkspaceConflictError(
+                "Attempt archive folder is not Runtime's own ordinary directory; nothing was written")
+        with open(target, "xb") as stream:
+            stream.write(content)
+        if not owned(require_target=True):
+            raise AttemptWorkspaceConflictError(
+                f"Attempt archive at {target} changed while it was written; it is not reported as saved")
+    return target
+
+
 @dataclass(frozen=True)
 class AttemptWorkspaceRetentionFacts:
     """Host-supplied execution facts for one retained Attempt folder.
@@ -419,4 +486,5 @@ __all__ = [
     "maintain_attempt_workspaces",
     "prepare_attempt_workspace",
     "seal_attempt_workspace",
+    "write_attempt_archive",
 ]

@@ -717,7 +717,7 @@ class ClaudeAdapter:
                     if directory.is_symlink():
                         policy_refusal = "CLI workspace directory is a symlink"
                         raise AttemptWorkspaceConflictError(policy_refusal)
-                    directory.mkdir(mode=0o700, exist_ok=True)
+                    HOST_PLATFORM.create_task_directory(directory)
                 cli_temporary = Path(temporary).resolve()
                 material_hashes = {}
                 stage = "material_preparation"

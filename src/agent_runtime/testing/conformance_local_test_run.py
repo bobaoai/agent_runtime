@@ -405,7 +405,10 @@ def _archive_and_seal(record: dict, *, workspace_root: Path, project_directory) 
     """Test-host step: archive the returned record in each Attempt folder, then seal it.
 
     The record (without this field) is written once per Attempt to
-    archive/execution_record.json with exclusive create. A folder is sealed with
+    archive/execution_record.json with exclusive create, only inside the
+    Attempt's own ordinary archive folder (write_attempt_archive); a link or
+    reparse point there is refused, reported in archive_error and leaves the
+    scene as found. A folder is sealed with
     the current UTC instant only when the run ended, the Attempt's started CLI
     process was confirmed stopped (no cleanup_error in its provider log and no
     *_cleanup_failed failure) and the archive was saved; otherwise it stays as
@@ -413,7 +416,9 @@ def _archive_and_seal(record: dict, *, workspace_root: Path, project_directory) 
     itself refuses is reported in seal_error. Caller project directories are
     reported, never archived into, sealed or cleaned.
     """
-    from ..invocation.invocation_workspace_preparation import seal_attempt_workspace, utc_now_instant
+    from ..invocation.invocation_workspace_preparation import (
+        seal_attempt_workspace, utc_now_instant, write_attempt_archive,
+    )
     snapshot = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")
     ended = record.get("status") in _TERMINAL_STATUSES
     rows = []
@@ -423,21 +428,21 @@ def _archive_and_seal(record: dict, *, workspace_root: Path, project_directory) 
         provider_log = attempt.get("provider_log") or {}
         unconfirmed = bool(provider_log.get("cleanup_error")) or "_cleanup_failed" in json.dumps(
             attempt.get("failure_detail"), ensure_ascii=False, default=str)
-        archive_path = None
-        if folder.is_dir() and not folder.is_symlink():
-            try:
-                (folder / "archive").mkdir(exist_ok=True)
-                target = folder / "archive" / "execution_record.json"
-                with open(target, "xb") as stream:
-                    stream.write(snapshot)
-                archive_path = str(target)
-            except OSError:
-                archive_path = None
+        archive_path, archive_error = None, None
+        try:
+            # Only inside this Attempt's own ordinary archive folder; a link or
+            # reparse point there is refused and the scene is left as found.
+            archive_path = str(write_attempt_archive(workspace_root=workspace_root, attempt_id=attempt_id,
+                                                     file_name="execution_record.json", content=snapshot))
+        except (OSError, RuntimeError, ValueError) as exc:
+            archive_error = f"{type(exc).__name__}: {exc}"
         reason = ("execution_not_ended" if not ended else "process_stop_unconfirmed" if unconfirmed
                   else "archive_not_saved" if archive_path is None else None)
         row = {"attempt_id": attempt_id, "workspace_path": str(folder), "archive_path": archive_path,
                "project_directory": None if project_directory is None else str(Path(project_directory).resolve()),
                "sealed": False, "seal_skipped_reason": reason}
+        if archive_error is not None:
+            row["archive_error"] = archive_error
         if reason is None:
             try:
                 seal_attempt_workspace(workspace_root=workspace_root, attempt_id=attempt_id,

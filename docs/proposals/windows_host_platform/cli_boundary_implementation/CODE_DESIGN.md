@@ -943,13 +943,26 @@ Each step is followed by its focused tests.
 
 **Data handling**
 - Only `name` and `enabled` are read from the listing. The rest of the output (transport details) is discarded and is never recorded or logged.
+- This also holds when a listing process itself fails (code review r1 F1). Its runner exception keeps its type, exit code, stop reason and cleanup facts. Its captured stdout and stderr and its `-c` command line are removed before the exception leaves the helper. Nothing of the listing reaches the Attempt trace or the raw logs, and nothing is parsed as provider output.
+- Every failure in this step is marked `cli_probe = "codex mcp list"` in the trace, showing that `codex exec` never started.
 - Host files are never read or written. No MCP server is started or queried by Runtime, and no permission or auth-status decision is made.
 - `CodexCliInvocationResult` gains `host_mcp_disabled` and `host_mcp_overlaid`, both tuples of names defaulting to `()`.
 - The trace's `effective_configuration` records both lists, names only. `mcp_connections[].config_sha256` covers only the config Runtime supplied; an overlaid name also carries hidden host fields, and the trace says so by listing it.
 
 **Failure** (no silent exposure)
-- Each of these raises `OSError` before exec: a nonzero listing exit, non-JSON or wrong-shaped output, a name that a plain `-c` key cannot address (`[A-Za-z0-9_-]{1,128}`), or an enabled set that differs from the declared set.
-- The executor reports that `OSError` as a process failure.
+- **Refusals** raise `OSError` before exec:
+  - a nonzero listing exit;
+  - non-JSON or wrong-shaped output;
+  - a name that a plain `-c` key cannot address (`[A-Za-z0-9_-]{1,128}`);
+  - an enabled set that differs from the declared set.
+  The executor records each as `dependency_unavailable` / `ADAPTER_BINDING_UNAVAILABLE`. (Corrected wording: the text originally said "reports that `OSError` as a process failure", which was inaccurate. Code review r1 asked for the correction, and tests now pin the classification.)
+- **A failure of a listing process itself** keeps the runner's own classes:
+  - a timeout gives `codex_cli_timeout`;
+  - an output-limit or stream failure gives `codex_cli_process_failed`;
+  - an unconfirmed stop keeps the stop uncertainty: the schema folder is retained and reported (`codex_cli_cleanup_failed`);
+  - an interruption gives `codex_cli_interrupted`.
+  None of these carries listing content.
+- In every case `codex exec` never starts.
 - Runtime never solves a collision by copying credentials or dropping host security settings.
 
 **Evidence**
@@ -959,5 +972,35 @@ Each step is followed by its focused tests.
   - after selection the listing is `{selected: true, unselected: false}`, with `selected_fixture` reported as overlaid;
   - tool-free disables both.
 - Deterministic tests cover the disable path, the overlay, the tool-free case, each refusal and invoker plumbing.
+- `test_codex_listing_failure_keeps_its_class_and_stop_facts_but_no_listing_content` drives synthetic listing failures through the executor:
+  - the failures: a subprocess timeout, a Runtime timeout, an output limit, an unconfirmed stop, non-JSON output and a would-enable mismatch;
+  - each listing carries a credential-shaped sentinel;
+  - the test pins each failure class and code, checks that the sentinel is absent from the trace, the diagnostic and the raw logs, and checks that exec never starts.
 
 **Unchanged:** Claude (`--strict-mcp-config` with a private `mcp.json`), the closed Codex field set, the environment-reference credential rule, `approval_policy`, permission profiles and all other R6 sections.
+
+## 12. Code review r1 repairs (candidate 40ce74d, NON_PASS F1–F4)
+
+**Status:** fixes on a repair commit whose sole parent is 40ce74d. 40ce74d itself is unchanged.
+
+- **F1, listing failure content.** See §11 Data handling and Failure.
+- **F2, archive destination.**
+  - The Test Run archive is written only through `write_attempt_archive` (`invocation_workspace_preparation.py`). Under the Attempt lease, the Attempt must be an ordinary directory whose marker names it, and `archive` must be an ordinary directory, never a link, junction or reparse point. The file is created exclusively, and the Attempt, folder and file are checked again afterwards.
+  - On any refusal nothing is written, the row reports `archive_not_saved` with `archive_error`, and the folder is not sealed. Existing content is never replaced or removed.
+  - These are path checks, like the Windows material checks.
+- **F3, final handoff.**
+  - `run_cli_process` calls the observer only under a delivery lock. At handoff it takes that lock, waiting at most 5 s for a call in flight, sets "handed off" and fixes the snapshot.
+  - After that, a worker still blocked on a held pipe neither appends bytes nor calls the observer.
+  - An observer that does not return within the bound makes the call a stream failure, not a result.
+  - `output_streams_closed=False` keeps its meaning. No descendant scanning or killing is added.
+- **F4, Design bundle bytes.** Five unchanged Design documents (02, 03, 05, 06, 07) were hashed from CRLF working copies, while Git stores LF.
+  - Those canonical and package copies are normalized to the stored LF bytes. The manifest is regenerated, and the bundle check is run on the exact repair-commit bytes.
+  - No document text changes.
+- **C2/C3/C5 acceptance gaps, Codex on Windows.** Measured with the documented no-model `codex sandbox` entry (codex-cli 0.166.0, Runtime's exact permission overrides, the same `pwsh` the Codex shell uses):
+  - **The sandbox identity.** The Codex sandbox runs commands under its own identity. Codex adds access entries only for write folders. Reading elsewhere relies on the access the host's own Codex setup placed on the parent tree: on this host, `CodexSandboxUsers:(RX)` inherited from the user profile.
+  - **Runtime's own task folders.** Runtime created the Attempt's `work`, `materials` and `scratch` with `mkdir(mode=0o700)`. On Python 3.13 Windows that gives an owner-only list and cuts that inheritance.
+    - These folders now come from `HostPlatform.create_task_directory`: normal inherited creation on Windows, 0o700 on POSIX (unchanged).
+    - Private control and credential folders are unchanged. No access list is ever edited.
+    - A native regression test checks it.
+  - **The materials `read` entry.** The profile also declares the Attempt's materials folder, already selected and recorded in `read_directories`, as `read`. This states the intended input; it is not claimed as enforcement, because Codex adds no access entry for it. No other read grant is added: dependencies and Python roots are not declared. C3 shows the selected interpreter is reachable through the inherited host access.
+  - **Fixture locations.** pytest's owner-only `tmp_path`, the protected `%TEMP%` and this session's package-redirected AppData are not reachable by that sandbox: `pwsh` starts at `C:\`, and paths are denied. Codex acceptance therefore uses ordinary host project folders next to the checkout and records their provenance. There C2, C3 (the exact selected interpreter's pytest, "1 passed") and C5 pass.
