@@ -1,6 +1,6 @@
 ---
 name: agent-runtime-usage
-description: 为准备交给 Agent Runtime 运行的任务选择四种常用模式之一（结构化输出、文件审核、代码修改并运行命令、MCP 取数落盘回读），查看该模式在代码中的 Module 要求预设和每次调用需要的组装，先用随包样例确认宿主环境，再通过普通注册与 Test Run 接口运行自己的任务。不编写业务 prompt、不选择默认模型、不处理 MCP 后端授权。
+description: 为准备交给 Agent Runtime 运行的任务查找或选择四种常用模式之一（结构化输出、文件审核、代码修改并运行命令、MCP 取数落盘回读），给出该模式在代码中的 Module 要求预设、每次调用需要的组装、随包样例与学习入口；只有请求要求时才运行随包样例确认宿主环境，或通过普通注册与 Test Run 接口运行自己的任务。不编写业务 prompt、不选择默认模型、不处理 MCP 后端授权。
 metadata:
   skill_class: primary_agent_development
   primary_agent_entry_role: operator
@@ -13,8 +13,8 @@ metadata:
 
 ## 1. Task Summary
 
-其他项目准备用 Agent Runtime 运行一项 Agent 任务，但还不确定该给 Module 定哪些运行要求、每次调用要提供什么时，
-使用本 Skill。Runtime 把常见任务分成四类，每类有一个同名的要求预设（preset）和一个可直接运行的随包样例：
+其他项目想了解 Runtime 的常用任务模式与样例，或准备用 Agent Runtime 运行一项 Agent 任务、但还不确定该给 Module
+定哪些运行要求、每次调用要提供什么时，使用本 Skill。Runtime 把常见任务分成四类，每类有一个同名的要求预设（preset）和一个可直接运行的随包样例：
 
 | 类别与 preset ID | 任务形态 |
 | --- | --- |
@@ -23,9 +23,16 @@ metadata:
 | `code_change` | 在调用者的项目目录里修改代码，并运行一条有界的检查或测试命令 |
 | `mcp_data` | 通过宿主已配置的 MCP 连接取数，把数据存成本地文件、读回，再写出派生结果 |
 
-主要交付是：选定的类别与 preset、该 preset 的实际要求值、本次调用的组装（transport、模型、effort、目录、命令许可、
-MCP 连接），以及样例或自己任务的实际运行证据。注册和执行仍使用已有的 `agent-runtime-registration`、
-`agent-runtime-test-run` 和同版本 API；本 Skill 帮助选择和组装，不提供另一条执行路径。
+请求分三种，只做被请求的部分：
+
+- **查询与配置**：想知道去哪里学样例、某个任务该用哪个 preset、要准备哪些参数。交付类别与 preset、该 preset 的
+  实际要求值、源码、API、文档与样例入口、已能确定的调用组装，以及运行前还缺的输入。不调用模型、不注册、不运行样例。
+- **验证随包样例**：在宿主上运行所请求模式的样例，交付其检查结论与运行证据。
+- **运行自己的任务**：按所选 preset 注册并回读定义，再用 Test Run 运行，交付与回读身份一致的执行证据。
+
+新宿主或新 Provider 上建议先验证对应样例，但这只是建议；请求没有要求时，不把样例验证或任务运行变成必做工作。
+注册和执行仍使用已有的 `agent-runtime-registration`、`agent-runtime-test-run` 和同版本 API；本 Skill 帮助查找、
+选择和组装，不提供另一条执行路径。
 
 ## 2. Intended Outcomes
 
@@ -36,18 +43,23 @@ MCP 连接），以及样例或自己任务的实际运行证据。注册和执�
    与注册后保存的定义一致；接收者据此注册新定义，不另抄一份字典。已注册定义保持其保存的工具与网络要求，
    不按版本名或当前 preset 重新推断。
 3. **每次调用的组装完整且与 Provider 相符。** 交付说明本次使用的 transport、模型与 effort 的来源层，以及任务材料、
-   项目目录、Claude 命令许可、MCP 连接名称中实际需要的项；Codex 的差异（必须显式模型与 effort、文件读写经 shell、
-   不接受逐条命令许可）被如实处理，没有为了通过而换 Provider、删除工具或开放整个 Shell。
-4. **宿主环境先由样例验证。** 在新宿主或新 Provider 上，对应类别的随包样例给出 `check.json` 结论：通过表示文件效果、
+   项目目录、Claude 命令许可、MCP 连接名称中实际需要的项；尚未确定的项明确列为运行前还缺的输入，不填写猜测值。
+   Codex 的差异（必须显式模型与 effort、文件读写经 shell、不接受逐条命令许可）被如实处理，没有为了通过而换
+   Provider、删除工具或开放整个 Shell。
+4. **查询与配置请求得到可直接使用的答案。** 只问去哪里学、用哪个 preset 或怎样配置时，请求方得到类别、preset 与
+   其实际值、可打开的源码、API、文档与样例命令入口、已确定的组装和还缺的输入，可以据此自行决定下一步；
+   回答本身不调用模型、不注册、不运行样例或业务任务，也不修改任何宿主文件。
+5. **请求验证时由样例给出结论。** 对应类别的随包样例给出 `check.json` 结论：通过表示执行身份、文件效果、
    执行日志（以及 MCP 样例的 fixture 审计）实际成立；未通过时保留真实失败与运行文件夹，作为环境缺口交给负责人。
-5. **自己的任务得到可核对的结果。** Test Run 执行的正是注册并回读的那个定义：记录中的 Workflow 与 Module 身份
-   和回读结果一致，因此结果能证明所选 preset 与任务定义得到验证。交付执行状态、输出、Attempt 文件夹、实际文件效果
-   和所需的语义核对；模型的自我陈述不被当作文件已写、命令已运行或 MCP 已调用的证据。
+6. **请求运行自己的任务时得到可核对的结果。** Test Run 执行的正是注册并回读的那个定义：记录中的 Workflow 与 Module
+   身份和回读结果一致，因此结果能证明所选 preset 与任务定义得到验证。交付执行状态、输出、Attempt 文件夹、实际文件
+   效果和所需的语义核对；模型的自我陈述不被当作文件已写、命令已运行或 MCP 已调用的证据。
 
 ## 3. Boundaries
 
 | 边界 | 由谁决定 | 可观察的越界 |
 | --- | --- | --- |
+| 本次做到哪一步（查询与配置、验证样例、运行自己的任务） | 请求方 | 只问查询或配置，却调用模型、注册定义、运行样例或改动宿主文件 |
 | 任务含义、prompt、输入输出 schema | 任务 owner | 为了套用某个 preset 改写任务指令或 schema |
 | Module 运行要求 | 任务 owner 在注册前选定 preset；保存后不可变 | 运行时改工具、改网络策略，或手改 `.runtime` JSON |
 | 模型、effort、transport、时限 | 每次调用或执行参数文件 | 把模型写进 preset 或 source；Codex 未给模型时自动改用 Claude |
@@ -73,8 +85,12 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 
 ### 4.1 Inputs
 
+查询与配置只需要请求方对任务的说明，以及已安装的 `agent-runtime-core`（或同版本公开源码）用来读取 preset、
+文档和样例入口；缺少任务说明时仍可回答四类的区别与入口。以下执行条件只在请求运行样例或自己的任务时需要；
+查询时把其中尚缺的项作为“运行前还缺的输入”交付，不为补齐它们而登录、安装或运行。
+
 - 任务 owner 给出的任务说明，或已有的 v4 任务 source（`module_registration.json`、prompt、两份 schema）。
-  缺少时先由 owner 补齐；本 Skill 不代写业务内容。
+  运行自己的任务时缺少的话，先由 owner 补齐；本 Skill 不代写业务内容。
 - 宿主 root、Python 环境与已安装的 `agent-runtime-core`。用下面的命令确认版本与随包文档位置：
 
   ```powershell
@@ -94,10 +110,12 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 
 ### 4.2 Output
 
-交给请求方或任务 owner：
+交给请求方或任务 owner，按请求的路径取用：
 
 - 类别、preset ID 和选择理由；`module_requirements_preset(...)` 的实际返回值（字段与值）。
-- 本次调用组装：transport、模型、effort 与时限的取值及来源层；`--resources`、`--project-directory`、`--command-permit`
+- 查询与配置时：源码、API、文档与样例入口（见第 5.2、5.3 节的命令与位置）；已确定的组装与其来源；运行前还缺的
+  输入（例如 Codex 的模型与 effort、项目目录、命令许可、MCP 连接配置、材料清单）；需要时附上建议的下一步。
+- 运行样例或自己任务时的调用组装：transport、模型、effort 与时限的取值及来源层；`--resources`、`--project-directory`、`--command-permit`
   和 `root/.runtime/config.json` 中 `mcp_servers.<transport>.<name>` 的实际值（凭据只写环境变量名）。
 - 样例运行时：运行文件夹路径、`check.json` 的 `passed` 与未通过项、`record.json` 中的状态。
 - 自己任务运行时：注册回读的 Workflow ID、版本与 release hash；Test Run 记录中的 `workflow_release_ref`、
@@ -108,6 +126,9 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 
 按本次请求实际走的路径判断完成；未请求的路径不是完成前提：
 
+- **只查询或配置**：就请求所问给出相应答案时完成：问用哪个 preset 时，给出类别与 preset 的依据和来自代码的实际
+  要求值；问去哪里学时，给出源码、API、文档与样例入口；问怎样配置时，给出已确定的组装并列出运行前还缺的输入。
+  这一路径不调用模型、不注册、不运行样例或自己的任务；对新宿主可以建议先验证样例，建议不构成完成前提。
 - **只验证随包样例**（例如在新宿主或新 Provider 上检查环境）：请求的每个模式与 CLI 组合各有一次样例运行，
   其 `check.json` 为 `passed: true`，并交付第 4.2 节的样例项（运行文件夹、`check.json` 的检查结果、`record.json`
   的状态）时完成。样例自己按代码中的 preset 注册、固定版本运行，并核对执行身份、文件效果与日志；这一路径不需要
@@ -116,7 +137,7 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
   Test Run 记录中的 Workflow 与 Module 身份及 hash 等于注册回读的结果，且结果连同文件效果与语义核对一起报告。
   身份不一致时，本次结果不作为所选定义的证据：报告两组身份，按回读的版本重新执行，或由调用者明确选择另一
   已注册对象并记录该选择及其回读。
-- **两者都请求**：同时满足以上两组条件。
+- **请求了多个路径**：同时满足每个已请求路径的条件。
 
 部分完成时如实交付：例如样例因 CLI 未登录、Git Bash 缺失、Codex 无法进入受保护目录而失败，保留运行文件夹、
 `record.json` 的失败信息和 `check.json`，交宿主环境负责人；任务属于不支持的组合时，保留 Runtime 返回的
@@ -124,9 +145,12 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 
 ## 5. Method
 
-### 5.1 判断类别
+### 5.1 判断请求与类别
 
-从任务实际要对外部世界产生的效果出发判断，不从任务名称判断：
+先确认请求要的是查询与配置、验证样例，还是运行自己的任务，只做被请求的部分。只是查询与配置时，使用第 5.2 节和
+第 5.3 节开头的只读查看方式；第 5.3、5.4 节的运行与注册命令只作为入口给出，不执行。
+
+再从任务实际要对外部世界产生的效果出发判断类别，不从任务名称判断：
 
 - 只需要读输入、给结构化答复：`structured_output`。
 - 需要读取调用者提供的文件，并把审核意见写成文件：`file_review`。材料以只读副本进入 Attempt，模型只写私有草稿区。
@@ -160,9 +184,14 @@ python -c "from agent_runtime import module_requirements_preset as p; print(p('m
 不受 preset 影响。`provider_managed` 表示 Runtime 不另加工具联网限制，由 CLI 与宿主配置决定；已保存为
 `denied` 的旧定义保持原意，在没有 Claude sandbox 的宿主（如 Windows）上含 Shell 时会得到 Claude 自己的拒绝。
 
-### 5.3 运行随包样例
+### 5.3 随包样例：学习入口与运行
 
-每次运行在 `--root` 下新建一个运行文件夹（自带 host root、Attempt 文件夹、输入、材料或项目），不覆盖已有内容，
+不运行也可以查看样例：`python -m agent_runtime.testing.conformance_pattern_examples --help` 列出子命令；
+`python -c "import agent_runtime.testing.conformance_pattern_examples as m; print(m.__file__)"` 给出样例源码位置，
+其中 `build_pattern_workflow(<preset_id>)` 是每个样例的 Module 定义，`PATTERN_DEFINITIONS` 是任务指令与 schema；
+随包 README 的“可运行样例”说明产物与检查依据。
+
+请求验证样例时才运行。每次运行在 `--root` 下新建一个运行文件夹（自带 host root、Attempt 文件夹、输入、材料或项目），不覆盖已有内容，
 重复运行不会与已注册版本冲突。根目录用普通用户文件夹，路径可以含空格；Windows 路径默认限 260 字符，根目录宜短。
 
 ```powershell
