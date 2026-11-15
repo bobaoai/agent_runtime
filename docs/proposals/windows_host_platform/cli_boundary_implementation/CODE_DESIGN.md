@@ -1,21 +1,19 @@
 # External CLI boundary: Code Design (R6, for plan re-review)
 
-R6 is R5 (passed in PLAN_ASTRA_R2) plus the delta in §4.12, which is required by the adopted reviewer_usage_design amendment and msg_c1dceebd63e7. All other R5 sections stand unless §4.12 names them.
+R6 is R5 (which passed independent plan review) plus the delta in §4.12, which is required by the adopted reviewer-usage Design amendment. All other R5 sections stand unless §4.12 names them.
 
 ## 0. Identity and authority
 
 | Item | Value |
 | --- | --- |
-| Task / dispatch | task_3b15bb10d610 / ctx_ee838e8da56a |
-| Scope messages | Continuation msg_dba477b38fc4; compatibility boundary msg_bf663a71af6c; corrections msg_2c38390e0371, msg_e4b42bc4e1ab, msg_04c62c7dd6f2, msg_fb3e8f02e7a0; accepted native-default scope msg_f10c21f42e76; plan review R1 non_pass F1–F3 (`PLAN_ASTRA_R1.output.json`, bound to R4 7948cbfa) via msg_cb78bca0d3c9, Codex profile observation msg_9798712b92bd |
+| Scope | Owner-confirmed outer CLI boundary and compatibility boundary, the accepted native-default scope, and the corrections from independent plan review R1 (findings F1–F3 against R4) |
 | Author | Orca worker, Claude Opus 5.5, effort xhigh |
 | Base | `feat/windows-attempt-workspace-lease` at 5490f597af9b5e493f687625184235280441900b; the candidate commit will have this as its only parent |
-| Design binding | Adopted canonical `designDoc/` (all reviews passed; `../native_cli_defaults_design/status.json`; bundle 9868b72f…):<br>• T0 `the_agent_runtime.md` 5fecfcfc5892…<br>• T1 `agent_runtime_00_execution_charter.md` 15e2481aaef3…<br>• `agent_runtime_01_module_contract_and_assembly.md` 311722ee42fd…<br>• `agent_runtime_08_agent_execution_adapter_contract.md` d772bb801fbb…<br>• `agent_runtime_09_authorization_integration_contract.md` 314127cd373a… (unchanged)<br>• `agent_runtime_11_agent_capability_verification.md` b75530cbb9ff…<br>The usage patterns are T1 §5.2 and 08 §4.3. The defaults are 08 §5.4, §6.4 and §8.1, and 01 §6.3.<br>**R6 binding** (`../reviewer_usage_design/status.json`, bundle a29bf9d7…), superseding the matching rows above:<br>• T1 00 079f59922d48…<br>• 01 9d12589fafbd…<br>• 08 3660ef3614de…<br>• 11 4717a119019b…<br>T0 5fecfcfc… and 09 314127cd… are unchanged. The current sections are 08 §4.3 (file review, MCP data with local I/O) and §8.2 (history-informed permits).<br>**Final binding: adopted outer-CLI consolidation** (`../outer_cli_boundary_design/status.json`; canonical equals packaged; bundle c2caaf64b234…):<br>• T0 `the_agent_runtime.md` b96d7f531884…<br>• T1 `agent_runtime_00_execution_charter.md` d31ff055f328…<br>• `agent_runtime_01_module_contract_and_assembly.md` e498dfa5aaf5…<br>• `agent_runtime_08_agent_execution_adapter_contract.md` d88eb86f7c20…<br>• `agent_runtime_11_agent_capability_verification.md` 15db911d22e3…<br>• `agent_runtime_09_authorization_integration_contract.md` 314127cd373a… (unchanged)<br>These supersede every earlier Design hash in this row. They cover the three-phase outer contract, base native file I/O with explicit directories for every agent call, and context selection kept separate from native permission configuration |
-| Scope authority | `ORCA_TASK.md` here, including "Confirmed compatibility boundary" |
-| Time semantics | `ai_project_management_framework/designDoc/the_timestamp_semantic.md`, for the instants in §4.8 |
-| Host facts | `CLAUDE_WINDOWS_SANDBOX_PROBE.txt`: a forced Claude sandbox refuses to start on this host.<br>`CLAUDE_NATIVE_SHELL_PROBE.json` (Primary): ordinary Claude Bash works under native permissions without a sandbox.<br>`REVIEW_HISTORY_INVENTORY_ASTRA.json`: past reviews used `--tools ""` plus only the fixed-command MCP tool, and no native file or Shell calls.<br>`CODEX_FILE_IO_PROBE.json` (c4ed5412…): bounded to the app-bundled `codex-cli 0.166.0-alpha.5.1` with Runtime's injected flags. It says nothing about npm `codex-cli 0.166.0` (sha256 9d563ee4…) or normal host-configured invocation |
+| Design binding | Adopted canonical `designDoc/` (all reviews passed; bundle 9868b72f…):<br>• T0 `the_agent_runtime.md` 5fecfcfc5892…<br>• T1 `agent_runtime_00_execution_charter.md` 15e2481aaef3…<br>• `agent_runtime_01_module_contract_and_assembly.md` 311722ee42fd…<br>• `agent_runtime_08_agent_execution_adapter_contract.md` d772bb801fbb…<br>• `agent_runtime_09_authorization_integration_contract.md` 314127cd373a… (unchanged)<br>• `agent_runtime_11_agent_capability_verification.md` b75530cbb9ff…<br>The usage patterns are T1 §5.2 and 08 §4.3. The defaults are 08 §5.4, §6.4 and §8.1, and 01 §6.3.<br>**R6 binding** (bundle a29bf9d7…), superseding the matching rows above:<br>• T1 00 079f59922d48…<br>• 01 9d12589fafbd…<br>• 08 3660ef3614de…<br>• 11 4717a119019b…<br>T0 5fecfcfc… and 09 314127cd… are unchanged. The current sections are 08 §4.3 (file review, MCP data with local I/O) and §8.2 (history-informed permits).<br>**Final binding: adopted outer-CLI consolidation** (canonical equals packaged; bundle c2caaf64b234…):<br>• T0 `the_agent_runtime.md` b96d7f531884…<br>• T1 `agent_runtime_00_execution_charter.md` d31ff055f328…<br>• `agent_runtime_01_module_contract_and_assembly.md` e498dfa5aaf5…<br>• `agent_runtime_08_agent_execution_adapter_contract.md` d88eb86f7c20…<br>• `agent_runtime_11_agent_capability_verification.md` 15db911d22e3…<br>• `agent_runtime_09_authorization_integration_contract.md` 314127cd373a… (unchanged)<br>These supersede every earlier Design hash in this row. They cover the three-phase outer contract, base native file I/O with explicit directories for every agent call, and context selection kept separate from native permission configuration |
+| Time semantics | The host's Timestamp Semantics contract (RFC 3339 UTC instants), for the instants in §4.8 |
+| Host facts | A forced Claude sandbox refuses to start on this Windows host.<br>Ordinary Claude Bash works under native permissions without a sandbox.<br>Inventory of past reviews: they used `--tools ""` plus only the fixed-command MCP tool, and no native file or Shell calls.<br>A Codex file I/O probe was bounded to the app-bundled `codex-cli 0.166.0-alpha.5.1` with Runtime's injected flags. It says nothing about npm `codex-cli 0.166.0` or normal host-configured invocation |
 
-Paused batch-4 files:
+Files carried over from the paused Windows process-tree work:
 
 - `invocation_process_execution.py`: revised as §4.1 describes, keeping `CliProcessCreationEvidence` and `cli_process_stop_confirmed`.
 - `invocation_codex_module_invocation.py`: revised as §4.2–4.7 describe.
@@ -282,7 +280,7 @@ Explicitly selected host resources (§4.6 MCP) are added on top. This is not a u
     - **Variable coverage:** every variable referenced through `env_vars`, `bearer_token_env_var` or `env_http_headers` must appear in `environment_keys`, or the config is refused.
     - **Command arguments and URLs:** the host contract states that `args` and `url` are not credential channels and are passed as given. Runtime does not scan them.
     - **Field names:** they are Codex's documented `mcp_servers` keys. Codex itself runs with `--strict-config`, so any field it does not recognise fails at startup.
-- **Rejected alternative** (msg_9798712b92bd): Codex `-p <profile>` layering `$CODEX_HOME/<name>.config.toml` would keep a host-owned profile out of argv. It is not used, because its merge order with `--ignore-user-config` and with Runtime's `-c` overrides is unverified, and adopting it would mean managing files in the host `CODEX_HOME`.
+- **Rejected alternative:** Codex `-p <profile>` layering `$CODEX_HOME/<name>.config.toml` would keep a host-owned profile out of argv. It is not used, because its merge order with `--ignore-user-config` and with Runtime's `-c` overrides is unverified, and adopting it would mean managing files in the host `CODEX_HOME`.
 
 **Adapters** (`ClaudeAdapter` and both Codex executors take `mcp_servers={}`):
 
@@ -469,7 +467,7 @@ No `--dangerously-*`, `bypassPermissions`, `danger-full-access` or global settin
   - Nothing is widened at run time.
 - **Mapping for every revision:** `read` maps to `Read`; `search` to `Grep` and `Glob`, both read-only search tools (the R5 mapping); `edit` to `Edit` and `Write`; `shell` to `Bash`. The mapping depends only on the recorded names, so a legacy snapshot gains no write or command capability.
 
-**Claude.** The base rendering follows the form Primary verified on native `claude.exe` 2.1.316 (`CLAUDE_NATIVE_FILE_IO_PROBE.json`):
+**Claude.** The base rendering follows the form verified on native `claude.exe` 2.1.316:
 
 - **Tools:** `--tools` lists exactly the mapped tools.
 - **Read rules:** `--allowedTools` lists `Read`, `Grep` and `Glob` when they are present.
@@ -487,7 +485,7 @@ No `--dangerously-*`, `bypassPermissions`, `danger-full-access` or global settin
 
 **Codex.**
 
-- On the probed app alpha binary, file I/O exists only through the shell tool (`CODEX_FILE_IO_PROBE.json`, bounded). This is re-verified on the host-named binary (§8).
+- On the probed app alpha binary, file I/O exists only through the shell tool (bounded probe). This is re-verified on the host-named binary (§8).
 - Codex `read`/`search`/`edit` require `shell` where the selected binary has no other file tool. This is a recorded fact about that binary, not the old blanket check, and it is relaxed for a binary shown to have native file tools without Shell.
 - A Codex Module recorded without `shell` (for example MCP-only, R5 F2) runs as that smaller configuration, with `effective_configuration.file_io` set to `unavailable_without_shell`. Runtime never adds Shell.
 
@@ -555,7 +553,7 @@ Every Codex call has these common parts:
 **e. Exact executable identity.**
 
 - Selection order is unchanged: explicit `cli_path`, then `provider_cli_paths`, then `CODEX_CLI_BIN` (Codex), then native PATH lookup.
-- Acceptance names the binary explicitly and records its absolute path, `--version` and sha256 in HANDOFF. No result is carried across binaries: the app alpha probe, the npm 0.166.0 build and any other build are each separate.
+- Acceptance names the binary explicitly and records its absolute path, `--version` and sha256 in the handoff record. No result is carried across binaries: the app alpha probe, the npm 0.166.0 build and any other build are each separate.
 - Only documented flags are used, and no helper binaries are executed.
 
 ### 4.11 Public interfaces, docs and generators
@@ -848,7 +846,7 @@ The instants are RFC 3339 UTC with the `Z` suffix, supplied by the host from one
 
 **Commands**
 
-The interpreter is `C:/Users/bokan.bao/Documents/github/ingestion/.venv/Scripts/python.exe`, with `PYTHONPATH=<checkout>/src` for the child only.
+The interpreter is the selected host Python (`<python>`), with `PYTHONPATH=<checkout>/src` for the child only.
 
 - Focused pytest per step.
 - Full `python -m pytest -q`, compared per test ID with Primary's 5490f59 baseline (394 failed / 1585 passed / 101 skipped). New failures are separated from pre-existing failures and environment artifacts.
@@ -902,7 +900,7 @@ Each step is followed by its focused tests.
 9. Docs and generators (§4.11).
 10. Full suite and real acceptance.
 11. Commit: explicit file list, including the reviewed Design source and bundle files, with sole parent 5490f59.
-12. `HANDOFF.md`.
+12. Handoff record.
 
 ## 10. Excluded and known limits
 
@@ -930,7 +928,7 @@ Each step is followed by its focused tests.
 
 **Status:** bounded amendment to R6 (d5091af4…) for Astra review; it corrects one verified R6 parameter assumption and changes nothing else.
 
-**Corrected assumption.** §4.6 rendered `-c mcp_servers={}` before the declared servers and assumed it cleared the host's servers. With host configuration loading normally (R6 removed `--ignore-user-config`), it does not: `CODEX_MCP_CONFIG_MERGE_PROBE.json` (npm `codex-cli 0.166.0`, sha256 9d563ee4…) shows an unselected `config.toml` server still enabled after `{}` and after the selected override. Without a correction, host servers would reach tool-free v5 calls and calls declaring other or no MCP names.
+**Corrected assumption.** §4.6 rendered `-c mcp_servers={}` before the declared servers and assumed it cleared the host's servers. With host configuration loading normally (R6 removed `--ignore-user-config`), it does not: a configuration-merge probe (npm `codex-cli 0.166.0`, sha256 9d563ee4…) showed an unselected `config.toml` server still enabled after `{}` and after the selected override. Without a correction, host servers would reach tool-free v5 calls and calls declaring other or no MCP names.
 
 **Mechanism** (`invocation_codex_module_invocation.py`):
 - New helper `select_codex_mcp_servers(argv, *, cwd, environment, timeout_seconds, launch_guard=None, **cancellation) -> (argv, disabled, overlaid)`.
@@ -966,7 +964,7 @@ Each step is followed by its focused tests.
 - Runtime never solves a collision by copying credentials or dropping host security settings.
 
 **Evidence**
-- Primary's `CODEX_MCP_DISABLE_PROBE.json`: `enabled=false` disables the synthetic unselected server, exit 0.
+- A disable probe: `enabled=false` disables the synthetic unselected server, exit 0.
 - `tests/test_agent_runtime_cli_boundary.py::test_real_codex_config_merge_keeps_only_declared_servers` (`real_run`, npm 0.166.0, synthetic `CODEX_HOME`, `mcp list` only):
   - the empty table alone leaves `unselected_fixture` enabled (the regression);
   - after selection the listing is `{selected: true, unselected: false}`, with `selected_fixture` reported as overlaid;
