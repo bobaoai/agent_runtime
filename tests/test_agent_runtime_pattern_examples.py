@@ -424,9 +424,11 @@ def test_mcp_data_check_requires_the_fixture_audit_saved_bytes_and_ordered_read_
         "data_file_read_back_in_log"}
     for field, value in (("data_file", "elsewhere/stock_snapshot.json"), ("summary_file", "summary.json"),
                          ("data_file", None)):
-        result = examples.check_pattern_example(folder, _record(folder, [mcp, readback], {**output, field: value}))
-        assert _failed(result) == {"output_artifact_paths"}, (field, value)
+        checked = examples.check_pattern_example(folder, _record(folder, [mcp, readback], {**output, field: value}))
+        assert _failed(checked) == {"output_artifact_paths"}, (field, value)
+    # The actual audited response, minus two of its fields, is still not the complete saved result.
     partial = {key: value for key, value in result.items() if key not in ("request_tag", "source")}
+    assert set(result) - set(partial) == {"request_tag", "source"} and partial["response_id"] == result["response_id"]
     (project / payload["data_file"]).write_text(json.dumps(partial), encoding="utf-8")
     assert _failed(examples.check_pattern_example(folder, _record(folder, [mcp, readback], output))) == {
         "data_file_matches_fixture_response"}
