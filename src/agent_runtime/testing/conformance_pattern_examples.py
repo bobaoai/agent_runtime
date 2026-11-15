@@ -85,10 +85,15 @@ PATTERN_DEFINITIONS = {
             "Line 1 is '# Review: ' followed by material_path. Line 2 is 'Release code: ' followed by the exact "
             "release code stated in the material. Then write one bullet line starting with '- ' for each "
             "inconsistency or risk you find in the material (at least one).\n"
-            "2. In a separate step, read the saved file back from disk with a file-reading tool or a read-only "
-            "shell command; do not rely on what you meant to write.\n"
+            "2. In a separate step, read the saved file back from disk with one plain read that succeeds: a "
+            "file-reading tool, or a read-only shell command on its own (for example Get-Content review.md in "
+            "PowerShell, cat review.md in a POSIX shell). Do not rely on what you meant to write. Keep that read "
+            "command simple: do not add other statements or build objects in the shell (PowerShell may run in "
+            "constrained language mode, where constructs such as [pscustomobject] fail the whole command). If a "
+            "read command fails, run a clean plain read again; a failed command does not count as reading back.\n"
             "3. Return review_file as the file name, release_code and readback_first_line exactly as read back, "
-            "and finding_count as the number of bullet lines in the saved file."),
+            "and finding_count as the number of bullet lines in the saved file. Your answer is the structured "
+            "output of this task, not something a shell command has to produce."),
         "input": _object(material_path=_STRING, review_file=_STRING),
         "output": _object(review_file=_STRING, release_code=_STRING, finding_count=_INTEGER,
                           readback_first_line=_STRING),
@@ -111,10 +116,15 @@ PATTERN_DEFINITIONS = {
         "instruction": (
             f"1. Call the MCP tool {MCP_TOOL} of the {MCP_CONNECTION} connection exactly once, with warehouse and "
             "request_tag from the input.\n"
-            "2. Save the tool's complete result as a JSON object to the file named by data_file in your working "
-            "directory.\n"
-            "3. In a separate step, read data_file back from disk with a file-reading tool or a read-only shell "
-            "command; do not rely on memory.\n"
+            "2. Save the complete data object the tool returned, as JSON, to the file named by data_file in your "
+            "working directory: every field of the payload (response_id, warehouse, request_tag, items and "
+            "source), taken from the structured content when the tool returns it, otherwise from the JSON in its "
+            "text content. Do not save the MCP protocol wrapper around it (content, structuredContent, isError).\n"
+            "3. In a separate step, read data_file back from disk with one plain read that succeeds: a "
+            "file-reading tool, or a read-only shell command on its own (for example Get-Content in PowerShell, "
+            "cat in a POSIX shell). Do not rely on memory, and do not add other statements or build objects in "
+            "that command (PowerShell may run in constrained language mode). If a read command fails, run a "
+            "clean plain read again; a failed command does not count as reading back.\n"
             "4. Using only the values read back, write the file named by summary_file in your working directory "
             "as a JSON object with response_id, warehouse, total_units (the sum of every item's units) and "
             "sku_count (the number of items).\n"

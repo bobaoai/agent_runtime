@@ -254,7 +254,12 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern mcp_d
 ```
 
 Claude 的 `code_change` 样例以固定命令 `sh run_check.sh`（在 Git Bash 中运行项目内的检查脚本）配合同名
-`--command-permit`；Codex 不接受逐条许可，直接在 PowerShell 中以调用运算符运行检查。源码 checkout 中的真实用例：
+`--command-permit`；Codex 不接受逐条许可，直接在 PowerShell 中以调用运算符运行检查。
+
+Windows 上 Codex 的 PowerShell 可能处于受限语言模式：`[pscustomobject]` 之类的构造会让整条命令失败，失败的命令
+不算读回。样例指令因此要求用单独、简单的读命令（例如 `Get-Content review.md`）完成读回，失败时重新做一次干净的读取；
+最终答案是任务的结构化输出，不需要在 shell 里拼对象。`mcp_data` 保存的是工具返回的数据对象（有 structured content
+时即它，否则是文本内容中的 JSON），不是 MCP 协议外层（`content`、`structuredContent`、`isError`）。源码 checkout 中的真实用例：
 
 ```powershell
 $env:AGENT_RUNTIME_REAL_RUN = "1"
