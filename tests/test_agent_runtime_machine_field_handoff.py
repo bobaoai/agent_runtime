@@ -607,6 +607,44 @@ def test_returned_module_run_result_without_a_stored_execution_is_not_found():
         repository.read_module_run_result({"workflow_execution_id": "typed by hand"})
 
 
+@pytest.mark.deterministic
+def test_returned_module_run_result_reads_its_committed_outputs_through_the_query_port(tmp_path):
+    """A real persistent-entry result read back through the query port (an in-memory double of its reads)."""
+    from agent_runtime import read_execution_log
+    from agent_runtime.inspection import PostgresWorkflowInspectionRepository
+    from agent_runtime.ledger import PostgresRuntimeExecutionQueryStore
+    from test_agent_runtime_registered_module_execution import _environment, _run
+    env = _environment(tmp_path)
+    result = _run(env)
+    assert len(result.outputs) == 1
+
+    class Queries(PostgresRuntimeExecutionQueryStore):
+        def __init__(self):
+            self.content_reads = []
+
+        def get_execution_descriptor(self, execution_id):
+            return {"workflow_execution_id": execution_id} if env.store.load_trace(execution_id).records else None
+
+        def load_trace(self, execution_id):
+            return env.store.load_trace(execution_id)
+
+        def load_content(self, execution_id, content_ref):
+            self.content_reads.append(content_ref)
+            return env.contents.values.get((execution_id, content_ref))
+
+    queries = Queries()
+    read = PostgresWorkflowInspectionRepository(queries).read_module_run_result(result, include_private_content=True)
+    (output,) = result.outputs
+    assert read["outputs"] == [{"logical_name": output.logical_name, "output_ref": output.output_ref,
+                                "output_sha256": output.output_sha256, "media_type": output.media_type,
+                                "body": json.loads(env.cell.read_bytes(output.output_ref, output.output_sha256))}]
+    assert read["outputs"][0]["body"] == {"value": "done"} and output.output_ref in queries.content_reads
+    assert read["workflow_execution_id"] == result.module_run.workflow_execution_id
+    assert read["execution_log"] == read_execution_log(result.module_run, attempts=result.attempts,
+                                                      read_content=env.cell.read_bytes, include_private_content=True)
+    assert len(env.calls) == 1  # Reading started no further Provider call.
+
+
 def test_returned_persistent_result_reads_its_stored_trace_log_and_outputs(tmp_path, pg_stores):
     from agent_runtime.inspection import PostgresWorkflowInspectionRepository
     from test_agent_runtime_registered_module_execution import _environment, _run

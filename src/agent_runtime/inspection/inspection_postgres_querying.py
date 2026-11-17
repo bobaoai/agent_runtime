@@ -146,8 +146,8 @@ class PostgresWorkflowInspectionRepository:
             Read-only queries through the supplied ports. No Provider call,
             registration, retry or database write.
         """
-        module_run, outputs = getattr(result, "module_run", None), getattr(result, "outputs", None)
-        if type(outputs) is not tuple or not hasattr(module_run, "workflow_execution_id"):
+        module_run, bindings = getattr(result, "module_run", None), getattr(result, "outputs", None)
+        if type(bindings) is not tuple or not hasattr(module_run, "workflow_execution_id"):
             raise TypeError("result must be the ModuleRunResult returned by a persistent Module execution")
         execution_id = module_run.workflow_execution_id
         if not execution_id:
@@ -157,7 +157,7 @@ class PostgresWorkflowInspectionRepository:
             raise FileNotFoundError(f"this store has no committed execution {execution_id}; a non-persistent "
                                     "Test Run or another store's result cannot be read here")
         outputs = []
-        for binding in outputs:
+        for binding in bindings:
             item = self.load_content(execution_id, binding.output_ref)
             if item is None:
                 raise FileNotFoundError("output content is unavailable: " + binding.output_ref)

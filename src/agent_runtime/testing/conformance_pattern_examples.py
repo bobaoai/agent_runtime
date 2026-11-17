@@ -836,9 +836,13 @@ def check_pattern_example(run_directory: Path, record: dict | None = None) -> di
     output = record.get("output") if isinstance(record.get("output"), dict) else {}
     checks.add("execution_completed", record.get("status") == "completed",
                record.get("failure_detail") or record.get("status") or inspection.get("error"))
-    selection = read_definition_selection(Path(manifest["selection_path"]))
-    selected = {key: getattr(selection, key) for key in manifest["registered"]}
     executed = {key: record.get(key) for key in manifest["registered"]}
+    if manifest.get("selection_path") is not None:
+        selection = read_definition_selection(Path(manifest["selection_path"]))
+        selected = {key: getattr(selection, key) for key in manifest["registered"]}
+    else:
+        # runtime_pattern_example_v1 folders (0.2.0.dev12) recorded the readback refs/hashes in run.json only.
+        selected = manifest["registered"]
     checks.add("executed_the_registered_definition", executed == selected == manifest["registered"],
                f"executed {executed}, selection {selected}")
     row = _attempt_row(record)

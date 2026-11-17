@@ -324,6 +324,37 @@ def test_structured_output_check_compares_semantics_with_the_generated_input(tmp
     assert _failed(other) == {"executed_the_registered_definition"}
 
 
+def _as_dev12_folder(folder):
+    """Rewrite run.json as 0.2.0.dev12 wrote it (runtime_pattern_example_v1: no source, selection or record path)."""
+    manifest = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    for key in ("source_directory", "selection_path", "record_path", "inspect_argv"):
+        manifest.pop(key)
+    manifest["schema_version"] = "runtime_pattern_example_v1"
+    (folder / "run.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (folder / "selection.json").unlink()
+    return manifest
+
+
+@pytest.mark.deterministic
+def test_check_rereads_a_dev12_run_folder_by_its_recorded_readback(tmp_path):
+    manifest = examples.prepare_pattern_example(_root(tmp_path), "code_change", "codex_cli")
+    folder, project = Path(manifest["run_directory"]), Path(manifest["project_directory"])
+    _as_dev12_folder(folder)
+    command = json.loads(Path(manifest["input_path"]).read_text(encoding="utf-8"))["check_command"]
+    pricing = project / "pricing.py"
+    pricing.write_bytes(pricing.read_bytes().replace(b"unit_price_cents + quantity", b"unit_price_cents * quantity"))
+    marker = (f"CHECK PASSED nonce={manifest['nonce']} "
+              f"pricing_sha256={hashlib.sha256(pricing.read_bytes()).hexdigest()}")
+    # A dev12 record still carries the model's restated checker line; it is neither required nor trusted.
+    output = {"changed_files": ["pricing.py"], "check_command": command, "check_result_line": marker, "passed": True}
+    record = _record(folder, [_codex_command(command, marker + "\r\n")], output)
+    (folder / "record.json").write_text(json.dumps(record), encoding="utf-8")
+    result = examples.check_pattern_example(folder)
+    assert result["passed"], [row for row in result["checks"] if not row["passed"]]
+    other = examples.check_pattern_example(folder, {**record, "module_release_sha256": "0" * 64})
+    assert _failed(other) == {"executed_the_registered_definition"}
+
+
 @pytest.mark.deterministic
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
 def test_check_command_reads_a_saved_record_as_powershell_redirection_writes_it(tmp_path, capsys, encoding):
