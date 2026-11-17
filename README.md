@@ -155,6 +155,21 @@ Runtime 不逐次审批、拦截或重执行 CLI 内部的工具调用，也不�
 `ModuleReviewer` 预设与下面三种 agent 模式使用 network `provider_managed`：Runtime 不另加工具联网限制，
 也不要求操作系统沙箱。普通 `Module` 没有默认工具，运行要求由作者明确声明，或明确传入下面的预设。
 
+<a id="code-owned-machine-fields"></a>
+
+### identifier、hash 与 address 由代码负责
+
+Runtime 的设计要求同时约束使用它的操作 Agent 和它启动的任务 Agent：Agent 提供业务意图、任务内容和
+明确的对象／资源选择；identifier、release ref、hash、执行 key、存储地址与 lineage 由 Runtime 或所属
+宿主／服务代码生成、计算、解析和传递。代码从已批准 source、实际配置、注册结果和运行记录取得这些值，
+不要求 Agent 手填、猜测、拼接或修补，也不依赖模型从先前回答中重新抄录。
+
+已有业务名称与业务数据中的标识符仍保留其业务意义。真实目录、连接与地址由资源 owner 提供或由配置解析；
+代码不会为了补齐字段自行选择其他服务。底层 API 中的 exact ID/ref/hash 参数是代码之间的绑定合同，
+调用代码应直接消费返回对象。当前入口仍要求这些显式参数时，应按此方式集成；不能据此声称所有普通入口
+已经完成自动绑定，更不能把缺少的代码路径改成 Agent 手填说明。具体交接与同版本设计依据见
+[注册 Runbook：机器字段的来源与交接](docs/agent_runtime_registration_runbook.md#code-owned-machine-fields)。
+
 <a id="four-common-patterns"></a>
 
 ### 四种常用模式 / Four common patterns

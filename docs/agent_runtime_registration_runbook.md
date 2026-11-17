@@ -14,6 +14,23 @@ drift。
 当前单节点执行入口的参数、授权依赖、重放限制和失败处理也在该接口参考中。
 测试用途不要求复制 Reviewer。Module 内容不变时切换模型只形成新的执行选择；相容性由 Runtime 根据通用运行要求、实际 Adapter 和本次资源判断，source 不再声明 transport。
 
+<a id="code-owned-machine-fields"></a>
+
+## 机器字段的来源与交接
+
+identifier、release ref、hash、内部地址、执行 key 与 lineage 由 Runtime 或其所属宿主／服务的代码负责。
+操作 Agent 选择任务/source/已配置资源并提供业务内容，不手填或猜测这些机器字段。下文 API 所需的
+exact ID/ref/hash 应从已批准 source、配置或前一步返回对象读取，并由调用代码直接传递；报告中可以展示
+返回值，后续绑定不依赖模型从报告中重写这些值。
+
+文中的示例名称和路径表达输入位置，不是让 Agent 自行发明身份或连接。已有 source 的业务命名与版本由
+owner 决定，代码读取并校验；材料 hash 由代码读取实际文件计算；保存位置和运行引用消费真实返回记录。
+来源缺失、选择有歧义或同 ref 内容冲突时报告具体缺件，不让 Agent 编一个值、改版本或手写 `.runtime`
+记录使操作通过。低层示例需要程序化集成，不代表已经有免绑定的 Agent 入口；缺少这层组装应作为代码缺口
+处理。设计依据是同版本包内的 `agent_runtime/design_contract/the_agent_runtime.md` §6.3 和
+`agent_runtime/design_contract/agent_runtime_00_execution_charter.md` §5.3；用下方
+`importlib.resources.files("agent_runtime")` 定位当前安装包中的合同，不从另一份 checkout 猜路径。
+
 <a id="local-runtime-setup"></a>
 
 ## 使用工具前的轻量 setup
@@ -141,14 +158,15 @@ print(files("agent_runtime").joinpath("docs/agent_runtime_registration_runbook.m
 保存准确安装来源；相同版本字符串不证明相同源码。缺失文档或安装与目标版本不一致时，先由
 Runtime 安装维护者处理。PostgreSQL 操作需要安装包的 `postgres` 可选依赖；连接由宿主注入。
 
-以下是示例所需的输入来源表，不是新的配置文件格式。值必须由负责人提供，不能采用 fixture 中的
-ID、hash、数据库或授权替身。表中的名称是后续 Python 示例使用的变量。
+以下是示例所需的输入来源表，不是新的配置文件格式。负责人明确 source 与资源选择，调用代码读取
+这些来源并形成准确变量值，不能让操作 Agent 手填或采用 fixture 中的 ID、hash、数据库或授权替身。
+表中的名称是后续 Python 示例使用的变量。
 
 | 输入 | 提供方与内容 |
 | --- | --- |
 | `project_root`、`skill_id`、`module_id`、`module_version` | Source owner 提供准确、已审的 Skill/Module source 与批准版本；根目录为 Path，两个 ID 对应真实注册文件 |
 | `database_url`、`registry_schema` | 宿主提供本次获准使用的 Registry 连接与 schema；凭据不写入任务材料、日志或本手册 |
-| `plugin_id`、`plugin_version` | 注册操作者提供本次明确的发布包身份；与 Reviewer 的 Module 版本分开 |
+| `plugin_id`、`plugin_version` | 发布负责人确定发布包命名与版本，调用代码从该发布配置读取；与 Reviewer 的 Module 版本分开，不由操作 Agent 临时编造 |
 | 需要外部授权的宿主执行入口 | 宿主提供实际授权/存储资源；Runtime prepare 返回准确 Workflow、Variant 和 Profile，宿主不另选一份模型配置 |
 | 本次审核输入、输出 validator | Source owner 按该 Reviewer 的真实输入 schema 提供；输出由该对象的 schema 与语义 validator 判断 |
 
@@ -198,7 +216,8 @@ print({"module_release_ref": module_ref, "module_release_sha256": module_hash})
 ```
 <!-- example:register-reviewer:end -->
 
-保存这组 ref/hash 以及本次 Runtime 安装来源、目标 Registry 和 source 审核依据。相同 bundle
+由调用代码保存这组返回的 ref/hash，以及本次 Runtime 安装来源、目标 Registry 和 source 审核依据；
+后续调用读取这些记录，不经模型文本重新抄写。相同 bundle
 重复提交使用原生幂等注册；同一 ref 的内容冲突应返回发布负责人，不覆盖已有记录或临时改个版本绕过。
 数据库结构未就绪时停止，本段不会自动建表或迁移。
 
