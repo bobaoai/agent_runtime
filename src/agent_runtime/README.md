@@ -2,14 +2,14 @@
 
 <a id="current-status"></a>
 
-## 当前状态 / Current status: 0.2.0.dev13
+## 当前状态 / Current status: 0.2.0.dev14
 
-`agent-runtime-core` 0.2.0.dev13 属于 standalone 开发线（Pre-Alpha），源码位于
+`agent-runtime-core` 0.2.0.dev14 属于 standalone 开发线（Pre-Alpha），源码位于
 [github.com/bobaoai/agent_runtime](https://github.com/bobaoai/agent_runtime)。
 
 - **执行方式**：Runtime 只通过两个外部 CLI 运行模型：Claude Code CLI（`claude -p`，绑定
   `claude_cli_adapter@v4`）与 Codex CLI（`codex exec`；无工具为 `codex_cli_agent_executor@v5`，带工具为
-  `codex_cli_agent_workspace_executor@v4`）。不使用 Claude Agent SDK，也没有其他 Provider 的执行器。
+  `codex_cli_agent_workspace_executor@v5`）。不使用 Claude Agent SDK，也没有其他 Provider 的执行器。
 - **常用模式**：dev12 增加四种常用模式的 Module 要求预设 `module_requirements_preset`、每种模式一个可直接运行的
   随包样例，以及第三份随包操作 Skill `agent-runtime-usage`，见[四种常用模式](#four-common-patterns)。
 - **机器字段交接**：dev13 起普通路径不需要手填 ID、ref、hash 或内部路径：注册直接读取选定 source 的身份并写出
@@ -42,7 +42,7 @@ python -m pip install ./agent_runtime
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://github.com/bobaoai/agent_runtime@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev13`）和命令：
+安装后核对实际版本（本说明对应 `0.2.0.dev14`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -1011,9 +1011,9 @@ ModuleReviewer。实际适用项以 Module 的固定要求为准；提供资源�
 | 需要的能力 | 当前路径 | 调用者从哪里提供 |
 | --- | --- | --- |
 | 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合 | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
-| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v4：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`） | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
+| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`） | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
 | 冻结材料与只读依赖 | 所有宿主：材料以只读副本放入 Attempt 文件夹并在运行后校验；Windows 不表示可执行位 | `--material-root` 加 `--material`／`--all-materials`（[prepare_material_files](docs/agent_runtime_reviewer_api.md#prepare_material_files) 按实际 bytes 计算），或 `--resources` 中的 `material_root`、`material_files`、`read_only_dependencies` |
-| 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v4；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
+| 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v5；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
 | 使用宿主已配置的 MCP 连接 | Module 声明 `mcp__<name>`；只传递声明的连接（Claude 经私有 `mcp.json`，Codex 经 `-c mcp_servers.<name>` 并按次关闭未声明的宿主服务器）；凭据只以环境变量名引用，trace 只记录名称与配置哈希 | `root/.runtime/config.json` 的 `mcp_servers.<transport>` |
 | 调用宿主明确提供的本地函数（callback） | macOS／Linux 上的 Claude 自测路径，通过受控进程桥（Windows 没有 Unix-domain socket，打开会话前报告不支持）；工具名匹配 Module/Profile 的非原生工具，工具 schema 随 factory 定义固定；使用 `cli_tools` | Python `tool_session_factory`（或图入口的 `tool_session_factory_for_node`）；[函数及参数合同](docs/agent_runtime_reviewer_api.md#run_local_workflow_test)与[图调用合同](docs/agent_runtime_reviewer_api.md#localworkflowmodulebridge) |
 | 生产领域 Gateway、`gateway_read` / `hybrid` 输入、`direct_sandboxed` 工具联网，或 Codex 只有 read/search/edit 而无 shell 的工具组合 | 随包 CLI 尚未接通这些路径；通用协议或候选实现的存在不代表可直接调用 | 返回所选入口/Adapter 的具体不支持结果，交对应集成维护者，不改 Module 要求或换 transport 来掩盖缺口 |
@@ -1160,7 +1160,7 @@ parameter file that sends every Test Run to Codex:
 A tool-free Module binds `codex_cli_agent_executor@v5`. An agent Module (tools
 including shell with a private draft or an explicit project directory, or only
 declared MCP connections with shell off; denied or provider-managed tool network;
-inline input) binds `codex_cli_agent_workspace_executor@v4`. Codex's permission
+inline input) binds `codex_cli_agent_workspace_executor@v5`. By default (`codex_execution_mode="configured"`), Codex's permission
 profile extends its own read-only base, declares the Attempt's materials folder
 as readable (the intended input, not claimed as enforcement) and grants writes
 only to the declared folder; tool network is switched off only for a recorded
@@ -1176,10 +1176,21 @@ does not declare is disabled for that call (`host_mcp_disabled` in the trace);
 the call is refused before exec (`ADAPTER_BINDING_UNAVAILABLE`) if Codex would
 enable a different set. The listing's content is never recorded, including
 when the listing process itself fails.
+For an explicitly authorized `code_change` task, pass `codex_execution_mode="host"`
+(or `--codex-execution-mode host`) with the project directory. This native host
+choice uses `-s danger-full-access` and the host user permissions. The directory
+is task scope, not an OS-enforced boundary. It requires Codex agent, inline input,
+`explicit_project_read_write`, `provider_managed`, and exactly read/search/edit/shell;
+material packages, extra dependencies, command extensions and MCP are refused.
+The option is per-call only, with no parameter-file or raw-flag override. Actual
+mode, argv, cwd and tool configuration are recorded in the existing provider trace.
+The task owner can include non-secret concrete tool and application entry points
+in the ordinary input before Runtime freezes the complete prompt.
+
 The real process launch is ordered against temporary-resource closure; no
 Product Authorization decision is fabricated for this path.
 
-The v5/v4 configuration replaces the executable v4/v3 bindings. Historical
+The tool-free v5 and workspace v5 bindings are current. Workspace v5 adds the explicit host choice while preserving configured-mode defaults. Historical
 Profiles and committed results remain readable; exact committed requests can replay
 without the retired Adapter. New execution requires an explicitly prepared current
 Profile rather than rewriting a saved record. The earlier workspace candidate

@@ -342,7 +342,7 @@ agent-runtime-test-run --root /path/to/workspace --workflow summarize_note \
 
 Codex要求显式模型与effort。tool_free Module使用codex_cli_agent_executor@v5；agent Module（工具含shell
 并有私有草稿或显式project_directory，或只声明MCP连接而shell关闭；network denied或provider_managed；inline）
-使用codex_cli_agent_workspace_executor@v4，可写范围见
+使用codex_cli_agent_workspace_executor@v5，可写范围见
 [Codex workspace 执行](agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境)。
 只有read、search或edit而无shell的组合在准备时报告不支持；要求工具的Module不会被自动降为无工具。省略的transport依次取参数文件与原Claude默认；模型名不决定transport。
 Windows上`--cli-path`须指向原生codex.exe（npm安装的`codex.cmd`启动器不被启动）。
@@ -351,7 +351,7 @@ Windows上`--cli-path`须指向原生codex.exe（npm安装的`codex.cmd`启动�
 Web搜索与plugins等功能按次关闭；宿主配置中的MCP服务器只有被Module声明的才保持启用，其余按次关闭
 （见上链接）。实际启动受本次活资源约束，凭据内容不进入模型材料。
 
-新的Codex配置使用codex_cli_agent_executor@v5与workspace v4。旧Profile和已保存结果保持原样；相同准确
+新的Codex配置使用codex_cli_agent_executor@v5与workspace v5。旧Profile和已保存结果保持原样；相同准确
 请求的committed结果可在没有旧Adapter时重放。再次执行需通过prepare或现有compiler创建当前
 Profile/Variant，不能把旧记录静默改成新绑定。Module/Workflow定义不因新执行配置而修改。
 
@@ -373,7 +373,7 @@ hash 不会被刷新。需要先冻结清单、稍后再运行时，用 `write_l
 和同版本 `--help`。不把整个宿主 root 隐含交给模型。
 材料复制保持相对目录结构，实际完整 prompt 在保存 envelope 前形成。
 
-冻结材料与只读依赖在所有宿主使用 Claude v4 或 Codex workspace v4；commands 仅在 macOS 可用。
+冻结材料与只读依赖在所有宿主使用 Claude v4 或 Codex workspace v5；commands 仅在 macOS 可用。
 Reviewer 作为任务角色在 Windows 上照常注册和运行；只有调用方明确提供非空 commands 并要求其记录型执行证据时，
 才受这一 macOS 限制，Windows 上在调用前报告不支持，不能靠删除 commands 或所需证据绕过。明确 commands 或任务 callback 时需安装当前包的
 `cli_tools` 可选依赖；没有这两类工具时不加载它。Runtime 的本地 MCP 命令工具取得真实进程退出码与原始输出，普通

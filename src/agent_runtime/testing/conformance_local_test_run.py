@@ -95,6 +95,7 @@ def run_local_workflow_test(
     read_only_dependencies: tuple[Path, ...] | None = None, commands: tuple[dict, ...] = (),
     tool_session_factory=None, user_cancel_requested=None, resource_cancel_requested=None,
     progress_observer=None, project_directory: Path | None = None, command_permits: tuple[str, ...] = (),
+    codex_execution_mode: str = "configured",
 ) -> dict:
     """Test-run a registered single-node Workflow with retained Attempt folders.
 
@@ -145,7 +146,7 @@ def run_local_workflow_test(
             search: Grep, Glob; edit: Edit, Write; shell: Bash; mcp__<name>: a
             declared host connection) with no write area, a private draft or an
             explicit project directory. codex_cli supports tool_free (v5) and
-            agent Modules (workspace v4): Shell-capable tools in a private draft
+            agent Modules (workspace v5): Shell-capable tools in a private draft
             or project directory, or only declared MCP connections with the
             shell tool off; both take denied or provider_managed network. It
             requires explicit model_id and effort; unsupported requirements are
@@ -240,6 +241,15 @@ def run_local_workflow_test(
             pre-approve those commands, Claude's built-in read-only commands still
             run, and other commands are denied. Without permits Runtime adds no
             Bash allow rule. Codex cannot express per-call permits and refuses them.
+        codex_execution_mode: Per-call host resource choice, configured (default)
+            preserves the existing CLI permission configuration. host selects
+            Codex native host execution only for agent, explicit_project_read_write,
+            provider_managed and exactly read/search/edit/shell. It uses host
+            permissions; cwd is task scope, not an OS filesystem boundary.
+            No material package, additional dependencies or recorded commands
+            are accepted in host mode. Unknown values and null are rejected.
+            Parameter files and Module definitions do not select this option.
+            Actual mode, argv and directory are retained in provider_trace.
     Returns:
         JSON-compatible execution facts and output. execution_parameter_sources
         gives each parameter's source layer (call, workflow_file,
@@ -303,6 +313,10 @@ def run_local_workflow_test(
         directories are never included in Runtime cleanup.
     """
     entered = time.monotonic()
+    from ..invocation.invocation_codex_module_invocation import (
+        validate_codex_execution_mode, CodexCapabilityUnsupportedError,
+    )
+    validate_codex_execution_mode(codex_execution_mode)
     if progress_observer is not None and not callable(progress_observer):
         raise TypeError("progress_observer must be callable")
     if parent_run is not None:
@@ -374,12 +388,16 @@ def run_local_workflow_test(
         binding = variant.policy_document()["bindings"][0]
         selected_profile = saved.registry.get_execution_profile(
             binding["execution_profile_release_ref"], binding["execution_profile_release_sha256"])
+        validate_codex_execution_mode(codex_execution_mode, profile=selected_profile)
         config = load_runtime_config(root)
         dependencies = read_only_dependencies
         if dependencies is None:
             dependencies = config["read_only_dependencies"] if selected_profile.tool_policy else ()
         if type(dependencies) is not tuple:
             raise ValueError("read_only_dependencies must be a tuple or None for host defaults")
+        if codex_execution_mode == "host" and (material_root is not None or material_files or dependencies or commands):
+            raise CodexCapabilityUnsupportedError(
+                "host execution takes no material package, extra dependencies or command extension")
         resource_body = capture_local_resources(profile=selected_profile, material_root=material_root,
             material_files=material_files, read_only_dependencies=dependencies, commands=commands)
         dependencies = (() if resource_body is None else
@@ -411,7 +429,8 @@ def run_local_workflow_test(
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_id,
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_revision):
             adapter = CodexCliAgentWorkspaceModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
-                workspace_root=workspace, codex_bin=str(executable), read_only_dependencies=dependencies, **resources)
+                workspace_root=workspace, codex_bin=str(executable), read_only_dependencies=dependencies,
+                codex_execution_mode=codex_execution_mode, **resources)
         else:
             adapter = CodexCliModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, codex_bin=str(executable), **resources)
@@ -575,7 +594,8 @@ def _execute_registered(args):
             transport_kind=args.transport, model_id=args.model, reasoning_profile=args.effort, run_timeout_seconds=args.run_timeout_seconds,
             cli_path=args.cli_path, resources_path=args.resources,
             project_directory=None if args.project_directory is None else args.project_directory.resolve(),
-            command_permits=tuple(args.command_permits), **_cli_materials(args))
+            command_permits=tuple(args.command_permits), codex_execution_mode=args.codex_execution_mode,
+            **_cli_materials(args))
         document = record
         print(json.dumps(record, ensure_ascii=False, allow_nan=False))
         status = 0 if record["status"] == "completed" else 130 if record["status"] == "cancelled" else 1
@@ -690,7 +710,7 @@ def main(argv=None):
                 parser.error("--version selects a local definition; a PostgreSQL definition uses --workflow-ref and --workflow-sha256")
         return _execute_registered(args)
     if (args.version is not None or args.resources is not None or args.expected_module_id is not None
-            or args.material_root is not None or args.record_out is not None):
+            or args.material_root is not None or args.record_out is not None or args.codex_execution_mode != "configured"):
         parser.error("packaged examples own their fixed versions, fixture resources and Modules")
     if args.example == "agent_evaluation_example" and args.scenario not in (None, "accepted"):
         parser.error("agent_evaluation_example does not use selector scenarios")

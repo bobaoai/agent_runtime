@@ -56,6 +56,8 @@ def build_parser(*, require_workflow=True, require_input=True):
         help="Repeatable file under --material-root to give the model, as a path relative to it (or an absolute path inside it). Links, reparse points and paths leaving the folder are refused.")
     parser.add_argument("--all-materials", action="store_true", help="Select every ordinary file below --material-root. A link, reparse point or special file anywhere below it is refused rather than skipped.")
     parser.add_argument("--project-directory", type=Path, help="Caller-owned existing writable directory (checkout, worktree, task copy or output directory) for a Module whose workspace policy is explicit_project_read_write. Runtime never deletes it.")
+    parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="configured",
+        help="Per-call Codex configuration: configured preserves the default; host uses native host permissions for code_change with an explicit project directory. cwd is task scope, not an OS boundary. No material package, extra dependencies, command extension or MCP in host mode.")
     parser.add_argument("--command-permit", action="append", default=[], dest="command_permits",
         help="Repeatable Claude Bash rule body pre-approved for this call, e.g. \"python -m pytest:*\". Claude's own read-only commands still run; other commands are denied. Codex refuses per-call permits.")
     parser.add_argument("--record-out", type=Path, help="New file (its folder must exist) that receives the returned record, or the error document when no record was returned; an existing file is refused before setup or any model call. Read it later with agent-runtime-inspect --test-run-record.")

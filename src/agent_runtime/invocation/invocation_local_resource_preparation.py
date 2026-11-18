@@ -142,7 +142,7 @@ def _dependencies(values):
 
 # Current bindings that accept frozen materials, dependencies and commands.
 _RESOURCE_BINDINGS = {("claude_cli_adapter", "v4", "claude_cli"),
-                      ("codex_cli_agent_workspace_executor", "v4", "codex_cli")}
+                      ("codex_cli_agent_workspace_executor", "v5", "codex_cli")}
 
 
 def _profile_resources(profile, *, used, commands):
@@ -157,7 +157,7 @@ def _profile_resources(profile, *, used, commands):
             or profile.network_policy not in {"denied", "provider_managed"} or profile.gateway_access_reasons
             or not set(profile.tool_policy) & {"read", "search", "edit", "shell"}):
         raise LocalResourceError("local files/dependencies/commands require a supported agent binding "
-                                 "(Claude v4 or Codex workspace v4) with a native file tool",
+                                 "(Claude v4 or Codex workspace v5) with a native file tool",
                                  error_code="ADAPTER_CAPABILITY_UNSUPPORTED")
     if commands and sys.platform != "darwin":
         raise LocalResourceError("declared local commands require macOS sandbox-exec",
@@ -536,7 +536,7 @@ def describe_local_resources(*, profile, body: bytes | None) -> str:
     """
     document = validate_local_resources(profile=profile, body=body)
     binding = (profile.executor_adapter_id, profile.executor_adapter_revision, profile.transport_kind)
-    if binding in {("claude_cli_adapter", "v4", "claude_cli"), ("codex_cli_agent_workspace_executor", "v4", "codex_cli")}:
+    if binding in {("claude_cli_adapter", "v4", "claude_cli"), ("codex_cli_agent_workspace_executor", "v4", "codex_cli"), ("codex_cli_agent_workspace_executor", "v5", "codex_cli")}:
         return _describe_v4(profile, document, codex=binding[0] == "codex_cli_agent_workspace_executor")
     if (profile.executor_adapter_id, profile.executor_adapter_revision, profile.transport_kind) == (
             "codex_cli_agent_workspace_executor", "v3", "codex_cli"):

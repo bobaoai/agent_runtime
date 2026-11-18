@@ -52,7 +52,7 @@ Agent 行为的专门评价使用 Runtime 的 Behavior Evaluation 能力；执�
 
 当前入口支持 Claude CLI（`claude_cli_adapter@v4`：无工具或原生 Read/Grep/Glob/Edit/Write/Bash 与声明的 MCP，
 workspace 为 none、私有草稿或调用者的项目目录），以及 Codex CLI（无工具 `codex_cli_agent_executor@v5`；
-带工具 `codex_cli_agent_workspace_executor@v4`：read、search、edit 经 shell 提供故须含 `shell`，或只用声明的 MCP 而
+带工具 `codex_cli_agent_workspace_executor@v5`：read、search、edit 经 shell 提供故须含 `shell`，或只用声明的 MCP 而
 关闭 shell）。Codex 不支持逐条命令许可，收到 `--command-permit` 时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
 Runtime 不会把有工具 Module 降为无工具；完整相容性以当前安装的 CLI 和自动 API 文档为准。请求超出当前公开
 参数时，报告准确缺口，交 Runtime 维护者处理，不临时拼执行器或增加参数。
