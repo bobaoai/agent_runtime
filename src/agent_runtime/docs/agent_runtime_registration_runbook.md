@@ -1,0 +1,941 @@
+# Agent Runtime Registration Runbook
+
+本 Runbook 面向把已批准 Module 或 Workflow 接入 Agent Runtime 的宿主开发者。它随
+`agent-runtime-core` 分发，说明如何使用当前 package 的 public API 完成 source loading、release
+compilation、定义保存和准确回读。注册后的执行选择由 Runtime 单独准备。
+
+Runtime Design Contract 定义稳定语义，public Python API 定义当前可执行接口。本 Runbook 不创造新的
+release 类型、权限规则或持久化协议；当文字与 public API 不一致时，停止 registration 并报告 package
+drift。
+
+接口定义见从源码自动生成的 [Reviewer API reference](agent_runtime_reviewer_api.md)。
+先读其中的 Module 和 ModuleReviewer 类说明，确定固定定义、独立执行参数和存储归属；再按本 Runbook
+完成一次注册。注册只保存固定定义；每次审核独立选择模型，提交本次输入与执行 key。
+当前单节点执行入口的参数、授权依赖、重放限制和失败处理也在该接口参考中。
+测试用途不要求复制 Reviewer。Module 内容不变时切换模型只形成新的执行选择；相容性由 Runtime 根据通用运行要求、实际 Adapter 和本次资源判断，source 不再声明 transport。
+
+<a id="code-owned-machine-fields"></a>
+
+## 机器字段的来源与交接
+
+identifier、release ref、hash、内部地址、执行 key 与 lineage 由 Runtime 或其所属宿主／服务的代码负责。
+操作 Agent 选择任务/source/已配置资源并提供业务内容，不手填或猜测这些机器字段。下文 API 所需的
+exact ID/ref/hash 应从已批准 source、配置或前一步返回对象读取，并由调用代码直接传递；报告中可以展示
+返回值，后续绑定不依赖模型从报告中重写这些值。
+
+文中的示例名称和路径表达输入位置，不是让 Agent 自行发明身份或连接。已有 source 的业务命名与版本由
+owner 决定，代码读取并校验；材料 hash 由代码读取实际文件计算；保存位置和运行引用消费真实返回记录。
+来源缺失、选择有歧义或同 ref 内容冲突时报告具体缺件，不让 Agent 编一个值、改版本或手写 `.runtime`
+记录使操作通过。
+
+普通路径按下面的顺序把机器字段从一步交给下一步，操作者只给出选择：
+
+1. **注册。** `register-reviewer --source DIR` 或 `register-module --source DIR --preset P` 读取所选 source
+   文件夹（或其 `module_registration.json`）声明的 Skill 与 Module 身份，编译、注册并准确回读；`--version`
+   是 owner 批准的版本。`--selection-out FILE` 写出定义选择文件，stdout 的 `selection` 是同一内容。
+   已编译 bundle 用 `register --bundle`，发布包标签可省略（由代码从 bundle 唯一的 Workflow 或 Module 读取）。
+2. **选择已有定义。** 不重新注册时，`agent-runtime-registry select --workflow ID --version V
+   [--release-store NAME] --selection-out FILE` 从 root 或已配置的 PG store 读取该准确版本。准备输入需要所选
+   定义的 schema 时，`agent-runtime-registry load --root R --selection FILE` 返回该 Workflow、其 Module 以及
+   `input_schema`、`output_schema`。
+3. **运行。** `agent-runtime-test-run --selection FILE` 每次重新读取所选 ref/hash；之后在同一 root 注册的
+   新版本不会替换它。材料用 `--material-root DIR` 加 `--material FILE`（或明确的 `--all-materials`），
+   relative_path、sha256 与执行位由代码按实际 bytes 计算，原有捕获检查继续拒绝之后的变化。
+   `--record-out FILE` 把返回记录存为新文件。
+4. **查看结果。** `agent-runtime-inspect --test-run-record FILE --view summary` 读取该记录；`output`、`log`、
+   `files` 视图分别给出输出、执行日志与 Attempt 文件。查看不注册、不重跑、不连 PG。
+
+Python 中直接传递返回对象：`register_module`／`register_reviewer` 的结果交给 `selection_from_registration`，
+再把 selection 交给 `run_local_workflow_test(selection=...)`；`prepare_material_files` 的结果作为
+`material_files`；返回记录交给 `inspect_test_run_record`。低层 exact 参数（`--workflow`、`--version`、
+`--workflow-ref`、`--workflow-sha256`、手写 `material_files`）保留给已持有这些代码值的程序。
+设计依据是同版本包内的 `agent_runtime/design_contract/the_agent_runtime.md` §6.3 和
+`agent_runtime/design_contract/agent_runtime_00_execution_charter.md` §5.3；用下方
+`importlib.resources.files("agent_runtime")` 定位当前安装包中的合同，不从另一份 checkout 猜路径。
+
+<a id="local-runtime-setup"></a>
+
+## 使用工具前的轻量 setup
+
+安装当前 Runtime 包后，直接使用下面的现有注册、查询或 evaluation 命令，并提供明确 root。
+这些入口在参数解析成功后共用 [setup_runtime](agent_runtime_reviewer_api.md#setup_runtime)：
+首次准备 `.runtime` 和三个随包操作 Skill（`agent-runtime-registration`、`agent-runtime-test-run`、
+`agent-runtime-usage`），放入宿主的 `.agents/skills` 与 `.claude/skills`；较早版本准备过的 root 在下次 setup
+时补上新增的 Skill。已就绪时只做固定少量本地检查，不重复写文件，无需另执行 Skill 安装命令。
+
+setup 不扫描项目或注册历史，不安装软件、连接 PG 或登录 Provider。它只维护自身的 setup 元数据
+和可识别的操作 Skill，保留 Module、Workflow 定义和其他用户内容。同名本地修改或非法元数据会
+返回具体冲突，后续操作不会开始；I/O 失败后可用同包继续完成准备。精确效果与失败见上述自动接口说明。
+程序化宿主可在已有初始化中调用 `from agent_runtime import setup_runtime`；普通 import、CLI help
+和参数用法错误不会创建环境。无 root 的快照检查不猜测当前目录为 Runtime 环境。
+
+CLI 查询仍只读注册定义，但首次调用可能补齐环境；普通 evaluation 的 `persistence=not_requested`
+指本次执行事实不写持久存储，与环境 setup 文件的必要写入分开。
+
+<a id="new-reviewer"></a>
+
+## 0. 注册新的 Reviewer 并在宿主测试 / Register a new reviewer and test it
+
+本节是日常操作入口。你无需读取 Runtime 生产源码或测试 fixture；先按当前任务选择：
+
+| 当前已有的东西 | 下一步 |
+| --- | --- |
+| 只有“我需要一个新的 Reviewer”的想法 | 由该审核对象的负责人完成 Reviewer 定义与审核；注册工具不会替你编写职责、prompt 或 schema |
+| 已批准的准确 Reviewer source，尚未注册 | [通过本地 CLI 注册并回读](#prepare-reviewer) |
+| 已有当前 Runtime 可执行的准确 Module release，想运行一份新材料 | 直接进入[首次或再次测试](#test-reviewer)，不重新编译或注册 |
+| 想在测试运行期间看到 Claude 进程与当前步骤 | 调用时开启[运行中状态](#watch-claude-run) |
+| 已升级 Runtime，旧 Reviewer 定义需要采用新编码 | [升级已有 Reviewer](#upgrade-existing-reviewer)，完成一次新版本注册与验证 |
+| 已有 execution ID，想看结果或排错 | 进入[查询](#inspect-reviewer)，不再次调用模型 |
+| 普通（非 Reviewer）任务，要选择文件、命令或 MCP 运行要求 | 使用[四种常用模式的预设](#usage-presets)，再按下文注册与测试 |
+
+参数含义以 [ModuleReviewer](agent_runtime_reviewer_api.md#modulereviewer) 及其公开方法说明为准。
+下列示例只组合现有 public API，不创建新的 wrapper、数据库结构或测试 Reviewer。
+
+<a id="prepare-reviewer"></a>
+
+### 0.1 通过 CLI 注册固定定义
+
+已有完整且已审的 Reviewer source 时，优先使用正式 CLI，选择 source 文件夹即可：
+
+```sh
+agent-runtime-registry register-reviewer --help
+agent-runtime-registry register-reviewer --root /path/to/host \
+  --source /path/to/source/.claude/skills/reviewed-skill/runtime_modules/reviewed_reviewer \
+  --version v1 --selection-out /path/to/reviewed_reviewer.selection.json
+```
+
+`--source` 指向 source owner 交付的 Module 文件夹或其中的 `module_registration.json`；Skill 与 Module 身份由
+命令从该声明读取并核对文件夹位置，不需要另外输入。版本是 owner 批准的定义版本。`--selection-out` 写出
+定义选择文件（已存在的文件不会被覆盖），交给下方 Test Run 的 `--selection`。已在程序里持有准确身份的调用者
+仍可用低层的 `--source-root`、`--skill-id`、`--module-id`（source-root 省略时使用 root）。
+普通（非 Reviewer）Module 用同样的方式注册，并给出 owner 选定的运行要求预设：
+
+```sh
+agent-runtime-registry register-module --root /path/to/host \
+  --source /path/to/source/.claude/skills/my-skill/runtime_modules/my_task \
+  --preset code_change --version v1 --selection-out /path/to/my_task.selection.json
+```
+
+`mcp_data` 预设用可重复的 `--mcp-connection NAME` 声明宿主连接。同版本重复注册核对 source 与运行要求；
+内容或要求变化时需要新版本。
+单节点 Workflow 默认与 Module 同名、同版本，通过 `--kind module` 和 `--kind workflow` 区分。
+需要其他图名称时，在注册命令中传入 `--workflow-id explicit_name`；显式组装的图保留自己的名称。
+这项共同能力由 [Module.to_workflow](agent_runtime_reviewer_api.md#moduleto_workflow) 提供，
+Reviewer 通过继承使用。方法消费准确 export，不重新读取 source 或解析默认值。
+命令直接读取 source，自动解析 Runtime 默认、编译固定单节点 Workflow 并保存、回读；不需要
+先手写 Policy、Profile 或 bundle。软件安装使用宿主明确的标准安装命令，与注册分开。
+该命令的前置 setup 只准备本地 Runtime 环境；不会安装依赖、登录 Provider、创建 PG schema 或调用模型。
+
+新注册使用 runtime_module_registration_v4 的八个任务字段：source 身份、owner 路径和输入输出 schema 引用及路径。prompt 仍来自同一 source 目录。Policy、模型、transport 和工具参数由 Runtime 的定义或执行责任提供，调用者无需写入 source。
+v2/v3 可按既有合同读取历史内容；当前高层 authoring 不把这些旧技术字段静默忽略，新的 source 必须由负责人明确迁到 v4。
+注册无需 CLI 或登录。重复同版本核对原任务内容并返回原定义及依赖，不重新应用当前 Reviewer 预设；真实 source 变化仍需新版本。同版本 Module 已保存而 Workflow 保存失败时，重试原请求复用 Module 并补齐图，再准确回读。
+register-reviewer 不接受 --model-id 或 --reasoning-profile，误传退出 2；Python 注册 API 已移除这两个参数和 release_registry，误传由签名在操作 IO 前返回 TypeError。模型参数交给下方执行准备接口。
+切换模型后的新调用使用新执行身份；历史执行按原 execution ID 查询 Ledger，不读取当前默认来重跑。
+
+stdout 包含真实注册 records、保存路径和 readback=verified。失败返回非零退出码，stderr 返回
+error_type、原生 error_code（若存在）和 detail；保留错误，不随机换版本或换模型继续。
+
+**客户端兼容与升级顺序。** 新 Module 记录包含参与 hash 的 execution_requirements；执行选择还可能包含 model_defaults_version。不认识这些字段的旧 Runtime 会因 hash 不匹配而拒绝读取。
+PostgreSQL 的 load_release_registry 会解码整个 catalog，所以即使调用者仍选旧 Module、
+未切换 active pointer，共享 catalog 中的一条新记录也可能使旧客户端无法加载。
+本地 register 同样需要恢复已有 catalog；单个旧版本文件可读，不证明整个混合目录可读。
+向共享 store 注册前，先升级所有受影响读取者并核对实际构建身份；相同 dev 版本字符串不足以判断。
+可以在独立测试目标验证兼容，不自动更改生产连接或迁移 schema。
+旧记录内容保持不变。新记录写入后，恢复可用性应恢复支持新格式的客户端；仅降级软件并保留
+混合 catalog 不能恢复读取，也不应通过删改历史记录或增加 DDL 绕过内容校验。
+
+本地保存、版本加载和 CLI 验证：
+
+宿主已有注册调用可传入 `root`：
+
+```python
+registration = register_runtime_module_plugin(store, plugin, root=project_root)
+```
+
+注册成功后，Module 保存到 `.runtime/module/<module_id>/<version>.json`，Workflow 保存到
+`.runtime/workflow/<workflow_id>/<version>.json`。单节点 Workflow 同样在 workflow 中。
+保存内容包含该对象的固定依赖，旧 Workflow 不会因其他 Module 文件更新而被重新拼装。
+
+也可直接从已编译的完整 bundle JSON 通过安装的 CLI 注册、加载：
+
+```sh
+agent-runtime-registry register --root /path/to/host --bundle bundle.json --selection-out bundle.selection.json
+agent-runtime-registry load --root /path/to/host --kind workflow --id review_workflow --version v1
+```
+
+发布包标签（`--plugin-id`、`--plugin-version`）只被校验、不被保存；省略时由代码从 bundle 唯一的 Workflow
+（没有 Workflow 时为唯一的 Module）读取，bundle 含多个对象时须由发布负责人给出。bundle 恰有一个单节点
+Workflow 时输出 `selection`；有多个 Workflow 时输出说明原因，此时用 `select` 明确选择其中一个。
+CLI register 使用既有内存 Registry 校验并保存结果，不自行连接 PG；宿主要同时登记 PG 时使用上面的
+既有 store 调用。未指定版本时选最近成功保存的新定义版本；重复保存不改变顺序，不使用文件 mtime。
+这里没有 active/latest 指针文件或激活步骤。PG 既有入口不因此改义。
+
+直接加载用 `load_runtime_registration(root, "workflow", workflow_id, version)`；新的单节点 Reviewer
+执行从 `prepare_local_workflow_module` 取得固定定义与本次模型配置，见下方首次测试说明。
+宿主继续提供原有实时授权、Adapter 和 Ledger 端口。旧 `run_local_workflow_module` 保留执行
+已保存明确绑定的兼容行为，不用于新的 definition-only 注册流程。多节点图继续使用既有图执行入口。
+
+这些接口的实际参数、返回和错误见[源码生成的 API 手册](agent_runtime_reviewer_api.md#load_runtime_registration)。
+正常 Reviewer source 注册使用上面的 CLI。下方 Python 示例演示把相同固定定义注册到已经授权的 PG store，仍无需手工组装 Policy 或 Profile。
+
+先使用当前宿主选定的 Python 确认安装来源，并打开同一安装包里的说明：
+
+```python
+from importlib.metadata import version
+from importlib.resources import files
+import agent_runtime
+
+print(version("agent-runtime-core"))
+print(agent_runtime.__file__)
+print(files("agent_runtime").joinpath("README.md"))
+print(files("agent_runtime").joinpath("docs/agent_runtime_registration_runbook.md"))
+```
+
+保存准确安装来源；相同版本字符串不证明相同源码。缺失文档或安装与目标版本不一致时，先由
+Runtime 安装维护者处理。PostgreSQL 操作需要安装包的 `postgres` 可选依赖；连接由宿主注入。
+
+以下是示例所需的输入来源表，不是新的配置文件格式。负责人明确 source 与资源选择，调用代码读取
+这些来源并形成准确变量值，不能让操作 Agent 手填或采用 fixture 中的 ID、hash、数据库或授权替身。
+表中的名称是后续 Python 示例使用的变量。
+
+| 输入 | 提供方与内容 |
+| --- | --- |
+| `project_root`、`skill_id`、`module_id`、`module_version` | Source owner 提供准确、已审的 Skill/Module source 与批准版本；根目录为 Path，两个 ID 对应真实注册文件 |
+| `database_url`、`registry_schema` | 宿主提供本次获准使用的 Registry 连接与 schema；凭据不写入任务材料、日志或本手册 |
+| `plugin_id`、`plugin_version` | 发布负责人确定发布包命名与版本，调用代码从该发布配置读取；与 Reviewer 的 Module 版本分开，不由操作 Agent 临时编造 |
+| 需要外部授权的宿主执行入口 | 宿主提供实际授权/存储资源；Runtime prepare 返回准确 Workflow、Variant 和 Profile，宿主不另选一份模型配置 |
+| 本次审核输入、输出 validator | Source owner 按该 Reviewer 的真实输入 schema 提供；输出由该对象的 schema 与语义 validator 判断 |
+
+source 注册与执行准备分开验证。注册完成后使用 Runtime prepare 核对该 Module 的通用要求及所选 Adapter；具体资源在执行前校验。每次新审核提交新材料和新执行 key，保持未改变的定义。注册时不要求提前提供模型、CLI 或生产授权。
+
+<a id="register-reviewer"></a>
+
+### 0.2 将固定定义注册到已授权 PG
+
+本段会写入明确提供的 Registry，仅在本次注册已授权且上表输入齐备后执行。它注册 Module 及其
+固定依赖，不生成 Workflow，不设置 active pointer，也不调用模型。具体接口见
+[加载 Reviewer source](agent_runtime_reviewer_api.md#load_reviewer_registration)、
+[export](agent_runtime_reviewer_api.md#modulereviewerexport) 和
+[origin_bundle](agent_runtime_reviewer_api.md#moduleexportorigin_bundle)。
+
+<!-- example:register-reviewer:start -->
+```python
+from agent_runtime import (
+    ModuleReviewer, RuntimeModulePlugin, load_reviewer_registration,
+    register_runtime_module_plugin,
+)
+from agent_runtime.registry import PostgresRuntimeReleaseStore
+
+store = PostgresRuntimeReleaseStore.from_dsn(database_url, schema=registry_schema)
+if store.installed_schema_release().state != "ready":
+    raise RuntimeError("Registry schema is not ready; return to the schema owner")
+source = load_reviewer_registration(
+    project_root, skill_id=skill_id, module_id=module_id,
+)
+reviewer = ModuleReviewer(source)
+exported = reviewer.export(module_version=module_version)
+plugin = RuntimeModulePlugin(
+    plugin_id=plugin_id, plugin_version=plugin_version,
+    release_bundle=exported.origin_bundle,
+)
+registration = register_runtime_module_plugin(store, plugin)
+registration.validate()
+module_ref = exported.module_release.release_ref
+module_hash = exported.module_release.release_sha256
+
+# Fresh persistent read: do not use the in-memory export as readback evidence.
+reopened = PostgresRuntimeReleaseStore.from_dsn(database_url, schema=registry_schema)
+resolved = reopened.load_release_registry().get_module(module_ref, module_hash)
+if resolved != exported.module_release:
+    raise RuntimeError("Registered Module readback differs from the compiled release")
+print({"module_release_ref": module_ref, "module_release_sha256": module_hash})
+```
+<!-- example:register-reviewer:end -->
+
+由调用代码保存这组返回的 ref/hash，以及本次 Runtime 安装来源、目标 Registry 和 source 审核依据；
+后续调用读取这些记录，不经模型文本重新抄写。相同 bundle
+重复提交使用原生幂等注册；同一 ref 的内容冲突应返回发布负责人，不覆盖已有记录或临时改个版本绕过。
+数据库结构未就绪时停止，本段不会自动建表或迁移。
+
+`origin_bundle` 不含 Profile 和 Variant。此底层示例只注册 Module；需要当前本地 Test Run 入口时，以 Module.to_workflow(exported).export() 的 origin_bundle 注册真实 Workflow，或直接使用 0.1 的 register-reviewer CLI 一次完成。
+[Workflow 组装](#5-可选-workflow-assembly)仍允许明确命名和多节点图。注册依赖闭合不等于执行资源已准备；普通自测和外部授权执行按下一节分别进入。
+
+<a id="test-reviewer"></a>
+
+### 0.3 首次测试与再次调用 / Test a reviewer
+
+普通自测可以直接使用安装包中的正式命令，不需要 PG 或生产授权。用注册时写出的选择文件运行：
+
+```sh
+agent-runtime-test-run --root /path/to/host --selection /path/to/reviewed_reviewer.selection.json \
+  --input /path/to/prepared_input.json --transport claude_cli --record-out /path/to/record.json
+agent-runtime-inspect --test-run-record /path/to/record.json --view output
+```
+
+输入由该 Reviewer 所属工具按注册 schema 准备；需要查看所选定义的 schema 时，用
+`agent-runtime-registry load --root /path/to/host --selection /path/to/reviewed_reviewer.selection.json`，
+结果中的 `input_schema` 与 `output_schema` 属于选择文件所指的准确版本。root 只定位已保存定义，不向模型开放整个项目。
+`--selection` 执行的正是注册回读的那个定义：每次运行重新读取选择文件中的准确 ref/hash，同一 root 之后注册的
+更高版本不会替换它；结果的 `definition_selection` 写明所用选择，`executed_matches_selection` 由代码比较执行身份
+得出，不需要人工核对四个 ref/hash。选择文件属于创建它的 root，在另一个 root 上使用会被拒绝。
+不重新注册而要运行已有版本时，先用 `agent-runtime-registry select --root /path/to/host --workflow ID --version V
+--selection-out FILE` 写出选择文件。低层 `--workflow`（可加 `--version`、`--expected-module-id`）仍可用；省略
+`--version` 使用最近注册的新定义。--transport/--model/--effort/--run-timeout-seconds 是本次选择；省略的项依次取
+`root/.runtime/execution_parameters/workflows/<workflow_id>.json`、
+`root/.runtime/execution_parameters/workspace.json`，最后是 Runtime 默认。v1 参数文件保留原三个模型字段；v2 另接受整数 run_timeout_seconds，
+不选择定义版本；也不读取旧文件保存的模型绑定。结果的 `execution_parameter_sources` 写明每项的
+来源层与文件哈希。支持范围和参数来自
+[Test Run CLI](agent_runtime_reviewer_api.md#test-run-cli) 与
+[run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)。
+
+运行时间默认1200秒，单次增加 `--run-timeout-seconds 3600` 可选择一小时，不写回参数文件。
+同一同步调用的准备、受管理同进程子调用及实际重试共享期限，子请求不能延长父剩余时间；清理
+可能在工作期限之后完成。结果的 execution_budget 记录请求、有效预算与观测耗时。
+
+已有 Module 仍保存固定 timeout 的旧编码时，先按[升级已有 Reviewer](#upgrade-existing-reviewer)
+完成一次定义采用；之后回到本节运行新材料。
+
+命令用临时资源执行已有单节点 Workflow，stdout 返回结果及内存执行事实，标注
+persistence=not_requested；不会写 PG、注册定义或持久请求回执。CLI 前置 setup 可能补齐环境文件。
+测试资源退出时清理，不能用本次
+execution ID 查询持久历史，也不提供跨进程重放。`--record-out FILE` 把同一 JSON（或没有返回记录时的
+错误文档）存为新文件；该文件已存在或所在文件夹不存在时，命令在 setup 和模型调用前以用法错误退出。
+保存的记录是测试证据，不是持久 Runtime Ledger，用 `agent-runtime-inspect --test-run-record` 读取。
+
+定义保存在 PG 时，宿主先在 `root/.runtime/config.json` 中按名称配置该 store（只写 DSN 所在的环境变量名和
+schema，DSN 不写进配置）：
+
+```json
+{"release_stores": {"team_releases": {"database_url_env": "RUNTIME_RELEASE_DATABASE_URL", "schema": "agent_runtime"}}}
+```
+
+然后选择准确版本并运行；选择文件只记录 store 名称，每次运行按当前配置打开该 store 并读取准确 ref/hash：
+
+```sh
+agent-runtime-registry select --root /path/to/host --workflow example_reviewer --version v1 \
+  --release-store team_releases --selection-out /path/to/pg.selection.json
+agent-runtime-test-run --root /path/to/host --selection /path/to/pg.selection.json \
+  --input /path/to/prepared_input.json
+```
+
+未配置的名称或缺少的环境变量直接报告，不猜默认 store。已在程序里持有准确 ref/hash 的调用者仍可用低层参数，
+root 仍用于 setup、资源配置和参数文件：
+
+```sh
+agent-runtime-test-run --root /path/to/host --workflow-ref runtime-workflow:example_reviewer@v1 \
+  --workflow-sha256 EXACT_SHA256 --release-database-url-env RUNTIME_RELEASE_DATABASE_URL \
+  --release-schema agent_runtime --input /path/to/prepared_input.json
+```
+
+DSN 只从所给环境变量读取，不进入输入、结果或 Provider 环境。缺失、hash 不符或非单节点定义直接
+拒绝，不回退到 root 下的同名定义；本次 Profile/Variant 只在内存中准备，不向 PG 写任何内容。
+已完成并通过注册输出 schema 的执行退出 0（包括有效 non_pass），技术失败退出 1，
+用法错误退出 2，中断退出 130。所属语义 validator 仍由宿主调用，不能将 schema 通过当作审核通过。
+
+普通Module与Reviewer也可以通过同一命令选择Codex：
+
+```sh
+agent-runtime-test-run --root /path/to/workspace --workflow summarize_note \
+  --input /path/to/input.json --transport codex_cli --model YOUR_CODEX_MODEL --effort high \
+  --cli-path /path/to/codex
+```
+
+Codex要求显式模型与effort。tool_free Module使用codex_cli_agent_executor@v5；agent Module（工具含shell
+并有私有草稿或显式project_directory，或只声明MCP连接而shell关闭；network denied或provider_managed；inline）
+使用codex_cli_agent_workspace_executor@v5，可写范围见
+[Codex workspace 执行](agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境)。
+只有read、search或edit而无shell的组合在准备时报告不支持；要求工具的Module不会被自动降为无工具。省略的transport依次取参数文件与原Claude默认；模型名不决定transport。
+Windows上`--cli-path`须指向原生codex.exe（npm安装的`codex.cmd`启动器不被启动）。
+命令沿用宿主自身的Codex登录：CODEX_HOME原样传递（未设置时CLI使用其默认位置），Runtime不读取认证文件、
+不发起登录，也不选择其他账号；宿主的config.toml与execpolicy规则正常加载。项目文档、Skills、agents、
+Web搜索与plugins等功能按次关闭；宿主配置中的MCP服务器只有被Module声明的才保持启用，其余按次关闭
+（见上链接）。实际启动受本次活资源约束，凭据内容不进入模型材料。
+
+新的Codex配置使用codex_cli_agent_executor@v5与workspace v5。旧Profile和已保存结果保持原样；相同准确
+请求的committed结果可在没有旧Adapter时重放。再次执行需通过prepare或现有compiler创建当前
+Profile/Variant，不能把旧记录静默改成新绑定。Module/Workflow定义不因新执行配置而修改。
+
+普通工程材料通过同一命令选择，hash 由代码计算：
+
+```sh
+agent-runtime-test-run --root /path/to/workspace --selection /path/to/task.selection.json \
+  --input /path/to/task.json --material-root "/path/to/task materials" \
+  --material "notes/review notes.md" --material data.csv
+```
+
+`--material` 可重复，路径相对 `--material-root`（或位于其中的绝对路径）；要交出整个文件夹时明确写
+`--all-materials`，文件夹中有链接或 reparse point 时拒绝而不是跳过。代码用
+[prepare_material_files](agent_runtime_reviewer_api.md#prepare_material_files) 读取实际 bytes 得到相对路径、
+sha256 与执行位（Windows 没有执行位，记为 false），再交给原有的捕获检查；准备之后文件变化或缺失时运行被拒绝，
+hash 不会被刷新。需要先冻结清单、稍后再运行时，用 `write_local_resources` 写出资源文件并以 `--resources` 使用。
+资源 JSON 提供明确的材料根、带 hash/执行位的文件清单、只读依赖及按 ID 选择的命令；准确字段、
+相对路径规则与错误见 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)
+和同版本 `--help`。不把整个宿主 root 隐含交给模型。
+材料复制保持相对目录结构，实际完整 prompt 在保存 envelope 前形成。
+
+冻结材料与只读依赖在所有宿主使用 Claude v4 或 Codex workspace v5；commands 仅在 macOS 可用。
+Reviewer 作为任务角色在 Windows 上照常注册和运行；只有调用方明确提供非空 commands 并要求其记录型执行证据时，
+才受这一 macOS 限制，Windows 上在调用前报告不支持，不能靠删除 commands 或所需证据绕过。明确 commands 或任务 callback 时需安装当前包的
+`cli_tools` 可选依赖；没有这两类工具时不加载它。Runtime 的本地 MCP 命令工具取得真实进程退出码与原始输出，普通
+原生工具仍按各自许可使用，未被限制成该命令清单。是否已完成全部必做命令由任务 owner 校验。
+
+编辑调用者已有项目时，Module 记录 `explicit_project_read_write`，每次调用以 `--project-directory DIR`
+（Python `project_directory`）提供一个已存在、与 Attempt 文件夹根不重叠的绝对目录；Runtime 不删除、封存或清理它。
+Claude 的 Shell 命令只按宿主给出的 `--command-permit RULE`（可重复，Python `command_permits`）预批准，
+例如 `--command-permit "python -m pytest:*"`；未给许可时 Runtime 不添加 Bash 允许规则。Codex 不支持逐次许可。
+统一日志按真实返回 ID 关联父进程和 CLI 观察；没有配对证据就明确不完整，不能凭命令名猜测。
+
+自定义 callback 使用 Python 的 `tool_session_factory`，由可信宿主提供函数定义与实际会话；
+多节点入口使用 `tool_session_factory_for_node`。它们不是 `--resources` 字段，也不是普通 CLI
+可从 JSON 导入的函数或服务。非原生工具名须匹配 Module/Profile 声明，工具 schema 由 factory 定义并固定；
+准确参数见上方执行 API 及 [LocalWorkflowModuleBridge](agent_runtime_reviewer_api.md#localworkflowmodulebridge)。
+随包 `--example` 使用自己的固定 callback，不授予生产领域 Gateway 访问权；callback 需要 Unix-domain socket，
+只在 macOS/Linux（需要 `cli_tools`）上运行，Windows 在打开会话前报告不支持。四种常用模式的随包样例不依赖 callback，
+在所有宿主上运行，见 README 的“可运行样例”。
+
+宿主可在可选 `.runtime/config.json` 中提供程序路径（`provider_cli_paths`）、只读依赖默认
+（`read_only_dependencies`）、Attempt 文件夹根（`attempt_workspace_root`，默认 `root/.runtime/attempt_workspaces`）
+和可选 MCP 连接（`mcp_servers`，按 `claude_cli` / `codex_cli` 分组，每项为 `{"config": {...}, "environment_keys": [...]}`），
+[load_runtime_config](agent_runtime_reviewer_api.md#load_runtime_config) 给出完整格式。Module 只获得它以
+`mcp__<name>` 声明的连接；Codex 连接只接受以环境变量名引用的凭据字段。
+显式 CLI 路径覆盖对应默认；依赖 None 使用默认，显式空列表清空。无工具调用不暴露未使用的依赖。
+这个文件不保存模型、Profile、任务材料或 PG 权限，也不自动创建或连接数据库。
+每个 Attempt 文件夹在该根下保留，含 `archive/execution_record.json`；运行结束且进程停止已确认时封存。
+宿主按自己的保留策略用 `maintain_attempt_workspaces` 查询或清理已封存且到期的文件夹。
+
+需要外部授权和持久记录时，使用已有宿主项目文档的“Reviewer 测试/运行”入口。宿主提供授权和存储，
+使用 Runtime 的执行准备接口解析本次固定定义与独立模型选择，不复制 Reviewer 默认工具参数：
+
+```python
+from agent_runtime import prepare_local_workflow_module
+
+prepared, selection = prepare_local_workflow_module(
+    project_root, workflow_id, version=None,
+    # 可省略模型参数；省略时使用 Runtime 模型默认，不读取旧文件的模型选择。
+    model_id=requested_model, reasoning_profile=requested_effort,
+    release_store=execution_release_store,
+)
+```
+
+prepared.release 是已经解析的准确 Workflow；prepared.registry 包含其固定依赖及本次 Profile；
+selection 是本次准确 Variant。宿主从这些结果取得 Profile 并注入既有 Adapter、授权和 Ledger，
+直接交给下方执行内核，不重新读取 root 或重新选择最新版本、模型。
+release_store 是宿主明确的现有 Registry，要求已建好 schema；准备函数自动保存本次完整闭包并回读，
+不会重注册 source 或写 .runtime。省略该参数只形成内存结果，不能声称完整配置已持久保存。
+支持范围、默认模型和原错误合同由 [prepare_local_workflow_module](agent_runtime_reviewer_api.md#prepare_local_workflow_module)
+的 docstring 自动导出；不支持的 transport 明确拒绝，不按模型名字猜 provider 或自动回落。
+旧文件附带的模型配置保持可回读，但不会成为这个新入口的默认。
+
+外部授权持久执行的公共入口是
+[run_registered_workflow_module](agent_runtime_reviewer_api.md#run_registered_workflow_module)，
+它支持已注册的单节点 Workflow evaluation，并保留明确的宿主授权接口要求；不能从这个函数存在
+推断任意宿主、任意工具或 Claude/Codex 配置已接通。已有接口参考列出了完整参数及失败限制。
+
+**要求持久执行却找不到实际授权/存储接入时，交给宿主集成维护者。** 不把该缺口转成普通自测的
+前置条件。Runtime 开发者的 live pytest sample 验证其声明的 fixture 与能力；它不能
+代替你的新 Reviewer 配置，也不能为了测试而悄悄创建另一个 Module release。
+
+下表仅用于已明确选择外部授权持久执行的调用：
+
+| 时点 | 操作者要核对的事实 |
+| --- | --- |
+| 调用前 | 当前输入符合该 Reviewer 的 schema；实际固定 Module/Profile/Workflow 与批准值一致；入口支持操作声明；使用明确的新执行 key |
+| 调用后 | 保存返回的 execution ID、真实执行状态、Attempt、Module/Profile 身份和用量；调用异常时保留原始错误及已取得的执行 ID |
+| 输出判断 | 按该 Reviewer 的输出 schema 和语义 validator 判断，区分“执行完成”与文稿 verdict；合法 non_pass 可以表示被审材料需要修改 |
+| 持久性 | 使用下一节的新查询连接读取同一 execution ID；即时内存结果不能代替 PG 回读 |
+
+再次审查新材料时保持同一固定 Module/Workflow，独立准备本次模型，提交新的输入与 key；
+无需重新读取 authoring source 或重新注册定义。明确更换模型使用新 key；
+相同 key 用于同一准确执行重放，不能换材料、模型或配置。已有 started 记录但没有 committed 结果时，使用
+Runtime 原恢复入口；不要换 key 重复不明效果。是否激活或正式部署另行决定。
+
+<a id="watch-claude-run"></a>
+
+#### 查看 Claude 运行中状态 / Watch a running Claude review
+
+审核运行时间较长时，可以让 Runtime 在 Claude CLI 进程运行期间交付易失的安全摘要，用来区分进程
+是否仍在运行、已收到多少输出、当前走到哪一步。摘要只供即时显示，不是执行记录。
+
+| 入口 | 如何开启 |
+| --- | --- |
+| Python 调用 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test) | 传 `progress_observer=callback`，见下方示例 |
+| 自行构造 [ClaudeAdapter](agent_runtime_reviewer_api.md#claudeadapter) 的宿主 | 构造时传同一个 `progress_observer` |
+| 通用 `agent-runtime-test-run` CLI | 没有观察开关；需要时改用上面的 Python 入口 |
+| Portable 正式 `engineering_review.py` | 自动在 stderr 逐行输出顶层键为 `runtime_process_progress` 的 JSON；其参数和保存结果以 Portable 文档为准 |
+
+只有解析后的 transport（本次调用、Workflow 参数文件、workspace 参数文件，最后 Runtime 默认）是
+`claude_cli` 时才回调；其他 transport 接受该参数但从不回调，执行不变。
+
+下例的前提是 root 下已有按 0.1 注册的单节点 Workflow。`host_root`、`workflow_id`、`input_path`
+由调用者给出，输入文件由该 Reviewer 所属工具按注册 schema 准备。示例用 `transport_kind="claude_cli"`
+只选择 transport，模型和 effort 仍按上文的参数来源层取值。若参数文件中的模型或 effort 写在解析为 Codex
+的层，调用会在 setup 前以 transport 混用的 `ValueError` 拒绝；此时在调用中同时给出 Claude 的 `model_id`
+与 `reasoning_profile`。
+
+<!-- example:watch-claude-run:start -->
+```python
+import json
+import os
+from pathlib import Path
+
+from agent_runtime import run_local_workflow_test
+
+
+def show_progress(snapshot):
+    # Called on a Runtime thread: write one safe line to stderr and return promptly.
+    event = snapshot.current_cli_event
+    current = None if event is None else (event.phase, event.tool_category, event.command_id)
+    line = (f"claude pid={snapshot.process_id} running={snapshot.process_running} "
+            f"elapsed={snapshot.elapsed_seconds:.0f}s stdout={snapshot.stdout_byte_count}B "
+            f"stderr={snapshot.stderr_byte_count}B trigger={snapshot.update_trigger} "
+            f"event={current} dropped={snapshot.updates_dropped}\n")
+    os.write(2, line.encode("utf-8"))
+
+
+result = run_local_workflow_test(
+    Path(host_root), workflow_id,
+    input_payload=json.loads(Path(input_path).read_text(encoding="utf-8")),
+    transport_kind="claude_cli",  # Selects the transport only; model and effort keep their layers.
+    progress_observer=show_progress,
+)
+# The full result holds the in-memory trace and private raw streams; show status only.
+print({"status": result["status"], "failure_class": result["failure_class"]})
+```
+<!-- example:watch-claude-run:end -->
+
+每个 snapshot 只有下列字段，不含思考、正文、工具参数、工具输出或逐次历史：
+
+| 字段 | 含义 |
+| --- | --- |
+| `update_trigger` | `process_started`、`event_received`、`heartbeat`、`process_finished`；事件摘要因内部故障停止时为 `observation_stopped`，进程事实继续交付 |
+| `process_id`、`process_running` | 当前 CLI 进程的 PID 与是否仍在运行；重试启动新进程，从 `process_started` 重新开始 |
+| `elapsed_seconds` | 该进程启动后的耗时 |
+| `stdout_byte_count`、`stderr_byte_count` | 已采集的输出字节数 |
+| `current_cli_event` | 最近一个已识别事件，或 None。`phase` 为 `init_observed`、`model_activity_observed`、`tool_requested`、`tool_result_observed`、`final_result_observed`、`declared_command_started`、`declared_command_finished`；`tool_category` 是安全类别或 None，无法关联到请求的返回为 `unknown`；`command_id` 仅在 Runtime 绑定了本次已声明命令时给出 |
+| `updates_dropped` | 自上次交付以来因观察者过慢而丢弃的 snapshot 数 |
+
+读数时注意：
+
+- 10 秒内没有新事件时发 `heartbeat`，重复上一个事件摘要。静默期的 heartbeat、不变或为 0 的字节数
+  都不是“模型没有进展”的证据。
+- 未交付的 snapshot 最多缓存 16 个，超出时丢弃最旧的，下一次交付用 `updates_dropped` 报告数量。
+- callback 在 Runtime 线程上按顺序调用，应快速返回，不在其中等待外部服务。callback 抛出的异常不会
+  传给调用者，之后也不再回调；执行、期限、清理和返回结果都不受影响。运行返回时不等待尚未交付的摘要。
+- `progress_observer` 不可调用时在 setup 前抛出 `TypeError`；其他错误、`status` 与返回值语义和不观察时相同，
+  `status=completed` 也不等于审核通过，见 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)。
+- Runtime 不保存这些摘要，但这不表示返回结果里没有过程信息。通用 Test Run 的完整返回值（及其 CLI
+  stdout）包含内存 `execution_trace`、带原始流的 `execution_log` 和 `provider_trace`，可能含私有材料，
+  不要整体打印或写入共享日志；Portable 正式入口保存的是它自己的精简审核结果。需要详细工具日志时按
+  [0.4](#inspect-reviewer) 读取。
+
+<a id="inspect-reviewer"></a>
+
+### 0.4 查询执行结果与失败 / Inspect a review
+
+普通 Test Run 的结果用保存的记录文件查看，不需要抄写 execution ID、content ref 或 Attempt 路径：
+
+```sh
+agent-runtime-inspect --test-run-record /path/to/record.json --view summary
+agent-runtime-inspect --test-run-record /path/to/record.json --view output
+agent-runtime-inspect --test-run-record /path/to/record.json --view log
+agent-runtime-inspect --test-run-record /path/to/record.json --view files
+```
+
+结果给出 `outcome`（`completed`、`failed`、`cancelled`，或没有返回记录时的 `no_record` 与原错误）、执行身份、
+所用 selection、各 Attempt 文件夹及其留档是否仍在磁盘上；`output` 加输出与 failure_detail，`log` 加
+执行日志，`files` 列出 Attempt 文件夹内的文件。本地记录的 `durable_history` 为 `not_available`：它是测试
+证据，不能用于持久恢复。记录缺失或不是可读 JSON 时退出 1。Python 用 `inspect_test_run_record`。
+
+持久执行（宿主经 `run_registered_workflow_module` 写入 PG Ledger）返回的 `ModuleRunResult` 可直接交给
+`PostgresWorkflowInspectionRepository(query).read_module_run_result(result)`，读取已提交的 trace、执行日志与输出；
+该存储没有这次执行时报告 FileNotFoundError，不重跑。直接使用更低层的查询 API 时，`execution_id` 来自刚才的真实返回；
+`database_url` 与 `execution_schema` 来自该次执行使用的 Ledger 配置。连接和查询权限由宿主提供。
+这里的 schema 是 Execution Ledger，不是上段的 Registry schema。
+
+<!-- example:inspect-reviewer:start -->
+```python
+from agent_runtime.ledger import PostgresRuntimeExecutionQueryStore
+
+query = PostgresRuntimeExecutionQueryStore.from_dsn(
+    database_url, schema=execution_schema,
+)
+trace = query.load_trace(execution_id)
+if not trace.records:
+    raise RuntimeError("No committed records; verify the execution ID and Ledger binding")
+metadata = query.list_content_metadata(execution_id)
+print({"execution_id": execution_id, "record_count": len(trace.records),
+       "content_metadata": [dict(item) for item in metadata]})
+```
+<!-- example:inspect-reviewer:end -->
+
+这一步只读取已提交事实，不重跑模型。按 trace 中的 Attempt 状态、failure 和输出引用检查结果。
+需要正文时，用实际记录的 `content_ref` 调用 `query.load_content(execution_id, content_ref)`；返回
+None 表示该引用没有可读内容，不能当成成功空输出。输出、prompt、诊断可能包含私有材料，只向
+获授权读者展示，不把凭据或原文发到共享日志。
+
+完整工具日志由 Runtime 提供。普通 `agent-runtime-test-run` 返回的 `execution_log` 包含全部 Attempt，
+每项带实际工具请求、结果、原始事件位置和完整性信息；`provider_log.raw_streams` 保存原始 stdout/stderr
+的 base64 字节。它在临时资源清理前生成，调用者可保存完整 stdout JSON；无需 PG 或新的日志命令。
+`complete=false` 和 `issues` 表示日志存在缺口，不能将部分记录或空列表当成已确认没有工具调用。
+日志完整不等于执行成功。每个 Attempt 的 `failure_detail` 返回最终失败或取消原因；
+`claude_cli_cleanup_failed` 表示临时资源清理失败，`claude_cli_interrupted` 表示取消且禁止重试。
+进程收尾时取消，先前超时或输出上限保留在 `provider_log.prior_stop_reason`；
+失败已交到 Adapter 后才取消，原失败保留在 `provider_log.adapter_failure`，不被取消状态覆盖。
+
+持久执行使用同一个日志读取实现，凭据仍由已有查询配置提供：
+
+```python
+from agent_runtime.inspection import PostgresWorkflowInspectionRepository
+
+repository = PostgresWorkflowInspectionRepository(query)
+log = repository.read_execution_log(execution_id, include_private_content=True)
+```
+
+省略 `include_private_content` 时只返回元数据，不读取正文。内存调用者可用
+[read_execution_log](agent_runtime_reviewer_api.md#read_execution_log) 读取真实 `ModuleRunRecord` 及其 Attempts；
+该接口与持久查询共用同一实现。权限、缺失内容和 hash 不符保留原错误，不扫描目录寻找替代日志。
+历史 trace 未记录新日志格式时明确不完整，不补造数据。Provider 原生调用与 Gateway 授权操作分开展示。
+
+普通运行只处理基本 metadata 与最终 result，归档原始流和 Runtime 实际资源记录，不配对或评价
+工具日志。`read_execution_log(..., include_private_content=True)` 才按需生成详细工具视图；
+默认 False 不读私有正文。旧 trace 已保存的 `tool_log` 保留原解释，新 trace 从原文派生，不回写
+历史。日志缺口只影响视图完整性，不改变 Attempt 状态或重试。Test Run CLI 在临时资源
+清理前调用同一读取接口，返回各次 Attempt 的完整已采集原文与详细视图，再由任务 owner 判断。
+
+工具拒绝与整次执行失败分别记录。Claude 实时拒绝、工具结果与最终拒绝摘要可关联同一准确
+tool_use_id；缺少或冲突的身份保持不完整。Codex 日志保留实际命令、聚合输出、可得退出码和
+Provider 终态；命令失败不自动使整个 turn 失败。文件变更事件只报告路径与变更种类，搜索事件
+只报告公开 query/action 时，缺少的 patch 或搜索结果在 issues 中明确说明，不补造正文。
+这些数据从同一个 Runtime 日志接口读取；退出码 0、日志完整和业务审核通过分别判断。
+
+新调用与显式历史绑定使用当前安装软件的修复实现，Runtime descriptor 和执行结果记录实际
+package version。Adapter revision 表示参数转换与能力合同；本次结果判定修正未改变这些参数。
+旧 Profile、Variant、已提交结果和已保存日志保持原样，不用新 parser 覆盖历史记录。
+
+当前新的执行准备使用 ClaudeAdapter 的 claude_cli_adapter@v3，已注册 Module/Workflow 不因此改变。
+旧 claude_cli_adapter@v1/v2 和 claude_cli_native_tools_executor@v2 记录仍可读，committed 请求可重放；
+新包不再启动旧绑定。当前调用者先迁移到公共准备接口，再采用新包；旧 Profile/Variant 不被改写。
+准确接口与迁移说明见 [Claude Adapter](agent_runtime_reviewer_api.md#claudeadapter)。
+独立 CLI 审核的助引日志可由 Runtime 的 [parse_cli_log](agent_runtime_reviewer_api.md#parse_cli_log) 解释，
+其来源仍是独立 CLI，不因此成为 managed Runtime execution。业务接受规则由 Portable validator 判断。
+
+本轮注册、模型执行、输出校验、持久回读要分别有证据。注册成功不等于实际测试成功；测试环境缺件
+也不等于 Reviewer 对文稿给出 blocked。具体失败保留原生错误和所属负责人：源或 schema 问题找
+source owner，Profile/Adapter/入口不相容找宿主集成维护者，Registry/Ledger 不可用找存储维护者。
+
+<a id="upgrade-existing-reviewer"></a>
+
+### 0.5 升级已有 Reviewer / Upgrade an existing reviewer
+
+本节面向已经有 Reviewer、现在需要升级 Runtime 的宿主维护者。完成后，指定 root 能用当前安装包
+执行从已审 source 登记的新定义，并能在每次调用时选择运行时限。操作方法由本 Runbook 维护；
+宿主文档和操作 Skill 引用此入口。
+
+安装包与采用定义是两件事。普通 setup 只更新 Runtime 自身的环境文件和操作 Skill，保留既有
+Module/Workflow。旧定义若仍把 timeout 固定在执行要求中，新执行会要求
+`module_execution_requirements_v2`；从同一已审 source 重新注册一个新定义版本即可采用当前编码。
+已经符合当前要求的定义直接复用；一次包升级并不必然要求全部 Reviewer 重新注册。
+
+当前 ModuleReviewer 预设为工具 `edit, read, search, shell`、私有草稿与 network `provider_managed`。
+已注册的 Reviewer 保留其记录的工具与 `denied`：没有 `edit` 时不获得写文件工具；在没有 Claude sandbox 的
+宿主上（例如 Windows），记录 `denied` 且含 Shell 的 Reviewer 会得到 Claude 自身的 sandbox 拒绝。需要新预设时，
+由其负责人从同一已审 source 重新注册一个新定义版本；Runtime 不改写已保存的记录。
+
+这里有三个不同的版本：安装包版本标识软件构建；`module_execution_requirements_v2` 是 Runtime
+生成的定义内部编码；CLI 的 `--version` 是采用方为 Module/Workflow 选定的定义版本名。后者不要求
+字面上叫 `v2`。注册 source 自身仍遵循当前 `runtime_module_registration_v4` 协议，操作者不通过
+改旧 JSON 的版本字符串完成升级。
+
+**准备本次操作。** 使用宿主已经选定的 Python 环境，确保 `python`、`agent-runtime-registry` 和
+`agent-runtime-test-run` 都来自该环境。取得已批准的 Runtime 安装包、目标 root、同一份已审
+Reviewer source、准确的 Skill/Module ID、一个获准且未使用的新定义版本名，以及符合其输入 schema
+的测试材料和已授权模型环境。source 若仍是旧协议，交 source owner 先完成迁移。下面所有路径和 ID
+均替换为这些实际值；示例采用与 Module 同名的单节点 Workflow。
+
+**安装已批准的软件包。** 例如已取得 wheel 时：
+
+```sh
+python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev9-py3-none-any.whl
+python -c 'import agent_runtime; from importlib.metadata import version; print(version("agent-runtime-core")); print(agent_runtime.__file__)'
+agent-runtime-registry register-reviewer --help
+agent-runtime-test-run --help
+```
+
+wheel 文件名中的版本换为本次批准的构建；使用既有固定 tag/commit 安装方式的宿主继续该方式。
+核对实际导入位置、版本和 CLI 能力，不能仅凭版本字符串相同认定安装相同。共享 catalog 的读取者
+先按[客户端兼容与升级顺序](#prepare-reviewer)统一到可读该编码的版本，再写新定义。
+
+**登记新定义并准确回读。** 以下公共 CLI 路径写入指定 root 的本地 `.runtime`：
+
+```sh
+review_root="/absolute/path/to/consumer"
+review_source="/absolute/path/to/approved-source/.claude/skills/approved-skill/runtime_modules/approved_reviewer"
+review_version="runtime_budget_adoption"
+review_input="/absolute/path/to/prepared_input.json"
+
+agent-runtime-registry register-reviewer --root "$review_root" --source "$review_source" \
+  --version "$review_version" --selection-out "$review_root/$review_version.selection.json"
+```
+
+`review_source` 是已审 Reviewer 的 Module 文件夹（`.claude/skills/<skill>/runtime_modules/<module>`）。
+注册结果应为 `readback=verified`，输出的 `selection` 与写出的选择文件是本次回读的准确 Workflow 与 Module。Runtime 在编译时产生新编码。重复旧定义版本会回读旧内容，不会应用新默认；
+若新 ref 已存在且内容冲突，回到发布负责人核对版本与 source，不覆盖旧记录或临时换名绕过冲突。
+已有显式 Workflow 名称或图装配要求的宿主继续使用其批准的图，并回读它实际引用的新 Module。
+
+**用准确版本验证运行。** 在已授权的模型/CLI 环境中，通过同一入口运行准备好的材料：
+
+```sh
+agent-runtime-test-run --root "$review_root" --selection "$review_root/$review_version.selection.json" \
+  --input "$review_input" --run-timeout-seconds 3600 --record-out "$review_root/$review_version.record.json"
+```
+
+transport、model、effort 继续按四层参数取值，必要时在本次命令明确提供；注册本身不选择模型。
+检查运行记录的 `definition_selection.executed_matches_selection` 为 true，实际 Runtime 版本正确，
+执行达到 `completed`，且 `execution_budget.requested_timeout_seconds` 为 3600、对应来源为 `call`。
+随后由该 Reviewer 的所属 validator 核验结果与输入绑定。材料的 `passed`、`non_pass` 或 `blocked`
+是内容结论，不替代执行事实。缺少 CLI/登录、执行失败或校验失败时，保留原始结果，报告尚未验证的
+环节及实际错误，不把注册成功当作运行成功。
+
+**恢复日常使用。** 宿主若显式固定版本或 ref/hash，采用本次回读的准确 Workflow；使用本地最新定义
+选择时，由 Runtime 的注册顺序解析，不写另一份 active 指针。此后修改一次时限直接传
+`--run-timeout-seconds`，长期默认值使用现有参数文件，不再为 1200、3600 等时长重复注册。
+旧定义、旧 ref/hash 和历史结果保持原样。
+
+定义来源若是 PostgreSQL，上述本地注册不会改变 PG，也不会让固定旧 PG ref 的调用自动切换。
+由该 Registry 的发布负责人通过[已授权 PG 注册](#register-reviewer)及既有 Workflow 发布入口登记
+新定义，回读新的准确 ref/hash；调用者随后按[PG Test Run](#test-reviewer)验证这组引用。本地 CLI
+验证成功不能代替 PG 定义采用，升级软件也不授予生产数据库写入权限。
+
+## 1. 开始前确认
+
+调用方必须已经拥有：
+
+- 已批准的 Module 或 Workflow meaning；
+- 精确的 Skill、Module registration、prompt、input/output schemas 和 owner contract；
+- 普通 Module 的明确通用运行要求，或 ModuleReviewer 的固定默认环境；
+- 新导出自动得到的 Policy 依赖，无需调用者另传；
+- 明确提供的 Runtime Release Store；
+- 只有使用 PostgreSQL store 时才需要宿主明确提供 DSN 和 schema name；本地文件注册无需 PG。
+
+Registration 不负责创作这些输入，也不解析 credential。它不会调用 provider、执行 Reviewer、设置产品
+权限或写入业务数据库。
+
+## 2. Registration Flow
+
+```mermaid
+flowchart LR
+    I["Installed agent-runtime-core"] --> D["Read packaged README<br/>Registry Design Contract · this Runbook"]
+    D --> S["Module.from_registration<br/>or ModuleReviewer.from_registration"]
+    S --> E["Module.export<br/>固定定义与 Policy 闭包，无模型"]
+    E --> W["Optional Workflow.from_graph().export()"]
+    E --> P["RuntimeModulePlugin"]
+    W --> P
+    P --> G["installed_schema_release preflight"]
+    G -->|ready| R["register_runtime_module_plugin"]
+    G -->|not ready| B["Return Registry deployment/migration owner"]
+    R --> X["Resolve exact ref + hash from a new store connection"]
+    X --> A["Runtime prepare<br/>本次准确模型与执行选择"]
+```
+
+## 3. 读取随包文档与 public API
+
+从当前 Python environment 解析真实安装来源：
+
+```python
+from importlib.metadata import version
+from importlib.resources import files
+import agent_runtime
+
+runtime_version = version("agent-runtime-core")
+runtime_origin = agent_runtime.__file__
+runtime_readme = files("agent_runtime").joinpath("README.md")
+registration_runbook = files("agent_runtime.docs").joinpath(
+    "agent_runtime_registration_runbook.md"
+)
+registry_design = files("agent_runtime.design_contract").joinpath(
+    "agent_runtime_01_module_contract_and_assembly.md"
+)
+```
+
+Registration 只使用公开导出：
+
+```python
+from agent_runtime import (
+    Module,
+    ModuleReviewer,
+    load_reviewer_registration,
+    ReleaseSubjectKind,
+    RuntimeModulePlugin,
+    RuntimeReleaseBundle,
+    Workflow,
+    register_runtime_module_plugin,
+)
+from agent_runtime.registry import PostgresRuntimeReleaseStore
+```
+
+缺少所需 public symbol、随包文档或安装来源时停止。不要导入 private module、已删除 symbol 或宿主保存的
+compatibility facade。
+
+Editable install 需要额外记录 source root、exact commit 和 Runtime package source 的工作树状态。相同
+package version 不足以证明相同 code identity。
+
+## 4. 加载并编译 Module
+
+Reviewer source 使用专用格式入口，构造和 export 由继承的 Module 实现：
+
+```python
+source = load_reviewer_registration(project_root, skill_id=skill_id, module_id=module_id)
+reviewer = ModuleReviewer(source)
+exported = reviewer.export(module_version=module_version)
+```
+
+普通 Agent 直接使用 Module.from_registration(..., execution_requirements=requirements)，可接受自己的非审核 schema；无需创建一个 Reviewer 或新 subclass。固定环境类型可以继承 Module。常用任务的 requirements 用下面的预设取得。当前 loader 只读取调用方明确提供的 project root 下的固定
+authoring closure：
+
+```text
+.claude/skills/<skill_id>/runtime_modules/<module_id>/
+├── module_registration.json
+├── prompt.md
+└── schemas/
+    ├── input.schema.json
+    └── output.schema.json
+```
+
+调用 export 只提供 module_version；Runtime 从固定要求派生 Policy，返回的 ModuleExport 只包含定义与依赖，不包含 Profile、Variant 或执行 blocker。source 目录绝对路径不进入 release identity，也不参与执行时的定义回读。
+
+Module release 与 Execution Profile 分开。Profile 或 provider 变化通过新的 Profile 与 Variant Policy
+release 表达，不要求重写未变化的 Module。
+
+<a id="usage-presets"></a>
+
+### 4.1 四种常用模式的预设 / Requirement presets
+
+普通 Module 没有默认工具。四种常用模式的固定要求由
+[module_requirements_preset](agent_runtime_reviewer_api.md#module_requirements_preset) 给出，作为
+`execution_requirements` 明确传入；preset ID 与模式同名：
+
+| preset | 固定要求 | 每次调用另需 |
+| --- | --- | --- |
+| `structured_output` | `tool_free`、workspace `none`、无工具、network `denied` | `--input` |
+| `file_review` | `agent`、`edit, read, search, shell`、`own_draft_read_write`、`provider_managed`（与 ModuleReviewer 能力相同） | `--resources` |
+| `code_change` | `agent`、`edit, read, search, shell`、`explicit_project_read_write`、`provider_managed` | `--project-directory`；Claude `--command-permit` |
+| `mcp_data` | `agent`、`edit, read, shell` 与 `mcp__<name>`、`explicit_project_read_write`、`provider_managed` | `root/.runtime/config.json` 的 `mcp_servers`；`--project-directory` |
+
+```python
+from agent_runtime import Module, module_requirements_preset
+
+module = Module.from_registration(project_root, skill_id=skill_id, module_id=module_id,
+                                  execution_requirements=module_requirements_preset("code_change"))
+exported = module.export(module_version=module_version)
+workflow = Module.to_workflow(exported).export()
+```
+
+预设默认 `max_attempts=1`，可传入其他合法值；`ModuleReviewer` 仍使用其固定预设（3 次）。预设只在注册时取值：
+已保存的定义保持其保存的工具与网络要求，不按版本标签或之后的预设重新推断。transport、模型、effort 与时限
+仍由每次调用或执行参数文件决定。完整的选择方法与随包样例见随包 Skill `agent-runtime-usage`；
+样例中的 `build_pattern_workflow` 是同一组合的可读实例。
+
+## 5. 可选 Workflow assembly
+
+Workflow graph 只引用 exact Module refs/hashes：
+
+```python
+workflow = Workflow.from_graph(
+    workflow_candidate,
+    module_exports=module_exports,
+).export()
+```
+
+`module_exports` 必须与 graph 中的 Module closure 完全相等。缺少、额外或 hash 不一致都会在 Registry
+mutation 前失败。
+
+## 6. 形成 RuntimeModulePlugin
+
+使用 ModuleExport.origin_bundle 或 WorkflowExport.origin_bundle 取得固定定义闭包，直接作为 release_bundle 注册。执行准备另生成本次 Profile 和 Variant。既有低层 bundle API 仍可接收显式准确执行选择，但它们不是 source 注册的默认输入。
+同一 ref 只能对应同一内容；不得手工改变 compiler 返回的 Prompt、Schema、Policy、Module 或 Workflow
+records。
+
+```python
+plugin = RuntimeModulePlugin(
+    plugin_id=plugin_id,
+    plugin_version=plugin_version,
+    release_bundle=release_bundle,
+)
+plugin.validate()
+```
+
+RuntimeReleaseRegistry 提供内存校验；root 文件保存及新进程 load 形成本地持久注册证据。使用 PG 时，只有目标 PostgresRuntimeReleaseStore 写入及新连接准确回读才能证明 PG 注册完成。两种证据分别报告。
+
+## 7. PostgreSQL schema preflight
+
+调用方提供 DSN；Runtime 不读取 Infisical、环境文件或其他 credential source：
+
+```python
+store = PostgresRuntimeReleaseStore.from_dsn(
+    database_url,
+    schema=runtime_schema,
+)
+installation = store.installed_schema_release()
+```
+
+只有 `installation.state == "ready"`，且 schema release 与 structure hash 均受当前 Runtime 支持时，才进入
+registration。`unknown`、`installing`、结构漂移或不受支持时停止；保留实际安装状态与 Runtime 返回的
+异常信息，交给 schema 安装或迁移负责人。
+
+首次安装干净 schema 是独立管理员操作：
+
+```python
+store.create_schema(installed_at_utc=installed_at_utc)
+```
+
+已有 schema 的升级使用已审核的 `RegistrySchemaMigrationPlan`，再调用 `migrate_schema(...)` 或
+`resume_schema_migration(...)`。Registration 不能把 schema installation 或 migration 当成 fallback；未经
+明确 DDL 授权时只返回 Registry deployment/migration owner。
+
+<a id="8-registerresolve-与-active-pointer"></a>
+
+## 8. 注册、准确回读与已有 PG pointer
+
+Persistent registration 只调用 public sink：
+
+```python
+result = register_runtime_module_plugin(store, plugin)
+```
+
+Registration 事务性写入整个 dependency-closed bundle。任一 dependency、schema 或 ref/hash conflict
+失败时不产生部分结果。相同 exact bundle replay 返回等价 registration result；相同 ref 对应不同内容时
+永久冲突。
+
+注册后，使用同一 PostgreSQL schema 的新 store connection 按 exact ref/hash 解析 Module 或 Workflow，
+并与 export 比较。Production resolution 不再读取 authoring source。
+
+本地 .runtime 和新的 CLI 没有 active 操作，未指定版本就是最近成功注册的新版本。下面仅说明原 PG 公共接口中仍存在、需独立授权的 pointer 操作；它不参与本地最新版本选择：
+
+```python
+pointer = store.set_active_release(
+    ReleaseSubjectKind.MODULE,
+    module_id,
+    module_release_ref,
+    module_release_sha256,
+)
+```
+
+清除 pointer 必须携带 expected current ref/hash。Registration 不自动 activation；pointer 变化也不修改
+任何 immutable release。
+
+## 9. 完成检查
+
+一次注册按实际使用的 store 验证：
+
+1. package version、import origin、随包文档与所需 public API 均可解析；
+2. Module source closure 完整，owner、prompt 和 schemas 均绑定 exact content；
+3. 固定 Module/Workflow、Prompt、Schema 和 Policy 的准确依赖闭合，新增定义不带模型；
+4. 使用 PG 时 schema preflight 为 ready，本地文件注册无需这个前置；
+5. registration、identical replay 和 conflicting-ref refusal 均符合原生结果；
+6. PG 新连接或本地新进程能够准确回读已注册 release；
+7. active pointer 只有在单独请求后才改变；
+8. registration 后删除或改变 authoring source 不会改变已注册 release；
+9. generated inspection 与持久 store 的 exact records 一致；
+10. 没有 provider invocation、业务数据库写入或 Runtime core 对宿主包的 import。
+
+只报告实际运行过的验证。纯内存是 conformance_only，本地文件回读是本地持久注册，PG 新连接回读是 PG 持久注册；一种证据不替代另一种。
