@@ -1,11 +1,18 @@
-# Agent Runtime
+# Agent Runtime for Windows
 
 <a id="current-status"></a>
 
 ## 当前状态 / Current status: 0.2.0.dev14
 
-`agent-runtime-core` 0.2.0.dev14 属于 standalone 开发线（Pre-Alpha），源码位于
-[github.com/bobaoai/agent_runtime](https://github.com/bobaoai/agent_runtime)。
+`agent-runtime-core` 0.2.0.dev14 是面向 Windows 的 standalone 开发版（Pre-Alpha）。
+本项目发布 Windows 版本的源码、安装包、随包 Skills 和四种常用模式样例。
+
+- [GitLab 源码与 README](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
+- [Windows 版本下载（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
+- [安装包（Package Registry）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/packages)
+
+运行环境为 Windows 11、Python 3.11+，模型执行使用宿主已安装并登录的 Claude Code CLI 或 Codex CLI。
+本发布的验收范围是 Windows；包内保留的其他平台实现不代表已经在这些平台完成本版本验收。
 
 - **执行方式**：Runtime 只通过两个外部 CLI 运行模型：Claude Code CLI（`claude -p`，绑定
   `claude_cli_adapter@v4`）与 Codex CLI（`codex exec`；无工具为 `codex_cli_agent_executor@v5`，带工具为
@@ -29,17 +36,27 @@
 
 安装包和随包 Skills 需要 Python 3.11+；实际运行模型时还需要所选 CLI 的已安装程序与宿主自己的 CLI 登录。
 已 clone 仓库的使用者，直接按下方 [Clone 后安装 Runtime 和 Skills](#clone-and-install-skills) 完成项目接入。
-从 GitHub 公开源码安装：
+有本项目访问权限的使用者，可通过已配置 GitLab 登录的 Git 安装源码：
 
 ```sh
-python -m pip install "agent-runtime-core @ git+https://github.com/bobaoai/agent_runtime@main"
+python -m pip install "agent-runtime-core @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"
 # 或使用源码 checkout
-git clone https://github.com/bobaoai/agent_runtime.git
-python -m pip install ./agent_runtime
+git clone https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git
+python -m pip install ./agent-runtime-windows
 ```
 
-`main` 是 GitHub 上最新发布的源码；需要可重复安装时，把 `@main` 换成 GitHub 上该版本的完整 commit。
-可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://github.com/bobaoai/agent_runtime@main"`：
+`main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
+（例如 `@v0.2.0.dev14-windows`）或该版本的完整 commit。
+
+也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
+
+```powershell
+python -m pip install .\agent_runtime_core-0.2.0.dev14-py3-none-any.whl
+```
+
+两种安装方式都包含三份 Runtime Skills。安装完成后，继续按下方步骤在业务项目中调用
+`setup_runtime` 安装 Skills；仅安装 wheel 不会自动把 Skills 写入项目目录。
+可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
 安装后核对实际版本（本说明对应 `0.2.0.dev14`）和命令：
@@ -79,7 +96,7 @@ Test Run 把本次执行事实以 JSON 打印到 stdout（`--record-out` 同时�
 **1. 指定目录和 Python 环境。** 将下面的路径换成实际绝对路径，优先使用项目已有的 Python 3.11+ 环境：
 
 ```powershell
-$RuntimeRepo = "C:\work\agent_runtime"
+$RuntimeRepo = "C:\work\agent-runtime-windows"
 $ProjectRoot = "C:\work\my_project"
 $Python = "C:\work\my_project\.venv\Scripts\python.exe"
 ```
@@ -891,12 +908,12 @@ a second persisted source of truth, and it is never created automatically.
 
 ## PostgreSQL and Live Inspector quick start
 
-Install Runtime with the optional PostgreSQL client from the public source (see
+Install Runtime with the optional PostgreSQL client from this GitLab project (see
 [Install and first run](#install-and-first-run)) and initialize both
 Runtime-owned schemas:
 
 ```bash
-python -m pip install "agent-runtime-core[postgres] @ git+https://github.com/bobaoai/agent_runtime@main"
+python -m pip install "agent-runtime-core[postgres] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"
 ```
 
 ```python
