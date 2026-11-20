@@ -245,6 +245,9 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
    `env`/`headers` 中的 `${VAR}` 并列入 `environment_keys`；Codex 用 `env_vars`、`bearer_token_env_var` 或
    `env_http_headers`），Module 使用 `module_requirements_preset("mcp_data", mcp_connections=("<name>",))`。Runtime
    只传递声明的连接，不读取凭据值、不代管登录；在 CLI 账号层面托管、无法写成连接配置的连接器不经此路径传递。
+   Codex 以无人值守方式运行，需在该连接的 `config` 中用 `enabled_tools` 列出任务要用且已授权的工具，并设
+   `default_tools_approval_mode: "approve"`，否则工具调用会因无法审批而被拒绝；示例见
+   `agent_runtime/docs/agent_runtime_claude_native_tools.md`（anchor `codex-mcp-unattended-tools`）。
 4. 读取结果：`agent-runtime-inspect --test-run-record <记录文件> --view summary`（`output`、`log`、`files` 视图分别给出
    输出、执行日志与 Attempt 文件）。先确认 `executed_matches_selection`，再看 `outcome`（技术完成）、`output`（任务结论）
    和 Attempt 文件夹，文件效果到磁盘核对。查看不注册、不重跑。

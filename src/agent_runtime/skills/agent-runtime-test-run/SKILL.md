@@ -102,7 +102,9 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   选出文件，或明确用 `--all-materials` 交出整个文件夹；相对路径、sha256 与执行位由代码按实际 bytes 计算。
   事先冻结的清单与只读依赖用 `write_local_resources` 写出的 `--resources` 文件；`explicit_project_read_write`
   用 `--project-directory`（调用者的 checkout、worktree 或输出目录）；Claude 需要运行命令时用可重复的
-  `--command-permit`（如 `"python -m pytest:*"`）。宿主选好的 MCP 连接写在 `root/.runtime/config.json`。
+  `--command-permit`（如 `"python -m pytest:*"`），许可须覆盖任务指令要求运行的实际命令。宿主选好的 MCP 连接写在
+  `root/.runtime/config.json`；Codex 调用 MCP 工具还需该连接的 `enabled_tools` 与
+  `default_tools_approval_mode: "approve"`（见 `agent_runtime_claude_native_tools.md` 的 `codex-mcp-unattended-tools`）。
 - 宿主已安装且可用的 Provider CLI，以及当前入口所需的登录条件。Windows 只启动原生 `claude.exe`、`codex.exe`；
   Claude 的 Bash 需要 Git for Windows。transport、model、effort 和同步运行时限逐项取本次
   参数、`root/.runtime/execution_parameters/workflows/<workflow_id>.json`、
