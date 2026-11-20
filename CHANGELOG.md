@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0.dev16
+
+- The Claude native output-schema projection keeps `anyOf` instead of silently dropping it. Previously a nullable object such as `{"anyOf": [<object with required fields>, {"type": "null"}]}` reached `claude --json-schema` as `{}`, so Claude never saw the object's fields and the canonical check then rejected its output.
+  - `anyOf` and each of its branches go through the same recursive projection as other supported keywords, preserving nullable objects (either branch order), local `$ref` branches and ordinary object alternatives.
+  - Unsupported keywords inside a branch are still pruned. `allOf`, `oneOf` and `not` are unchanged.
+  - Claude's documented subset rejects `anyOf` in the same schema object as structural keywords such as `type` or `properties`. That combination now fails before any CLI process with `native_output_schema_projection_unsupported`; `title` and `description` may accompany `anyOf`.
+- Unchanged: the canonical post-run validation, the Codex projection, registered schemas and prompts, `claude_cli_adapter@v4`, and replay. The trace's actual `--json-schema` and this package version record the projection used.
+- Two test expectations that were already stale at `eed754b` now match current behavior while keeping their purpose. The historical Codex workspace v2 Profile still never reaches a Provider; the current executor is v5. The CLI forwards `codex_execution_mode="configured"` along with the unchanged PostgreSQL locator and constraints.
+
 ## 0.2.0.dev15
 
 - Claude and Codex agent calls now receive the locations Runtime prepared for the Attempt. Their stdin is a code-generated `## Runtime Invocation Locations` section, then a blank line, then the unchanged frozen Prompt Envelope.

@@ -1288,11 +1288,54 @@ def test_schema_mode_mismatch_cannot_create_cli_argv(tmp_path, monkeypatch):
         adapter.build_command(profile=env[0].execution_profile, settings={}, output_schema=None)
 
 
+def _nullable_report_output_schema(**report_siblings):
+    """A registered output whose report is either a complete object or null (generic field names)."""
+    report = {"type": "object", "properties": {"label": {"type": "string"}, "count": {"type": "integer"},
+                                               "values": {"type": "array", "items": {"type": "number"}}},
+              "required": ["label", "count", "values"], "additionalProperties": False}
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "schema:native_output@v1",
+            "type": "object",
+            "properties": {"status": {"type": "string", "enum": ["completed", "blocked"]},
+                           "report": {**report_siblings, "anyOf": [report, {"type": "null"}]},
+                           "missing_inputs": {"type": "array", "items": {"type": "string"}}},
+            "required": ["status", "report", "missing_inputs"], "additionalProperties": False}
+
+
 @pytest.mark.fake_run
-def test_claude_projection_failure_prevents_provider_invocation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("returned,valid", [
+    ({"status": "completed", "report": {"label": "x", "count": 2, "values": [1.5, 2.5]}, "missing_inputs": []}, True),
+    ({"status": "blocked", "report": None, "missing_inputs": ["source"]}, True),
+    ({"status": "completed", "report": {"label": "x", "count": 2}, "missing_inputs": []}, False),
+], ids=["object", "null", "missing_required_field"])
+def test_claude_receives_the_nullable_object_shape_and_canonical_validation_still_decides(tmp_path, returned, valid):
+    schema = _nullable_report_output_schema()
+    env = _environment(tmp_path, tools=(), mode="tool_free", workspace="none", output_schema_document=schema)
+    sent = []
+    def events(call):
+        argv = call["argv"]
+        sent.append(json.loads(argv[argv.index("--json-schema") + 1]))
+        yield _init(())
+        yield _result(structured_output=returned)
+    run, cell = _run(env, tmp_path, events)
+    # The actual CLI argument carries the complete union, including the nested required fields.
+    assert sent[0]["properties"]["report"] == schema["properties"]["report"]
+    if valid:
+        assert _assert_completed_provider_run(run, cell) == returned
+    else:
+        attempt = run.attempts[0]
+        assert attempt.status == "failed" and attempt.failure_class == "schema" and run.outputs == ()
+        detail = json.loads(cell.read_bytes(attempt.failure_detail_ref, attempt.failure_detail_sha256))
+        assert detail["failure_code"] == "ADAPTER_OUTPUT_INVALID"
+
+
+@pytest.mark.fake_run
+@pytest.mark.parametrize("output_schema", [_unsupported_positional_output_schema(),
+                                           _nullable_report_output_schema(type="object")],
+                         ids=["positional_tuple", "any_of_beside_type"])
+def test_claude_projection_failure_prevents_provider_invocation(tmp_path, monkeypatch, output_schema):
     """Canonical projection refusal precedes CLI preflight and Provider calls."""
     env = _environment(tmp_path, tools=(), mode="tool_free", workspace="none",
-                       output_schema_document=_unsupported_positional_output_schema())
+                       output_schema_document=output_schema)
     calls = []
     def no_process(*args, **kwargs):
         pytest.fail("schema projection failure must precede any CLI process")
