@@ -41,9 +41,14 @@ Runtime 维护任务外层的定义、配置、生命周期和交接。业务结
 | **搜索工具 `search`** | 关闭 | 开启 | 开启 | 未单独声明 |
 | **执行命令 `shell`** | 关闭 | 开启 | 开启 | 开启 |
 | **调用 MCP 工具** | 关闭 | 关闭 | 关闭 | 开启选定连接；至少选一个 |
-| **模型的工作目录** | 不提供可写任务目录 | 本次运行的独立草稿目录（scratch） | 调用者指定的项目目录 | 调用者指定的项目目录 |
-| **文件写到哪里** | 模型不写文件，直接返回结果 | 写入本次草稿目录，材料副本保持只读 | 在指定项目目录中创建或修改文件 | 在指定项目目录中创建或修改文件 |
+| **CLI 的工作目录（cwd）** | 不提供可写任务目录 | Claude：本次 Attempt 的 `work/`（内含只读 `materials/` 与 `scratch/`）；Codex：本次的 `scratch/` | 调用者指定的项目目录 | 调用者指定的项目目录 |
+| **文件写到哪里** | 模型不写文件，直接返回结果 | 只写入本次的 `scratch/` 草稿目录，材料副本保持只读 | 在指定项目目录中创建或修改文件 | 在指定项目目录中创建或修改文件 |
 | **工具联网配置** | 无任务工具，额外工具网络关闭 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主及所选连接配置 |
+
+工作目录与可写目录不一定相同：独立任务工作区里，Claude 在 `work/` 运行而只写 `scratch/`。每次 agent 调用的
+stdin 开头都有一段由代码生成的 `## Runtime Invocation Locations`，给出本次实际的工作目录、可写目录、
+只读材料目录、选定的只读依赖与 Runtime Python；调用方和 Agent 以它为准，不按目录名推测位置。
+`TMPDIR`、`TEMP`、`TMP` 都指向本次调用的临时文件夹。
 
 这张表区分工具声明和实际执行方式：Codex 的文件读取、编辑与搜索均通过原生 Shell 完成；
 Claude 使用原生文件工具和 Bash。MCP 预设虽然没有单独声明 `search`，仍可通过已允许的 Shell 命令搜索。
@@ -106,7 +111,7 @@ Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Code
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev14`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev15`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -136,12 +141,12 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev14-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev15-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev14-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev15-py3-none-any.whl
 ```
 
 两种安装方式都包含三份 Runtime Skills。安装完成后，继续按下方步骤在业务项目中调用
@@ -149,7 +154,7 @@ python -m pip install .\agent_runtime_core-0.2.0.dev14-py3-none-any.whl
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev14`）和命令：
+安装后核对实际版本（本说明对应 `0.2.0.dev15`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -402,8 +407,9 @@ Runtime 只为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则�
 | `explicit_project_read_write` | 调用者的 `project_directory`，可在其中读写 |
 
 文件工具由 Claude 自身的工作目录规则限定在工作目录与额外只读目录内，这不是任意 Shell／脚本的操作系统
-隔离。Codex 以私有草稿的 scratch 或调用者的 `project_directory` 为主文件夹，按次生成的权限 profile 只对
-该可写目录授予写入，并把材料目录声明为只读输入。`edit` 需要可写 workspace；没有 `edit` 的已保存定义
+隔离。Codex 以私有草稿的 scratch 或调用者的 `project_directory` 为主文件夹（即 cwd），按次生成的权限 profile
+只对该可写目录及本次临时文件夹授予写入，并把材料目录声明为只读输入。两种 CLI 收到的实际位置见 stdin 开头的
+`## Runtime Invocation Locations`（[说明](docs/agent_runtime_claude_native_tools.md)）。`edit` 需要可写 workspace；没有 `edit` 的已保存定义
 不获得 Write／Edit。
 
 `--command-permit` 是普通 Shell 的逐次预批准，适用于所有宿主上的 Claude。`--resources` 中的 `commands`

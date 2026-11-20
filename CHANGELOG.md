@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0.dev15
+
+- Claude and Codex agent calls now receive the locations Runtime prepared for the Attempt. Their stdin is a code-generated `## Runtime Invocation Locations` section, then a blank line, then the unchanged frozen Prompt Envelope.
+  - The section is JSON with sorted keys. It gives the working and writable directories and the Attempt's read-only materials folder (task_input, and source when materials are frozen). It also gives the selected read-only dependencies and, for Shell-capable calls, the Runtime Python that leads PATH. Temporary files are named only by their variables.
+  - It never contains the origin `material_root`, Attempt root or archive, Claude's private `crt-` folder (which holds `mcp.json`), CLI homes, connection configuration or credentials.
+  - Tool-free calls send the envelope alone.
+- Both adapters record the exact stdin as the provider trace's `actual_prompt`; Codex now records it too. They also record the section's values as `effective_configuration.invocation_locations`. Inspection's provider log returns both.
+  - The envelope bytes, its ref and hash, request identities, the frozen v4 resource descriptions and committed replay are unchanged.
+  - `prompt_envelope_sha256` identifies the envelope, not the whole stdin.
+  - Design T0 §7 and Design 08 §3.6.2 state this, and the packaged Design Contract mirror is regenerated.
+- In the CLI child environment only, `TEMP` and `TMP` now name the same per-call folder as `TMPDIR`:
+  - Claude: the private `crt-` folder, which is also `CLAUDE_CODE_TMPDIR`.
+  - Codex workspace calls: the Attempt `work/tmp` or `scratch/.tmp`.
+
+  Windows native and .NET tools therefore use the prepared folder instead of the host temp folder. No global variable or access control is changed.
+- Ordinary Claude calls no longer set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, so a project's installed pytest plugins load as they do under Codex. The macOS declared-command environment is unchanged.
+- The registration runbook gains §4.2 (anchor `skill-task-base`): how a source owner builds a Module's `prompt.md` as the complete execution prompt for one independent task taken from a Skill, with a destination table and a business-neutral worked example. The packaged `agent-runtime-registration` Skill points to it from its Inputs. No registration path, tool or Skill is added.
+- No database migration, registry format or saved-definition change.
+
 ## 0.2.0.dev13
 
 - Code owns the ordinary machine-field handoff (design T0 §6.3). `agent-runtime-registry register-reviewer --source DIR` and the new `register-module --source DIR --preset P [--mcp-connection N] --version V` read the Skill and Module identities from the selected source folder (`locate_module_registration`, `Module.from_source`, `register_module`); the lower-level `--source-root/--skill-id/--module-id` form remains. `register --bundle` may omit `--plugin-id/--plugin-version`: the validated, unsaved package label is read from the bundle's single Workflow (or single Module), and ambiguous bundles need the owner's label.

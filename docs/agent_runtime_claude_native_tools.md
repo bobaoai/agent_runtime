@@ -89,6 +89,18 @@ API-key-only beta。CLI 不锁定某一个版本，代码检查所需选项，�
 不会继续执行，需使用显式工具配置。
 
 所有 argv 由同一 Adapter 转换逻辑组装，实际调用使用它；输入经 stdin，settings 仅来自已验证资源，调用方不透传任意参数/JSON。命令与生效配置记录在 trace 中，`effective_configuration` 汇总实际工具、允许规则、读写目录、MCP 连接（名称与配置哈希）、命令范围和 CLI 版本。
+
+agent 调用的 stdin 是一段由代码生成的 `## Runtime Invocation Locations`，空一行后接原样的冻结
+Prompt Envelope。这段位置说明以 JSON 给出本次 Attempt 实际准备的位置：工作目录、可写目录、
+Attempt 的只读 materials 文件夹（含 task_input，冻结材料在其 source 下）、本次选定的只读依赖，
+以及启用 Shell 时位于 PATH 最前的 Runtime Python；临时文件只给出变量名 `TMPDIR`、`TEMP`、`TMP`。
+它不含原始 material_root、Attempt 根目录、私有 `crt-` 文件夹（其中有私有 `mcp.json`）、CLI 主目录、
+连接配置或凭据。tool_free 调用只发送 Envelope。trace 的 `actual_prompt` 保存实际 stdin 全文，
+`effective_configuration.invocation_locations` 保存生成它的值，Inspection 的 provider log 原样返回；
+Envelope 的 ref／hash 只标识冻结 Envelope，不是整个 stdin 的 hash。Claude 进程环境中的
+`TMPDIR`、`TEMP`、`TMP` 与 `CLAUDE_CODE_TMPDIR` 都指向本次调用的私有临时文件夹，使 Python、
+Git Bash 工具与 Windows 原生／.NET 工具使用同一位置；只改子进程环境，不改全局变量或访问控制。
+Runtime 不设置 `PYTEST_DISABLE_PLUGIN_AUTOLOAD`，项目已安装的 pytest 插件照常加载（与 Codex 相同）。
 Bash 不默认开放：Runtime 只为宿主提供的 `command_permits` 渲染 `Bash(<permit>)` 允许规则，从不渲染裸 `Bash`；
 Claude 文档中的内置只读命令（含只读 git 形式）始终可运行，因此许可是预批准而非封闭白名单
 （`command_scope=native_read_only_plus_permits`）。封闭命令集需要 §2.1 的显式 commands 扩展。
@@ -278,7 +290,8 @@ agent Module 可以选择 `codex_cli` 执行：本次调用、Workflow 或 works
 | 项目 | Codex workspace v5 的 configured 默认行为 |
 | --- | --- |
 | 支持的组合 | agent、inline、network `denied` 或 `provider_managed`。含 Shell 时需要私有草稿或显式 `project_directory`；Codex 没有独立的 Read、Grep、Edit 工具，read、search、edit 由 shell 承担，没有 shell 的 read/search/edit 组合在准备时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。只声明 `mcp__<name>` 时 shell 关闭，workspace 可为 `none`，`file_io` 记录为 `unavailable_without_shell` |
-| 主文件夹 | 私有草稿：每个 Attempt 的 scratch，`TMPDIR` 为其中的 `.tmp`；显式项目：调用者的 `project_directory`，`TMPDIR` 为 Attempt 的 `work/tmp`。给 Agent 的说明写明可写区域，其他位置按 CLI 自身权限 |
+| 主文件夹 | 私有草稿：每个 Attempt 的 scratch，`TMPDIR`、`TEMP`、`TMP` 都为其中的 `.tmp`；显式项目：调用者的 `project_directory`，三者都为 Attempt 的 `work/tmp`（Codex Windows sandbox 授权写入的文件夹）。给 Agent 的说明写明可写区域，其他位置按 CLI 自身权限 |
+| 实际 stdin | 与 Claude 相同：代码生成的 `## Runtime Invocation Locations`（工作目录、可写目录、Attempt materials、选定只读依赖、启用 Shell 时的 Runtime Python）后接原样的冻结 Envelope；tool-free 只发送 Envelope。trace 的 `actual_prompt` 保存实际 stdin 全文，Inspection 原样返回；Envelope 的 ref／hash 只标识 Envelope |
 | 权限配置 | 每次调用生成的权限 profile 以 Codex 的 `:read-only` 为基线，把本次 Attempt 的只读材料文件夹声明为 `read`（表明预期输入，不声称由此强制），只对声明的可写文件夹授予写入；仅当 Profile 记录 `denied` 时关闭工具网络。Windows 上（codex-cli 0.166.0 实测）Codex sandbox 以自身身份运行命令，Codex 只为可写文件夹加入其 sandbox 访问项，其余读取依赖宿主在上层目录树设置的访问；因此 Attempt 的 work/materials/scratch 以继承宿主访问的普通方式创建（POSIX 仍为 0o700）。根目录位于受保护的临时目录或被应用包重定向的 AppData 时，sandbox 的 shell 无法进入工作目录。trace 的 `codex_permission_profile` 保存实际配置 |
 | 登录与配置 | 使用宿主自身的 Codex 登录（CODEX_HOME 原样传递，Runtime 不读取认证文件），`config.toml` 与 execpolicy 规则正常加载；项目文档、Skills、agents、Web 搜索与 apps/plugins/hooks 等功能关闭，`approval_policy="never"` |
 | MCP | 只渲染声明的连接（`-c mcp_servers.<name>`，凭据仅以 `env_vars`、`bearer_token_env_var`、`env_http_headers` 引用环境变量名）。`-c mcp_servers={}` 不会清除宿主配置里的服务器，因此每次 exec 前由同一程序执行 `mcp list --json`，对未声明的已启用服务器追加 `-c mcp_servers.<name>.enabled=false` 并再次列出核对；启用集合与声明不一致时在 exec 前拒绝（`ADAPTER_BINDING_UNAVAILABLE`）；列出进程本身超时、超限或停止未确认时保留原有失败类别与停止事实。列出内容在任何情况下都不写入 trace 或原始日志，trace 以 `cli_probe` 标明失败发生在 exec 之前。trace 只记录名称（`host_mcp_disabled`）与配置哈希 |

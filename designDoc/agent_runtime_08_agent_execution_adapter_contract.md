@@ -587,6 +587,7 @@ allow-all 服务。Provider 登录、宿主调用资格和业务资源授权分�
 #### 3.6.2 输入交付和输出约束
 
 Runtime 固定完整任务输入和实际发送的 Prompt 内容，Adapter 不在记录后私自追加任务语义。
+冻结的 Prompt Envelope 原样发送。CLI Adapter 可在其前加入一段由代码按本次 Attempt 实际准备结果生成的位置说明（工作目录、可写目录、材料与只读依赖目录、Runtime Python），不含任务语义、凭据或私有控制文件。Envelope 的 ref／hash 只标识冻结 Envelope，不代表整个 CLI 输入；每个 Attempt 记录实际发送的完整文本，供 Inspection 读取。
 模型可见任务材料与 Runtime 控制信息分开。允许模型探索一个目录，不等于已经把该目录全文作为
 冻结输入交付；实际读取内容按 Provider 可取得的事件记录。
 

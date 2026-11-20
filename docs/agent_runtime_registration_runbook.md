@@ -81,6 +81,7 @@ CLI 查询仍只读注册定义，但首次调用可能补齐环境；普通 eva
 | 当前已有的东西 | 下一步 |
 | --- | --- |
 | 只有“我需要一个新的 Reviewer”的想法 | 由该审核对象的负责人完成 Reviewer 定义与审核；注册工具不会替你编写职责、prompt 或 schema |
+| Skill 中的一项工作要交给 Runtime 独立执行，尚无 `prompt.md` | source owner 按[从 Skill 提取一项独立任务的执行 prompt](#skill-task-base)写出 source，再注册 |
 | 已批准的准确 Reviewer source，尚未注册 | [通过本地 CLI 注册并回读](#prepare-reviewer) |
 | 已有当前 Runtime 可执行的准确 Module release，想运行一份新材料 | 直接进入[首次或再次测试](#test-reviewer)，不重新编译或注册 |
 | 想在测试运行期间看到 Claude 进程与当前步骤 | 调用时开启[运行中状态](#watch-claude-run) |
@@ -834,6 +835,100 @@ workflow = Module.to_workflow(exported).export()
 已保存的定义保持其保存的工具与网络要求，不按版本标签或之后的预设重新推断。transport、模型、effort 与时限
 仍由每次调用或执行参数文件决定。完整的选择方法与随包样例见随包 Skill `agent-runtime-usage`；
 样例中的 `build_pattern_workflow` 是同一组合的可读实例。
+
+<a id="skill-task-base"></a>
+
+### 4.2 从 Skill 提取一项独立任务的执行 prompt / Build one task's execution prompt from a Skill
+
+本节写给 source owner 与 Skill 作者：Skill 中的一项工作需要交给 Runtime 独立执行时，怎样写出上面
+source 目录里的 `prompt.md`。注册只读取、校验并冻结 owner 交付的内容，不编写任务含义，也不批准领域
+任务；写好后仍按 §0.1 注册、用 Test Run 验证，不另设注册路径。
+
+1. **先确定一个角色和一项稳定任务。** 说明执行 Agent 是谁、处理什么对象、交付什么。一份
+   `prompt.md` 只承接这一项任务。它要保留这项任务的：
+   - 目的，实质结果与质量要求；
+   - 各项输入的用途；
+   - 边界；
+   - 会改变结果的判断与方法；
+   - 输出要求、完成条件和缺件处理。
+2. **使用固定的五章结构：** `1. Task Summary`、`2. Intended Outcomes`、`3. Boundaries`、
+   `4. Inputs and Completion`（`4.1 Inputs`、`4.2 Output`、`4.3 Completion Contract`）、`5. Method`。
+   - 这是一份完整的执行 prompt，不是供发现的 Skill，也不是一张删减规则清单。
+   - 结果确定性指交付内容中可核对的验收证据，不要求措辞、条数或固定 SOP 一致。
+   - Method 写会改变结果的判断，其余选择留给执行 Agent。
+3. **调用方的工作留在 prompt 之外。** 以下事情属于调用方或宿主 harness：选择并组装资源，选择
+   运行配置（预设、模型、时限），发起调用，绑定机器身份，处理和保存结果。
+   - 不把 Skill 的发现信息、调用方操作说明、Authoring Rules、审核或发布流程放进 prompt。
+   - 执行角色实际需要的工具用法与操作边界要保留，例如“只修改 edit_file”“把结果写入工作目录中的
+     指定文件”。不是机械删除所有操作类句子。
+4. **prompt、声明输入与输出约定合起来完整说明执行。** 执行 Agent 不能靠未声明的原始 `SKILL.md`
+   或历史聊天补齐指令。Output schema 只给出结构；语义质量与完成条件仍写在 Intended Outcomes 和
+   Completion Contract 中。
+5. **稳定指令、选定框架与本次材料分开。**
+   - `prompt.md` 是稳定的任务指令。
+   - 选定的专业框架提供知识，本次 Source 与必要的事实元数据是内容证据。两者都作为声明输入或
+     材料资源交付。
+   - 选哪个框架、哪份来源由业务 harness 决定；Runtime 不替业务选择。
+6. **每项要求走到一个去处。** 用一张简表逐项核对原 Skill 的要求，既不丢失含义或完成条件，也不
+   把同一段定义复制到多处。同一要求在结果、方法和验收中承担不同作用时可以分别出现。这张表是作者的
+   检查记录，不是新的追踪 schema。
+
+   | 去处 | 放什么 |
+   | --- | --- |
+   | `prompt.md` | 角色任务、实质结果与质量、边界、关键判断方法、输出含义、完成与缺件处理 |
+   | 调用方／harness | 资源选择与组装、运行配置、调用、机器身份、结果处理与保存 |
+   | 声明输入或材料资源 | 本次 Source 与事实元数据、选定的专业框架 |
+   | Output schema | 字段、类型与必填结构 |
+7. **位置由 Runtime 代码交付。** agent 调用时，Runtime 在冻结 prompt 前加一段
+   `## Runtime Invocation Locations`，给出本次实际的工作、可写、材料与依赖目录和 Runtime Python
+   （见 [ClaudeAdapter 与 Claude CLI 执行](agent_runtime_claude_native_tools.md)）。
+   - `prompt.md` 用相对布局或“本次提供的目录”指代它们，不写本机路径。
+   - 这段位置说明不是把 harness 的操作手册或选择逻辑复制进 prompt 的理由。
+
+**示例（通用、非业务）。** 设想一份“整理来源笔记”的 Skill。它既说明何时使用、调用方怎样挑选来源与
+分析框架、怎样调用和保存，也说明笔记应满足的要求。逐项分去处如下：
+
+| 原 Skill 中的内容 | 去处 |
+| --- | --- |
+| frontmatter `description`、何时使用本 Skill | 留在 Skill，不进 prompt |
+| “从资料库挑一份来源，按领域选框架，调用 Runtime，保存结果” | 调用方／harness |
+| “每条笔记脱离原文也能读懂；保留来源的数字、限定、日期与观点归属；正负面信息按同一相关性标准取舍；不加入处理者立场” | `prompt.md`：Intended Outcomes 与 Method |
+| “相关内容按完整事项归组，不按段落、图表或单个指标拆散” | `prompt.md`：Method |
+| “来源不完整或图片无法读取时，说明未读部分，不补写” | `prompt.md`：Boundaries 与 Completion Contract |
+| 领域分析框架正文 | 声明输入：选定的框架，由 harness 选择 |
+| 来源全文、日期、出处定位 | 声明输入：本次 Source 与事实元数据 |
+| “返回 entries，每条含 text 与 source_locator” | Output schema；字段含义与验收仍写在 prompt |
+| Authoring Rules、审核流程 | 留在 Skill 与审核方法，不进 prompt |
+
+由此得到的 `prompt.md` 骨架：
+
+```markdown
+## 1. Task Summary
+把本次提供的一份来源整理为忠于来源、可独立阅读的笔记条目，供阅读、检索和后续研究使用。
+
+## 2. Intended Outcomes
+1. 每条笔记脱离原文也能读懂，保留来源的数字、限定、日期与观点归属。
+2. 来源中相关的正面与负面信息按同一标准保留，不加入处理者自己的立场。
+
+## 3. Boundaries
+只处理本次来源；不添加来源之外的事实、因果或结论。领域框架只用于判断相关性，不是内容证据。
+
+## 4. Inputs and Completion
+### 4.1 Inputs
+- source：本次来源全文及日期、出处等事实元数据。
+- frameworks：本次选定的领域框架。
+### 4.2 Output
+按 output schema 返回 entries；每条的 source_locator 指向它所依据的来源位置。
+### 4.3 Completion Contract
+来源的每个相关事项都有对应条目，或已说明未覆盖的原因；部分无法读取的内容逐项写明，不补写。
+
+## 5. Method
+先通读来源，按完整事项归组，再对照框架判断哪些内容与本次用途相关……
+```
+
+最后换一份同类来源，对照这份 prompt 走读一遍。确认方法仍然适用、不依赖原 `SKILL.md` 或聊天后，按
+§0.1 用合适的预设注册为普通 Module（这个只返回结构化结果的例子是 `structured_output`），再用 Test Run
+验证真实输出。
 
 ## 5. 可选 Workflow assembly
 

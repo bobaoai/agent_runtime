@@ -306,6 +306,14 @@ def _result(**extra):
             "structured_output": {"value": "checked"}, **extra}
 
 
+def _sent_envelope(sent, locations):
+    """The frozen envelope inside an adapter's actual stdin: everything after the exact location prefix."""
+    from agent_runtime.invocation.invocation_local_resource_preparation import compose_invocation_prompt
+    prefix = compose_invocation_prompt(locations, "")
+    assert sent.startswith(prefix)
+    return sent[len(prefix):]
+
+
 def _init(tools=("Read", "Grep", "Bash")):
     return {"type": "system", "subtype": "init", "model": "claude-opus-5[1m]",
             "permissionMode": "dontAsk",
@@ -1128,9 +1136,18 @@ def test_claude_adapter_executes_each_agent_field_combination(tmp_path, row):
     assert len(calls) == 1
     trace = json.loads(cell.read_bytes(run.attempts[0].provider_trace_ref, run.attempts[0].provider_trace_sha256))
     assert (trace["executor_adapter_id"], trace["executor_adapter_revision"]) == ("claude_cli_adapter", "v4")
-    assert hashlib.sha256(trace["actual_prompt"].encode()).hexdigest() == trace["prompt_envelope_sha256"]
     assert trace["execution_profile_ref"] == run.variants[0].execution_profile_ref
     effective = trace["effective_configuration"]
+    # stdin = this Attempt's code-owned locations + the unchanged frozen envelope (whose hash it keeps).
+    envelope = cell.read_bytes(run.variants[0].prompt_envelope_ref, trace["prompt_envelope_sha256"]).decode()
+    assert trace["actual_prompt"] == calls[0]["prompt"]
+    assert _sent_envelope(trace["actual_prompt"], effective["invocation_locations"]) == envelope
+    assert effective["invocation_locations"] == {
+        "working_directory": str(calls[0]["cwd"]),
+        **({"writable_directories": [str(calls[0]["cwd"] / "scratch")]} if "edit" in tools else {}),
+        "materials_directory": str(calls[0]["cwd"] / "materials"),
+        **({"runtime_python": str(Path(sys.executable).absolute())} if shell else {}),
+        "temporary_directory_variables": ["TMPDIR", "TEMP", "TMP"]}
     assert effective["tools"] == expected and effective["permission_mode"] == "dontAsk"
     assert effective["write_directories"] == ([str(calls[0]["cwd"] / "scratch")] if "edit" in tools else [])
     assert effective["command_scope"] == ("native_read_only_plus_permits" if shell else "none")

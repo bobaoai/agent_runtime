@@ -50,6 +50,7 @@ from ..foundation.foundation_environment_setup import validate_mcp_connection_en
 from .invocation_provider_tool_execution import ProviderToolSessionBridge
 from .invocation_local_resource_preparation import (
     parse_local_resources, assert_local_materials_unchanged, LocalResourceError, stage_attempt_materials,
+    compose_invocation_prompt, invocation_locations,
 )
 from .invocation_local_command_execution import (
     LocalCommandSession, LOCAL_COMMAND_CLI_TOOL_NAME, provider_private_locations,
@@ -352,8 +353,15 @@ class ClaudeAdapter:
         Grep, Glob; edit: Edit, Write; shell: Bash) under --permission-mode
         dontAsk with the user's own settings loaded. A private draft runs in the
         Attempt work folder with scratch writable and materials denied to Edit;
-        an explicit project runs in the caller's project_directory. The complete prompt is frozen
-        before execution, including any Runtime resource description.
+        an explicit project runs in the caller's project_directory. The Prompt Envelope is frozen
+        before execution, including any Runtime resource description, and is sent unchanged.
+        An agent call's stdin is a short code-generated "Runtime Invocation Locations" section
+        (working and writable directories, the Attempt materials folder, these
+        read_only_dependencies and, with shell, the Runtime Python), a blank line, then
+        that envelope; a tool-free call sends the envelope alone. The trace's
+        actual_prompt keeps the exact stdin text, which Inspection returns; the envelope
+        ref and hash identify only the envelope. TMPDIR, TEMP, TMP and CLAUDE_CODE_TMPDIR
+        all name the call's private temporary folder in the CLI's environment only.
         read_only_dependencies are trusted existing paths, never task-supplied
         strings; temporary self-tests require these roots in their exact live binding.
         Shell-capable calls use the Python environment running Runtime: its bin
@@ -796,9 +804,11 @@ class ClaudeAdapter:
                 bins = [str(dep / "bin") for dep in self._dependencies if (dep / "bin").is_dir()]
                 python_bins = [str(python.parent)] if python is not None else []
                 host_path = [entry for entry in environment.get("PATH", "").split(os.pathsep) if entry]
+                # One per-call temporary folder for every convention: TMPDIR (POSIX tools,
+                # Python), TEMP/TMP (Windows native and .NET tools) and Claude's own variable.
                 environment.update(PATH=os.pathsep.join(dict.fromkeys([*python_bins, *bins, *host_path])),
-                    TMPDIR=str(cli_temporary), CLAUDE_CODE_TMPDIR=str(cli_temporary),
-                    PYTHONDONTWRITEBYTECODE="1", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+                    TMPDIR=str(cli_temporary), TEMP=str(cli_temporary), TMP=str(cli_temporary),
+                    CLAUDE_CODE_TMPDIR=str(cli_temporary), PYTHONDONTWRITEBYTECODE="1",
                     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
                 stage = "cli_preflight"
                 version = _run_cli_preflight([str(self._cli_path), "--version"], environment=environment,
@@ -809,7 +819,14 @@ class ClaudeAdapter:
                             "--strict-mcp-config", "--add-dir")
                 if any(flag not in help_text for flag in required) or (native_schema is not None and "--json-schema" not in help_text):
                     raise ValueError("configured Claude CLI lacks a required option")
-                prompt = prepared.prompt
+                write_directories = ([str(cwd / write_rule[2:].removesuffix("/**")) if write_rule != "./**" else str(cwd)]
+                                     if write_rule is not None else [])
+                # Agent calls get the code-owned locations of this Attempt ahead of the unchanged
+                # frozen envelope; tool-free calls send the envelope alone.
+                locations = None if profile.execution_mode == "tool_free" else invocation_locations(
+                    working_directory=cwd, writable_directories=write_directories, materials_directory=materials,
+                    read_only_dependencies=self._dependencies, runtime_python=python)
+                prompt = compose_invocation_prompt(locations, prepared.prompt)
                 recorded_environment = {key: ("<redacted>" if key in forwarded else value) for key, value in environment.items()}
                 allowed_index = argv.index("--allowedTools") + 1
                 allowed_rules = argv[allowed_index:argv.index("--settings")]
@@ -826,8 +843,8 @@ class ClaudeAdapter:
                     "allowed_rules": [rule for rule in allowed_rules if rule],
                     "permission_mode": "dontAsk",
                     "read_directories": [str(cwd), *settings.get("permissions", {}).get("additionalDirectories", [])],
-                    "write_directories": ([str(cwd / write_rule[2:].removesuffix("/**")) if write_rule != "./**" else str(cwd)]
-                                          if write_rule is not None else []),
+                    "write_directories": write_directories,
+                    "invocation_locations": locations,
                     "mcp_connections": [{"name": name, "config_sha256": hashlib.sha256(json.dumps(
                         entry["config"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
                         "environment_keys": list(entry["environment_keys"])} for name, entry in connections.items()],

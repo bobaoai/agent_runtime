@@ -503,7 +503,12 @@ failure class, Context event, and usage fields available from the provider. It
 loads the admitted Prompt Bundle bound by the Module Release and produces the
 exact request that Runtime sends to the selected external interface. The
 content-bearing input is committed in the Cell-local Prompt Envelope before
-invocation and sent unchanged. For a CLI, this is the task input and configuration
+invocation and sent unchanged. A CLI Adapter may place one code-generated section
+before that unchanged envelope, stating the locations it prepared for the Attempt
+(working, writable, material and dependency directories and the Runtime Python).
+That section carries no task semantics. The envelope ref and hash keep identifying
+only the frozen envelope, not the complete CLI input; the Attempt record keeps the
+complete text actually sent. For a CLI, this is the task input and configuration
 provided to that CLI; it is not a claim to capture its hidden system prompts,
 internal API requests or complete model context. Inspection shows the bytes
 Runtime actually sent and the public information it actually received.

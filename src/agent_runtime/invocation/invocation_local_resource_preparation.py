@@ -520,6 +520,58 @@ def stage_attempt_materials(*, request, host, profile, materials: Path, dependen
     return material_hashes, resources_body
 
 
+INVOCATION_LOCATIONS_HEADING = "## Runtime Invocation Locations"
+_TEMPORARY_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+
+
+def invocation_locations(*, working_directory, writable_directories=(), materials_directory=None,
+                         read_only_dependencies=(), runtime_python=None) -> dict:
+    """Return the locations one agent Attempt's adapter actually prepared, as plain JSON values.
+
+    Shared by the Claude and Codex workspace adapters after they prepare the
+    Attempt and before the CLI starts. Every value is passed in by the adapter
+    from what it created or resolved for this call: the CLI working directory,
+    the directories its configuration lets file tools write, the Attempt's
+    read-only materials folder (task_input, plus source when a frozen material
+    package exists), the selected read-only dependency roots and, for a
+    Shell-capable call, the Runtime Python executable that leads PATH. Empty
+    values are omitted. Temporary files are described by variable names only:
+    the per-call folder itself can hold private control files. The origin
+    material_root, the Attempt root and archive, CLI homes, connection
+    configuration and credentials are never accepted here. Pure; no IO.
+    """
+    values = {"working_directory": str(working_directory)}
+    if writable_directories:
+        values["writable_directories"] = [str(path) for path in writable_directories]
+    if materials_directory is not None:
+        values["materials_directory"] = str(materials_directory)
+    if read_only_dependencies:
+        values["read_only_dependencies"] = [str(path) for path in read_only_dependencies]
+    if runtime_python is not None:
+        values["runtime_python"] = str(runtime_python)
+    values["temporary_directory_variables"] = list(_TEMPORARY_VARIABLES)
+    return values
+
+
+def compose_invocation_prompt(locations: dict | None, envelope: str) -> str:
+    """Return the exact CLI stdin: the location section, a blank line, then the unchanged envelope.
+
+    locations None (a tool-free call) returns the envelope itself. The envelope
+    text is never altered or reordered, so a prompt_only_json constraint stays
+    last; its ref and hash keep identifying the frozen envelope only, not this
+    composed text. Keys are rendered sorted, so the same values always give the
+    same text and a recorded locations dictionary reproduces the stdin exactly.
+    Adapters record the returned text as the Attempt trace's actual_prompt, which
+    Inspection reads back. Pure; no IO.
+    """
+    if locations is None:
+        return envelope
+    return (INVOCATION_LOCATIONS_HEADING + "\n\n"
+            "Runtime prepared these exact locations for this call. The materials directory is read-only and "
+            "holds task_input and, when the task lists frozen source files, their source folder.\n\n"
+            + json.dumps(locations, ensure_ascii=False, indent=2, sort_keys=True) + "\n\n" + envelope)
+
+
 def describe_local_resources(*, profile, body: bytes | None) -> str:
     """Render the Claude or Codex workspace layout for exact request rebuilding.
 
@@ -617,4 +669,5 @@ __all__ = ["LOCAL_RESOURCES_SCHEMA_REF", "LOCAL_RESOURCES_SCHEMA_SHA256", "LOCAL
            "LOCAL_RESOURCES_LOGICAL_NAME", "capture_local_resources", "parse_local_resources",
            "prepare_material_files", "write_local_resources",
            "validate_local_resources", "materialize_local_resources", "assert_local_materials_unchanged",
-           "describe_local_resources", "stage_attempt_materials", "LocalResourceError"]
+           "describe_local_resources", "stage_attempt_materials", "LocalResourceError",
+           "INVOCATION_LOCATIONS_HEADING", "invocation_locations", "compose_invocation_prompt"]

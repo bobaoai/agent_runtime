@@ -76,6 +76,7 @@ from .invocation_process_execution import (
 from .invocation_process_execution import _runtime_python_executable, _runtime_python_read_roots
 from .invocation_local_resource_preparation import (
     LocalResourceError, assert_local_materials_unchanged, parse_local_resources, stage_attempt_materials,
+    compose_invocation_prompt, invocation_locations,
 )
 from .invocation_local_command_execution import (
     LocalCommandSession, LOCAL_COMMAND_SERVER_NAME, LOCAL_COMMAND_TOOL_NAME, _SYSTEM_READ_ROOTS,
@@ -1240,6 +1241,7 @@ class _CodexCliExecutorBase:
                 argv = build_workspace_command(profile=profile, main_folder=cwd, codex_bin=executable,
                     permission_profile=permission, local_commands=local_commands, schema_path=schema_path,
                     mcp_connections=connections, codex_execution_mode=self._codex_execution_mode)
+                python = None
                 if shell_tool:
                     python = _runtime_python_executable()
                     bins = [str(dep / "bin") for dep in self._dependencies if (dep / "bin").is_dir()]
@@ -1249,11 +1251,19 @@ class _CodexCliExecutorBase:
                             *_developer_tool_bins(invocation_deadline(host, request)), *host_path])),
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
                 if temporary is not None:
-                    environment["TMPDIR"] = str(temporary)
+                    # One per-call folder for POSIX/Python (TMPDIR) and Windows native tools (TEMP, TMP).
+                    environment.update(TMPDIR=str(temporary), TEMP=str(temporary), TMP=str(temporary))
                 trace.update(main_folder=str(cwd), codex_permission_profile=permission,
                              material_sha256=material_hashes)
+                # Code-owned locations of this Attempt ahead of the unchanged frozen envelope.
+                locations = invocation_locations(
+                    working_directory=cwd, writable_directories=write_folders, materials_directory=materials,
+                    read_only_dependencies=self._dependencies, runtime_python=python)
+                prompt = compose_invocation_prompt(locations, prepared.prompt)
+            else:
+                locations = None
             trace.update(argv=redact_codex_argv(list(argv)), cwd=str(cwd),
-                         prompt_envelope_sha256=request.prompt_envelope_sha256,
+                         prompt_envelope_sha256=request.prompt_envelope_sha256, actual_prompt=prompt,
                          environment_keys=sorted(environment))
             trace["effective_configuration"] = {
                 "codex_execution_mode": self._codex_execution_mode,
@@ -1263,6 +1273,7 @@ class _CodexCliExecutorBase:
                 "read_directories": [str(path) for path in ((materials,) if materials is not None else ())
                                      + self._dependencies],
                 "write_directories": [str(Path(folder)) for folder in write_folders],
+                "invocation_locations": locations,
                 "mcp_connections": [{"name": name, "config_sha256": _canonical_sha256(entry["config"]),
                                      "environment_keys": list(entry["environment_keys"])}
                                     for name, entry in connections.items()],
@@ -1455,7 +1466,8 @@ class CodexCliModuleExecutor(_CodexCliExecutorBase):
     """Execute an isolated tool-free Module with the host's own Codex login.
 
     v5 adds no task tools and passes no MCP server. v3/v4 releases are
-    readable historical definitions, not executable aliases.
+    readable historical definitions, not executable aliases. Its stdin is the
+    Prompt Envelope alone, recorded as the trace's actual_prompt.
     """
 
     executor_adapter_id = "codex_cli_agent_executor"
@@ -1474,6 +1486,14 @@ class CodexCliAgentWorkspaceModuleExecutor(_CodexCliExecutorBase):
     Declared MCP connections are the only MCP servers passed; the command proxy
     is added only when local commands are explicitly selected. Historical v2/v3/v4
     Profiles stay readable and are refused by binding.
+
+    The Prompt Envelope is sent unchanged after a short code-generated "Runtime
+    Invocation Locations" section: working and writable directories, the Attempt
+    materials folder, the selected read-only dependencies and, with shell, the
+    Runtime Python. The trace's actual_prompt keeps that exact stdin, which
+    Inspection returns; the envelope ref and hash identify only the envelope.
+    TMPDIR, TEMP and TMP all name the Attempt's temporary folder in the CLI's
+    environment only.
     """
 
     executor_adapter_id = "codex_cli_agent_workspace_executor"
