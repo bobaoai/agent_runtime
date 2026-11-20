@@ -300,13 +300,13 @@ agent Module 可以选择 `codex_cli` 执行：本次调用、Workflow 或 works
 
 <a id="codex-mcp-unattended-tools"></a>
 
-**Codex 无人值守调用 MCP 工具。** Runtime 以 `approval_policy="never"` 运行 Codex，因此即使连接已登录，
-需要审批的 MCP 工具调用仍会被拒绝。
+**Codex 无人值守调用 MCP 工具。** Runtime 以 `approval_policy="never"` 运行 Codex，无法交互式确认。
+因此即使连接已登录，仍需本地确认的 MCP 工具调用也会被拒绝。
 
-在宿主为这个连接写的配置（`root/.runtime/config.json` 的 `mcp_servers.codex_cli.<name>.config`）中，做两件事：
+宿主为这个连接写的配置在 `root/.runtime/config.json` 的 `mcp_servers.codex_cli.<name>.config`。其中两项作用不同：
 
-- 用 `enabled_tools` 列出任务要用、且该账号已获授权的工具；
-- 对这些工具设 `default_tools_approval_mode: "approve"`。
+- `enabled_tools`（可选）把该连接的工具限定为任务选定、且账号已获授权的那些。它只决定工具范围，不是审批开关。
+- `default_tools_approval_mode: "approve"` 用于仍需本地确认的工具。
 
 ```json
 {"mcp_servers": {"codex_cli": {"example_data": {
@@ -317,13 +317,13 @@ agent Module 可以选择 `codex_cli` 执行：本次调用、Workflow 或 works
 ```
 
 登录或 OAuth 仍在 Codex 中完成（例如 `codex mcp login <name>`）。凭据只用环境变量名引用；Runtime 不读取凭据，
-也不扩大服务端权限。只列出本次需要的工具：`approve` 只免去 Codex 本地的逐次确认，不授予账号本来没有的
-权限。Claude 的 MCP 工具由 Runtime 以 `mcp__<name>` 允许规则传入，不需要这一项。
+也不扩大服务端权限。`approve` 只免去 Codex 本地的逐次确认，不授予账号本来没有的权限。Claude 的 MCP 工具
+由 Runtime 以 `mcp__<name>` 允许规则传入，不需要这一项。
 
-**Claude 的命令许可要覆盖任务实际运行的命令。** 任务指令要求 Claude 运行某个检查命令时，调用方的
-`command_permits`（`--command-permit`）必须按 Claude Bash 规则覆盖这条命令的实际写法，例如任务要求
-`python -m pytest -q` 时，用 `"python -m pytest:*"`。未覆盖的命令在 `dontAsk` 下被拒绝，并记入
-`permission_denials`。
+**Claude 的命令许可要覆盖需要额外批准的检查命令。** Claude 自带的只读命令无需许可即可运行。任务指令要求
+运行的其他检查命令需要额外批准：调用方的 `command_permits`（`--command-permit`）必须按 Claude Bash 规则覆盖
+这条命令的实际写法。例如任务要求 `python -m pytest -q` 时，用 `"python -m pytest:*"`。这类命令未被许可或用户
+允许规则覆盖时，在 `dontAsk` 下被拒绝，并记入 `permission_denials`。
 
 需要本人宿主权限执行的 `code_change` 调用，可以在本次 API 调用中显式传入
 `codex_execution_mode="host"`，或使用 CLI 的 `--codex-execution-mode host`。该模式只接受
