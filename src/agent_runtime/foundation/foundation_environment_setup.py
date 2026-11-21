@@ -173,8 +173,12 @@ def load_runtime_config(root: Path) -> dict[str, object]:
         objects, not implicit connections from this configuration.
     """
     root = Path(root).resolve()
+    return _parse_runtime_config(root, _read(_target(root, ".runtime", "config.json")))
+
+
+def _parse_runtime_config(root: Path, body: bytes | None) -> dict[str, object]:
+    """The load_runtime_config result for these config bytes (None: no file) under a resolved root."""
     default_workspaces = root / ".runtime" / "attempt_workspaces"
-    body = _read(_target(root, ".runtime", "config.json"))
     if body is None:
         return {"provider_cli_paths": {}, "read_only_dependencies": (),
                 "attempt_workspace_root": default_workspaces, "mcp_servers": {}, "release_stores": {}}
