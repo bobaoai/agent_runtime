@@ -103,7 +103,8 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   事先冻结的清单与只读依赖用 `write_local_resources` 写出的 `--resources` 文件；`explicit_project_read_write`
   用 `--project-directory`（调用者的 checkout、worktree 或输出目录）；Claude 需要运行命令时用可重复的
   `--command-permit`（如 `"python -m pytest:*"`）。Claude 自带只读命令无需许可；任务要求运行、需要额外批准的检查命令，
-  许可须覆盖其实际写法。宿主选好的 MCP 连接写在 `root/.runtime/config.json`。Codex 无法交互式确认，所以仍需本地确认的工具
+  许可须覆盖其实际写法。宿主选好的 MCP 连接写在 `root/.runtime/config.json`（用 `agent-runtime-setup --mcp <name>` 写入）。
+  Codex 无法交互式确认，所以仍需本地确认的工具
   在该连接中设 `default_tools_approval_mode: "approve"`；`enabled_tools`（可选）只限定选定的工具，不是审批开关
   （见 `agent_runtime_claude_native_tools.md` 的 `codex-mcp-unattended-tools`）。
 - 宿主已安装且可用的 Provider CLI，以及当前入口所需的登录条件。Windows 只启动原生 `claude.exe`、`codex.exe`；
@@ -126,7 +127,8 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
 
 准确支持范围、参数和错误来自当前安装的 CLI 与随包文档，见 §5.1。root 在每种定义来源都必填，只定位
 setup、注册定义和参数文件，不向模型开放整个项目，也不授权访问生产数据。Provider 登录仍由宿主维护；缺失时报告，
-不自行开启登录、搜索其他账号或修改环境配置。
+不自行开启登录、搜索其他账号或修改环境配置。程序位置或登录状态不明时，`agent-runtime-setup --root <root> --provider <cli>`
+给出所选程序与登录状态；本人完成登录后再运行。
 
 ### 4.2 Output
 

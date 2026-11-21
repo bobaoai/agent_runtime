@@ -72,6 +72,63 @@ setup 不扫描项目或注册历史，不安装软件、连接 PG 或登录 Pro
 CLI 查询仍只读注册定义，但首次调用可能补齐环境；普通 evaluation 的 `persistence=not_requested`
 指本次执行事实不写持久存储，与环境 setup 文件的必要写入分开。
 
+<a id="project-setup"></a>
+
+### 准备项目：agent-runtime-setup
+
+新项目或需要补齐 CLI／MCP 配置时，运行一条命令（参数表见
+[Setup CLI](agent_runtime_reviewer_api.md#setup-cli)）：
+
+```powershell
+agent-runtime-setup --root "C:\work\my_project" --provider both
+agent-runtime-setup --root "C:\work\my_project" --provider codex --mcp my_data
+agent-runtime-setup --root "C:\work\my_project" --provider both --mcp my_data --mcp-config "C:\work\host\.runtime\config.json"
+```
+
+它依次做以下几件事，可重复运行；已就绪时不写任何文件：
+
+1. 调用上面的 `setup_runtime` 安装三份 Skill（本地修改的同名 Skill 仍按原规则报告冲突并停止）。
+2. 为每个所选 CLI 选定原生程序：`--claude-path`／`--codex-path` 优先；其次是 `provider_cli_paths` 已有值，
+   无法启动时保留原值并列入 `missing`，不静默替换；再次是 PATH 上的原生 `claude.exe`／`codex.exe`；最后只在 PATH 中 npm 启动器
+   （`claude.cmd`、`codex.cmd`）旁的安装包固定位置查找，例如
+   `node_modules\@anthropic-ai\claude-code\bin\claude.exe`。不扫描磁盘，也不安装软件。程序先用 `--version` 确认能启动，
+   再写入配置。
+3. 运行 CLI 自己的登录状态查询（Claude `auth status --json`，只保留是否登录与登录方式；Codex `login status`，只看退出码）。
+   这些查询都很短，也不会启动登录。
+4. 只处理 `--mcp` 选中的连接；未选中的项目连接与 CLI 中的其他服务器既不读取也不改动。来源规则：
+   - 给了 `--mcp-config FILE` 时只用这个文件。它可以是已有 Runtime 配置，此时复制其中的
+     `mcp_servers.<transport>.<name>`，保留原有的工具范围、`default_tools_approval_mode` 与 `environment_keys`。
+     它也可以是 Claude 的 `mcpServers` 文件，此时只用于 `claude_cli`。文件中没有所选名称时报告缺项，不改用其他来源。
+   - 未给文件时，Codex 读取 `codex mcp get <name> --json`。项目中已有同名连接时，刷新连接地址，保留项目已选的
+     `enabled`、`enabled_tools`、`disabled_tools` 与 `default_tools_approval_mode`。Claude 没有可读的 JSON 列表，已有项目连接
+     保持不变；没有时报告需要 `--mcp-config`。
+   - 凭据只能以环境变量名引用：Claude 的 `env`／`headers` 值须为 `${VAR}` 形式，Codex 用 `env_vars`、`bearer_token_env_var`、
+     `env_http_headers`。字面值 `env`／`http_headers`、headers helper、`oauth` 或未知字段等无法这样表达的设置会使该连接被
+     拒绝（`refused`），原有项目连接保留不变。报告只写字段名，不写值。处理方式是由连接 owner 提供这样表达的 Runtime 配置
+     （经 `--mcp-config`），或把原生连接改为环境变量引用；操作 Agent 不手抄地址或凭据。
+5. 只改写 `.runtime/config.json` 中的 `provider_cli_paths` 和所选 `mcp_servers` 条目，其余字段（包括相对路径）原样保留。
+
+stdout 是一份 JSON 报告，各字段含义如下：
+
+- `providers`：每个 CLI 的 `program`、`source`、`started`、`version` 与 `login`。
+- `mcp_servers`：每个所选连接的 `action`，取值为 `imported`、`unchanged`、`kept`、`refused` 或 `missing`。Codex 连接另有
+  `approval`；连接被关闭时还有 `disabled`。
+- `missing`：需要人或 owner 处理的缺项。
+- `next_steps`：下一步命令。
+- `changed_paths`：本次实际写入的文件。setup 中途失败时，它仍列出已经写入的文件，不回滚。
+
+退出码 `0` 表示没有缺项；`1` 表示有缺项或 setup 失败；`2` 表示参数错误。
+
+**准备不等于验证。** 找到程序、显示已登录或写入连接，都不证明模型调用或 MCP 取数可用。分工如下：
+
+- **人：** 在原生 CLI 中完成 Provider 登录（`claude auth login`、`codex login`），以及 MCP 的登录、同意或授权
+  （`claude mcp login <name>`、`codex mcp login <name>`）。setup 不启动这些操作。
+- **Codex 工具审批：** 仍需本地确认的工具是否设 `default_tools_approval_mode: "approve"`，由 owner 决定。可以写在 Codex
+  原生配置或项目连接中（见[无人值守调用 MCP 工具](agent_runtime_claude_native_tools.md#codex-mcp-unattended-tools)）。
+  setup 从不添加这一项；项目连接未设置时只作提示，不算缺项。
+- **Agent：** 在人完成上述步骤后，运行报告中的样例命令做一次真实调用（`structured_output`，Codex 另给模型与 effort）。
+  然后用 `agent-runtime-test-run` 运行项目自己的任务；声明 MCP 连接的任务才是取数是否可用的验证。
+
 <a id="new-reviewer"></a>
 
 ## 0. 注册新的 Reviewer 并在宿主测试 / Register a new reviewer and test it

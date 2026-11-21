@@ -257,6 +257,7 @@ committed, resolved, returned, or registered as a candidate.
 | Product or service identity, resource permissions, authorization decisions and grants | The applicable service/resource authority; [Product Authorization](the_product_authorization.md) for its own domain | Carries the references required for Runtime-initiated protected operations; does not read policy bodies or re-authorize native MCP calls |
 | Runtime Module and Workflow execution, lineage, context, evaluation mechanics, recovery, and telemetry | Agent Runtime | Owns its execution lifecycle and records; does not take over an external executor's internal workflow |
 | Provider, model, execution mode, selected files, writable directories, MCP connections and Gateway/database routes | Host-provided resource scope, Execution Profile and Agent Execution Adapter | Runtime fixes and translates the requested configuration; the selected Provider, host and services execute their own access controls |
+| Provider login, MCP sign-in or consent, and tool or backend permission | The human user in the native CLI, and the owning service | Runtime setup records selected program and connection locators and reports status or gaps; it never starts a login, copies credentials or grants a permission, and preparation is not execution verification |
 | Stable Project Workflow identity plus Operation, Artifact, Design Contract, dependency, readiness, freshness, and provenance graph | [Artifact Graph](the_artifact_graph.md) and the owning domain | Runtime consumes exact registered identities and emits typed execution evidence; it does not own the project index, create an accepted `artifact_instance`, or grant product-level consumability |
 | Physical placement, residency, retention, backup, export, and destruction | [Data Governance](the_data_governance.md) | Uses registered storage bindings and preserves isolation |
 | Build, package, release admission, deployment, rollback, and retirement evidence | [Software Delivery](the_software_delivery.md) | Exposes versioned Runtime release units and conformance evidence |
@@ -362,7 +363,10 @@ flowchart LR
 Runtime imports no domain package, host catalog, product route table, or Skill
 projection during production execution. The host installs compatible Runtime,
 provider, durability, and domain-plugin releases explicitly. Discovery alone
-grants no execution authority.
+grants no execution authority. The packaged setup command prepares one project
+root: it installs the operator Skills and records the selected native CLI
+programs and MCP connections in that root's host configuration
+([Design 05](agent_runtime_05_delivery_roadmap.md) §7).
 
 A code-owned Runtime architecture registration separately registers logical
 responsibilities, physical source directories, and concrete implementation

@@ -102,7 +102,10 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
   python -c "from importlib.resources import files; print(files('agent_runtime') / 'README.md')"
   ```
 
-- 所选 CLI（原生 `claude.exe` 或 `codex.exe`）已安装并由宿主登录。Windows 上 Claude 的 Bash 需要 Git for Windows；
+- 所选 CLI（原生 `claude.exe` 或 `codex.exe`）已安装并由宿主登录。项目尚未准备、或缺程序位置与 MCP 连接时，运行
+  `agent-runtime-setup --root <root> --provider claude|codex|both [--mcp <name>] [--mcp-config FILE]`，按报告的
+  `missing` 与 `next_steps` 处理：登录与 MCP 授权由本人在原生 CLI 中完成，本 Skill 只在其后运行报告给出的验证命令
+  （规则见随包 runbook 的 `project-setup`）。Windows 上 Claude 的 Bash 需要 Git for Windows；
   必要时宿主在本进程设置 `CLAUDE_CODE_GIT_BASH_PATH`。Codex 需要调用者明确的模型与 effort。
 - 按类别需要的本次资源：`file_review` 的材料文件夹与要交给模型的文件（sha256 由代码计算）；`code_change` 的项目目录和
   要允许的检查命令；`mcp_data` 的输出目录，以及宿主已有 MCP 服务器在所选 CLI 中的原生连接配置（命令或 URL、凭据所在
@@ -240,13 +243,15 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
    `--all-materials`）提供材料，hash 由代码计算；`code_change` 与 `mcp_data` 用 `--project-directory`；
    Claude 需要运行命令时用可重复的 `--command-permit`，Codex 省略；Codex 增加 `--model` 与 `--effort`。
    长期选择写入 `root/.runtime/execution_parameters/workspace.json` 或 `workflows/<workflow_id>.json`。
-3. `mcp_data` 使用宿主已有服务（例如团队已在用的数据 MCP）时，把该服务在所选 CLI 中的原生连接写入
-   `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>`，凭据只用环境变量名引用（Claude 用
+3. `mcp_data` 使用宿主已有服务（例如团队已在用的数据 MCP）时，用 `agent-runtime-setup --mcp <name>`（Claude 或已有
+   Runtime 配置另给 `--mcp-config FILE`）把连接写入 `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>`，
+   不手写或手抄连接 JSON。被报告为 `refused` 的连接交给 owner 处理。凭据只用环境变量名引用（Claude 用
    `env`/`headers` 中的 `${VAR}` 并列入 `environment_keys`；Codex 用 `env_vars`、`bearer_token_env_var` 或
    `env_http_headers`），Module 使用 `module_requirements_preset("mcp_data", mcp_connections=("<name>",))`。Runtime
    只传递声明的连接，不读取凭据值、不代管登录；在 CLI 账号层面托管、无法写成连接配置的连接器不经此路径传递。
    Codex 以 `approval_policy="never"` 运行，无法交互式确认。`enabled_tools`（可选）只限定连接中任务选定且已授权的工具，
-   不是审批开关；仍需本地确认的工具要在该连接的 `config` 中设 `default_tools_approval_mode: "approve"`。示例见
+   不是审批开关；仍需本地确认的工具要由 owner 在该连接的 `config` 或 Codex 原生配置中设
+   `default_tools_approval_mode: "approve"`，setup 不代设。示例见
    `agent_runtime/docs/agent_runtime_claude_native_tools.md`（anchor `codex-mcp-unattended-tools`）。
 4. 读取结果：`agent-runtime-inspect --test-run-record <记录文件> --view summary`（`output`、`log`、`files` 视图分别给出
    输出、执行日志与 Attempt 文件）。先确认 `executed_matches_selection`，再看 `outcome`（技术完成）、`output`（任务结论）

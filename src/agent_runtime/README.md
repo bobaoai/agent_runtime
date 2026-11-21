@@ -111,7 +111,7 @@ Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Code
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev16`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev17`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -141,20 +141,30 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev16-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev17-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev16-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev17-py3-none-any.whl
 ```
 
-两种安装方式都包含三份 Runtime Skills。安装完成后，继续按下方步骤在业务项目中调用
-`setup_runtime` 安装 Skills；仅安装 wheel 不会自动把 Skills 写入项目目录。
+安装后，用一条命令准备要使用 Runtime 的业务项目（`--provider` 取 `claude`、`codex` 或 `both`）：
+
+```powershell
+agent-runtime-setup --root "C:\work\my_project" --provider both
+```
+
+它在项目中安装三份 Runtime Skills，并找到所选 CLI 的原生程序：依次查看已有配置、PATH 上的原生程序，
+最后查看 npm 安装包里的固定位置，然后把程序位置写入 `.runtime\config.json`。它还会读取 CLI 自己的版本与
+登录状态，最后打印一份 JSON 报告，列出已准备的内容、还缺什么和下一步命令。它不会登录、不调用模型，也不批准任何
+工具权限。报告中缺少的 Provider 登录或 MCP 登录／授权由本人在原生 CLI 中完成，之后再运行报告给出的
+验证命令（详见[项目 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup)）。
+程序化宿主仍可直接调用 `from agent_runtime import setup_runtime` 只安装 Skills。仅安装 wheel 不会自动修改项目目录。
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev16`）和命令：
+安装后核对实际版本（本说明对应 `0.2.0.dev17`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -162,7 +172,7 @@ agent-runtime-test-run --help
 ```
 
 Windows 上只启动原生 `claude.exe`、`codex.exe`（PATH 查找也只找原生程序）；`.cmd`、`.bat`、`.ps1` 启动器
-不会被启动，必要时用 `--cli-path` 或 `provider_cli_paths` 指向原生程序。Claude 的 Bash 工具需要
+不会被启动；`agent-runtime-setup` 会找到 npm 安装包中的原生程序并写入 `provider_cli_paths`，也可用 `--cli-path` 指定。Claude 的 Bash 工具需要
 Git for Windows，必要时由宿主设置 `CLAUDE_CODE_GIT_BASH_PATH`。
 从一个已审 Reviewer source 到查看结果的最小路径（只需选择 source 文件夹、版本、输入和输出文件位置）：
 
@@ -205,16 +215,18 @@ $Python = "$ProjectRoot\.venv\Scripts\python.exe"
 
 后续命令直接使用这个解释器，无需激活虚拟环境。
 
-**2. 安装 Runtime 包，再安装随包 Skills。** 在同一个 PowerShell 会话中执行，每条命令成功后再继续：
+**2. 安装 Runtime 包，再准备项目。** 在同一个 PowerShell 会话中执行，每条命令成功后再继续；`--provider`
+按实际使用的 CLI 取 `claude`、`codex` 或 `both`：
 
 ```powershell
 & $Python -m pip install "$RuntimeRepo"
-& $Python -c "from pathlib import Path; import sys; from agent_runtime import setup_runtime; root = Path(sys.argv[1]).resolve(); changed = setup_runtime(root); print('Runtime Skills ready:', root); print('Changed paths:', len(changed))" "$ProjectRoot"
+$RuntimeSetup = Join-Path (Split-Path -Parent $Python) "agent-runtime-setup.exe"
+& $RuntimeSetup --root "$ProjectRoot" --provider both
 ```
 
 Runtime 对外提供 Python API 和 CLI，三份随包 Skills 指导 Agent 使用这些入口；当前不对外提供
 Runtime MCP 服务。单独 `git clone` 或 `pip install` 不会把 Skills 安装到业务项目；
-上面的 `setup_runtime` 调用才会完成项目准备。
+上面的 `agent-runtime-setup` 才会完成项目准备。
 它在 `$ProjectRoot` 下创建 `.runtime/setup.json`，并向两个原生 Skill 目录安装相同的三份随包内容：
 
 | Skill | 作用 | 安装位置（相对于项目目录） |
@@ -223,41 +235,29 @@ Runtime MCP 服务。单独 `git clone` 或 `pip install` 不会把 Skills 安�
 | `agent-runtime-registration` | 注册已批准的 Module／Workflow 定义并准确回读 | `.agents/skills/agent-runtime-registration/SKILL.md` 与 `.claude/skills/agent-runtime-registration/SKILL.md` |
 | `agent-runtime-test-run` | 运行已注册任务，查看结果、执行日志与留档 | `.agents/skills/agent-runtime-test-run/SKILL.md` 与 `.claude/skills/agent-runtime-test-run/SKILL.md` |
 
-安装包和 Skills 不需要先登录 Claude／Codex，也不会调用模型。其他共享服务的 Skills（如
+同一命令还把找到的原生 `claude.exe`／`codex.exe` 写入 `.runtime\config.json` 的 `provider_cli_paths`，并报告
+CLI 版本与登录状态；配置中的其他内容保持不变。找不到程序时用 `--claude-path`／`--codex-path` 指定原生程序；
+已配置但无法启动的程序只被报告，不被静默替换。准备 Skills 不需要先登录 Claude／Codex，setup 也不调用模型。
+退出码 `0` 表示没有缺项，`1` 表示报告的 `missing` 中还有需要处理的项（例如尚未登录）。其他共享服务的 Skills（如
 `credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这三份 Runtime Skills。
 
 如需运行随包的 `mcp_data` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
 安装样例数据服务所需的 MCP Python 库。任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
 这与把 Runtime 自身作为 MCP 服务提供给外部 Agent 是两回事。
 
-**3. 验证安装。** 核对实际版本、CLI 入口，以及六份已安装 Skill 是否与当前包完全一致：
+**3. 验证安装。** 核对实际版本，再运行一次同样的 setup：
 
 ```powershell
 & $Python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
-$RuntimeCli = Join-Path (Split-Path -Parent $Python) "agent-runtime-test-run.exe"
-& $RuntimeCli --help
-@'
-import sys
-from pathlib import Path
-from importlib.resources import files
-
-root = Path(sys.argv[1]).resolve()
-names = ("agent-runtime-usage", "agent-runtime-registration", "agent-runtime-test-run")
-for host in (".agents", ".claude"):
-    for name in names:
-        target = root / host / "skills" / name / "SKILL.md"
-        expected = files("agent_runtime").joinpath("skills", name, "SKILL.md").read_bytes()
-        if target.read_bytes() != expected:
-            raise SystemExit(f"Skill content mismatch: {target}")
-        print(f"OK: {target}")
-'@ | & $Python - "$ProjectRoot"
+& $RuntimeSetup --root "$ProjectRoot" --provider both
 ```
 
-六行 `OK` 表示两套 Skill 目录都已安装到位。随后在这个项目中使用 `agent-runtime-usage`，
+第二次报告中 `changed_paths` 为空，表示六份 Skill 与当前包一致、配置无需再改；`status` 为 `prepared` 表示没有缺项。
+有缺项时按 `missing` 与 `next_steps` 处理：登录由本人在 CLI 中完成，然后运行报告给出的样例命令做一次真实调用验证。
+随后在这个项目中使用 `agent-runtime-usage`，
 例如让 Agent「按 Runtime 的四种常用模式，推荐适合我的文件审核任务的 preset，并指出对应样例」。
-真正运行模型前，再准备所选 CLI 的程序与登录，并按[可运行样例](#runnable-examples)验证需要的模式。
 
-更新 Runtime 后，在同一 Python 环境重新安装包，并对各项目重新调用 `setup_runtime` 即可更新受管理的
+更新 Runtime 后，在同一 Python 环境重新安装包，并对各项目重新运行 `agent-runtime-setup` 即可更新受管理的
 Skills；内容已一致时不会重复写入。如果同名 Skill 已被本地修改，setup 会报告具体路径，先处理该处差异，
 不要直接覆盖。更多行为见[轻量运行前 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup)。
 
@@ -386,7 +386,8 @@ check 也能读取 UTF-16 或带 BOM 的 UTF-8）。
 `mcp_data` 需要 `[cli_tools]`（`mcp` 包）。Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
 Temp 或被应用包重定向的 AppData 下；Windows 路径默认限 260 字符，根目录宜短。样例不需要生产凭据或数据。
 
-要换成宿主已有的 MCP 服务（例如团队已在用的数据 MCP），把该服务在所选 CLI 中的原生连接配置写入自己 root 的
+要换成宿主已有的 MCP 服务（例如团队已在用的数据 MCP），用 `agent-runtime-setup --mcp <name>` 选择这个连接：
+Codex 读取 `codex mcp get <name> --json`；Claude 或已有的 Runtime 配置用 `--mcp-config FILE` 作为来源。连接写入自己 root 的
 `mcp_servers.<transport>.<name>`，凭据只用环境变量名引用（Claude 的 `env`／`headers` 中写 `${VAR}` 并列入
 `environment_keys`；Codex 用 `env_vars`、`bearer_token_env_var` 或 `env_http_headers`），Module 使用
 `module_requirements_preset("mcp_data", mcp_connections=("<name>",))`。Runtime 只把声明的连接交给 CLI，不读取凭据值、
@@ -523,6 +524,7 @@ Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开�
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 刚 clone 仓库，安装 Runtime 与配套 Skills | [Clone 后安装 Runtime 和 Skills](#clone-and-install-skills)：选定项目与 Python 环境，安装包、setup、验证三份 Skills |
+| 准备新项目或补齐 CLI／MCP 配置 | `agent-runtime-setup --root DIR --provider claude\|codex\|both`，见[项目 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup) |
 | 在指定 root 使用 Runtime 工具 | [轻量运行前 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup)；现有命令自动完成，无需另装 Skill |
 | 注册新的 Reviewer / register a new reviewer | [准备资料与注册](docs/agent_runtime_registration_runbook.md#new-reviewer) |
 | 升级已有环境，继续使用旧 Reviewer | [升级与一次性采用](docs/agent_runtime_registration_runbook.md#upgrade-existing-reviewer)：安装包、登记新定义、回读并验证 |
@@ -1187,7 +1189,8 @@ command list, and the list does not define a business verdict or domain grant.
 The original CLI observations remain available alongside parent-process facts;
 only uniquely proven correlations become one unified call.
 
-Optional `root/.runtime/config.json` stores executable and read-only dependency
+Optional `root/.runtime/config.json` (written for the selected fields by
+`agent-runtime-setup`, or by the host) stores executable and read-only dependency
 locators, the Attempt folder root (`attempt_workspace_root`), the host's
 selectable MCP connections (`mcp_servers`) and named PostgreSQL release stores
 (`release_stores`: `{"name": {"database_url_env": VAR, "schema": SCHEMA}}`, the

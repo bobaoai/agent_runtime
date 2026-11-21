@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0.dev17
+
+- Add the `agent-runtime-setup --root DIR --provider claude|codex|both [--claude-path EXE] [--codex-path EXE] [--mcp NAME ...] [--mcp-config FILE]` console entry. It prepares a project in one command.
+  - It installs the operator Skills through the unchanged `setup_runtime`.
+  - It records the native CLI program in `provider_cli_paths`. Precedence: explicit path, then the configured program, then the native exe on PATH, then fixed npm package locations beside the PATH launcher. A configured program that cannot start is kept and reported, not replaced.
+  - It adds only the selected MCP connections. The sources are an explicit Runtime config or Claude `mcpServers` file, or `codex mcp get NAME --json`.
+- A connection with settings that cannot be expressed as credential-free configuration is refused and its existing entry kept: a literal env or header value, a headers helper, `oauth`, or an unknown field. The report names the field, never its value.
+- Codex project choices (`enabled`, `enabled_tools`, `disabled_tools`, `default_tools_approval_mode`) survive a native refresh. Setup never adds `approve`; an absent approval is reported for information only.
+- Setup runs only `--version` and the CLI's own login-status command. For a Codex connection selected without `--mcp-config` it also reads that connection's configuration (`codex mcp get NAME --json`). It never starts a login or an MCP health check, and never makes a model or data call.
+- The JSON report separates preparation from verification. `missing` lists items a human or owner must handle, and `next_steps` gives copyable commands. Exit 0 means nothing is missing, 1 means items are missing or setup failed, 2 means a usage error.
+- All other `.runtime/config.json` content stays as written. Nothing else is stored.
+- README now uses this command after `pip install`, replacing the long Python one-liner; programmatic `setup_runtime` is unchanged. Other docs updated:
+  - The registration runbook gains the detailed reference (`#project-setup`).
+  - The API reference gains a generated Setup CLI section.
+  - The usage and test-run Skills point to the command.
+  - Design 05 §7, Design 08 §3.5.1/§3.5.5 and the T0 authority table state the split: setup prepares and reports, humans complete Provider and MCP login, consent or approval, and preparation is not verification.
+- No change to execution-time program resolution, saved definitions, records or replay.
+
 ## 0.2.0.dev16
 
 - The Claude native output-schema projection keeps `anyOf` instead of silently dropping it. Previously a nullable object such as `{"anyOf": [<object with required fields>, {"type": "null"}]}` reached `claude --json-schema` as `{}`, so Claude never saw the object's fields and the canonical check then rejected its output.
