@@ -17,6 +17,7 @@
 - `run_local_workflow_test`, `agent-runtime-test-run --transport antigravity_cli`, `provider_cli_paths.antigravity_cli` and the packaged `structured_output` and `file_review` examples accept the new transport. Program lookup: explicit path, configured path, native `agy.exe` on PATH, then `%LOCALAPPDATA%\agy\bin\agy.exe`.
 - `agent-runtime-setup --provider antigravity [--antigravity-path EXE]` records the program and installs the Skills. It runs only `agy --version`; login is reported `not_verified` because agy has no documented status command, and no auth file or model listing is read. `--provider both` still means Claude plus Codex. `--mcp` is refused for Antigravity.
 - The architecture registry now also lists `conformance_host_setup.py`, which 0.2.0.dev17 had left unregistered.
+- Docs: Design 08 gains §3.10 Antigravity CLI Adaptation (the former §3.10 Output and Execution Records is now §3.11; its anchors are unchanged) plus login and verified-scope notes. T0 §5.1 and Design 05 §7 summarize the binding and the setup rules. README (provider and token tables, setup, examples, limits), the native-tools doc (new section 5), the registration runbook (`project-setup`), and the test-run and usage Skills describe the two-shape limit and the native login boundary. Package mirrors and the design bundle are regenerated.
 - Claude and Codex behavior, saved definitions, records and replay are unchanged.
 
 ## 0.2.0.dev17

@@ -83,7 +83,11 @@ CLI 查询仍只读注册定义，但首次调用可能补齐环境；普通 eva
 agent-runtime-setup --root "C:\work\my_project" --provider both
 agent-runtime-setup --root "C:\work\my_project" --provider codex --mcp my_data
 agent-runtime-setup --root "C:\work\my_project" --provider both --mcp my_data --mcp-config "C:\work\host\.runtime\config.json"
+agent-runtime-setup --root "C:\work\my_project" --provider antigravity
 ```
+
+`both` 只表示 Claude 与 Codex。Antigravity（`agy`，首个绑定只运行 `structured_output` 与 `file_review`）用
+`--provider antigravity` 单独准备，可加 `--antigravity-path EXE`；它不接受 `--mcp`。
 
 它依次做以下几件事，可重复运行；已就绪时不写任何文件：
 
@@ -91,10 +95,12 @@ agent-runtime-setup --root "C:\work\my_project" --provider both --mcp my_data --
 2. 为每个所选 CLI 选定原生程序：`--claude-path`／`--codex-path` 优先；其次是 `provider_cli_paths` 已有值，
    无法启动时保留原值并列入 `missing`，不静默替换；再次是 PATH 上的原生 `claude.exe`／`codex.exe`；最后只在 PATH 中 npm 启动器
    （`claude.cmd`、`codex.cmd`）旁的安装包固定位置查找，例如
-   `node_modules\@anthropic-ai\claude-code\bin\claude.exe`。不扫描磁盘，也不安装软件。程序先用 `--version` 确认能启动，
-   再写入配置。
+   `node_modules\@anthropic-ai\claude-code\bin\claude.exe`。Antigravity 在 PATH 之后只查其安装器的固定位置
+   `%LOCALAPPDATA%\agy\bin\agy.exe`（已启动的进程可能仍持有安装前的 PATH）。不扫描磁盘，也不安装软件。程序先用
+   `--version` 确认能启动，再写入配置。
 3. 运行 CLI 自己的登录状态查询（Claude `auth status --json`，只保留是否登录与登录方式；Codex `login status`，只看退出码）。
-   这些查询都很短，也不会启动登录。
+   这些查询都很短，也不会启动登录。agy 没有公开的登录状态命令：setup 不读取认证文件，也不把 `agy models` 当作登录证据，
+   报告 `login: not_verified`，不列入 `missing`；`next_steps` 提醒本人按需在原生 CLI 登录，并给出一次真实样例调用来确认。
 4. 只处理 `--mcp` 选中的连接；未选中的项目连接与 CLI 中的其他服务器既不读取也不改动。来源规则：
    - 给了 `--mcp-config FILE` 时只用这个文件。它可以是已有 Runtime 配置，此时复制其中的
      `mcp_servers.<transport>.<name>`，保留原有的工具范围、`default_tools_approval_mode` 与 `environment_keys`。

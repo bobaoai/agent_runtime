@@ -54,6 +54,9 @@ Agent 行为的专门评价使用 Runtime 的 Behavior Evaluation 能力；执�
 workspace 为 none、私有草稿或调用者的项目目录），以及 Codex CLI（无工具 `codex_cli_agent_executor@v5`；
 带工具 `codex_cli_agent_workspace_executor@v5`：read、search、edit 经 shell 提供故须含 `shell`，或只用声明的 MCP 而
 关闭 shell）。Codex 不支持逐条命令许可，收到 `--command-permit` 时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
+Antigravity CLI（`antigravity_cli_adapter@v1`）首个绑定只运行 `structured_output` 与 `file_review` 两种要求形状，
+需显式模型与 effort；命令只按 `--command-permit` 允许（agy 规则体，已实测写法为 `regex:` 加完整命令的
+`re.escape`），其他形状在启动模型前报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
 Runtime 不会把有工具 Module 降为无工具；完整相容性以当前安装的 CLI 和自动 API 文档为准。请求超出当前公开
 参数时，报告准确缺口，交 Runtime 维护者处理，不临时拼执行器或增加参数。
 
@@ -107,7 +110,7 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   Codex 无法交互式确认，所以仍需本地确认的工具
   在该连接中设 `default_tools_approval_mode: "approve"`；`enabled_tools`（可选）只限定选定的工具，不是审批开关
   （见 `agent_runtime_claude_native_tools.md` 的 `codex-mcp-unattended-tools`）。
-- 宿主已安装且可用的 Provider CLI，以及当前入口所需的登录条件。Windows 只启动原生 `claude.exe`、`codex.exe`；
+- 宿主已安装且可用的 Provider CLI，以及当前入口所需的登录条件。Windows 只启动原生 `claude.exe`、`codex.exe`、`agy.exe`；
   Claude 的 Bash 需要 Git for Windows。transport、model、effort 和同步运行时限逐项取本次
   参数、`root/.runtime/execution_parameters/workflows/<workflow_id>.json`、
   `root/.runtime/execution_parameters/workspace.json`，最后是 Runtime 默认。参数文件是 JSON 对象：
@@ -115,8 +118,8 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   `runtime_execution_parameters_v2` 另外允许 `run_timeout_seconds`，其值为整数秒。未知键或非法值
   均拒绝，文件不选择定义版本；格式说明见随包 `agent_runtime/README.md` 的执行
   参数段。文件无效时准备失败，不跳到下一层。model 或 effort 可以来自任一层，但该层及其以下各层得到的
-  transport 必须等于最终 transport，否则 Runtime 拒绝；Codex 没有默认模型和 effort，不会从 Claude 默认
-  补齐。不能从模型名或环境名推断 Provider。模型默认值和支持语法由 Runtime 与同版本 CLI 说明，不在
+  transport 必须等于最终 transport，否则 Runtime 拒绝；Codex 与 Antigravity 没有默认模型和 effort，不会从
+  Claude 默认补齐。不能从模型名或环境名推断 Provider。模型默认值和支持语法由 Runtime 与同版本 CLI 说明，不在
   Skill 保存另一份表。
 - 仅在需要留存时提供明确的证据输出位置：一个尚不存在、所在文件夹已存在的 `--record-out` 文件。普通运行默认
   只返回结果。
@@ -227,6 +230,8 @@ agent-runtime-test-run --root /path/to/host --selection /path/to/registered.sele
   --transport codex_cli --model selected_model --effort selected_effort
 ```
 
+Antigravity 同样使用 `--transport antigravity_cli --model selected_model --effort selected_effort`，只适用于
+`structured_output` 与 `file_review` 形状的定义。
 `selected_model` 和 `selected_effort` 换成本次明确的真实值，不写入 source 或另存环境 Profile。
 长期固定的项目或 Workflow 选择写进上述参数文件，由 Runtime 取值并在结果中记录来源。
 

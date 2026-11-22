@@ -347,3 +347,30 @@ AGENT_RUNTIME_REAL_RUN=1 AGENT_RUNTIME_CODEX_BIN=/path/to/native/codex \
   python -B -m pytest -q -p no:cacheprovider tests/test_agent_runtime_cli_boundary.py -k real_codex
 AGENT_RUNTIME_REAL_RUN=1 python -B -m pytest -q -p no:cacheprovider tests/test_agent_runtime_codex_workspace.py
 ```
+
+<a id="5-antigravity-执行首个绑定"></a>
+
+## 5. Antigravity 执行（首个绑定）
+
+本次调用、Workflow 或 workspace 参数文件给出 `transport_kind=antigravity_cli`、模型与 effort 时，Runtime 绑定
+`antigravity_cli_adapter@v1` 并启动原生 `agy`。参数与错误见
+[AntigravityCliAdapter API](agent_runtime_reviewer_api.md#antigravitycliadapter)，合同见 Design 08 §3.10。
+
+| 项目 | Antigravity v1 的行为 |
+| --- | --- |
+| 支持的组合 | 只有两种：`structured_output`（tool_free、inline、workspace `none`、无工具、network `denied`）与 `file_review`（agent、inline、`own_draft_read_write`、恰为 read/search/edit/shell、`provider_managed`），都要求 `native_structured_output` 与显式模型、effort。其他组合在 Profile 准备时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`，不启动模型 |
+| 启动参数 | `--input-format stream-json --output-format stream-json --json-schema FILE --agent agent-runtime-task --model M --effort E --settings FILE --disable-slash-commands`；不带 `-p`、续接会话、沙箱或跳过权限的参数。时限由 Runtime deadline 负责 |
+| 自定义 agent | `<cwd>/.agents/agents/agent-runtime-task.md`。`structured_output` 只列 `finish`（交回 schema 结果的机制，不是任务工具）；`file_review` 列 `view_file`、`write_to_file`、`replace_file_content`、`run_command`、`command_status`、`finish`，不用 `grep_search`，搜索经 Shell |
+| 会话设置 | `--settings` 文件只作用于本次调用，从不写入全局设置。共有 `enableTerminalSandbox=false`、`toolPermission=request-review`、`artifactReviewPolicy=always-proceed`。`structured_output` 拒绝全部文件、命令、MCP、URL 操作；`file_review` 用 `agentMode=accept-edits`，允许读取 scratch、materials 与所选依赖，拒绝写 materials 与 agent 目录 |
+| 主文件夹 | `structured_output`：Attempt 的 `work/`；`file_review`：Attempt 的 `work/scratch`，materials 在 `../materials`，`TMPDIR`、`TEMP`、`TMP` 为 scratch 中的 `.tmp`，Runtime Python 位于 PATH 首位 |
+| 实际 stdin | 一条 stream-json user 事件后关闭 stdin；content 与 Claude／Codex 相同（`file_review` 为 Invocation Locations 段加冻结 Envelope，`structured_output` 只有 Envelope）。trace 同时保存 `actual_prompt` 与准确的 `stdin_jsonl` |
+| 命令许可 | 每条 `command_permits` 渲染为 `command(<permit>)` 允许规则，没有许可就不允许任何命令。已实测的写法是 `regex:` 加完整命令的 Python `re.escape`，可用 `antigravity_command_permit(command)` 生成；纯前缀写法未经实测。agy 对模式是整条匹配还是部分匹配由其自身决定，Runtime 不作声明 |
+| 被拒的工具请求 | headless 模式下无法获批的请求被 agy 软拒绝，stderr 给出说明，调用可继续并以 0 退出。Runtime 保留该工具步骤（状态 failed）与 stderr，不因此判调用失败，也不记为成功 |
+| 结果 | 需要退出码 0、恰有一个 `init` 与一个 `result`、`status=SUCCESS`、`init.agent` 为生成的 agent、`init.model` 等于请求模型，且 `result.structured_output` 通过 canonical schema；不解析回复文本 |
+| 用量 | `output_tokens` 原样记录（已含 `thinking_tokens`）；输入总量、缓存读取、缓存创建与普通输入未知，原始用量行保留在 trace 的 `native_usage` |
+| 日志限制 | Inspection 按 `step_index` 配对工具步骤；`read_file` 只给出 `N lines, M bytes` 摘要，`write_file` 不含写入内容，两者记为 `provider_result_content_unavailable`／`provider_request_content_unavailable`。`init.tools` 是通用目录，不代表本次 agent 的工具集 |
+| 登录 | 使用宿主已有的 agy 登录；Runtime 与 setup 都不读取认证文件、不启动登录，setup 报告 `login: not_verified` |
+
+随包 `file_review` 样例为 Antigravity 加一条许可，只允许 `Get-Content review.md` 读回。模型若改用 `view_file` 读回，
+日志只有摘要：检查仅在该读取位于最后一次写入之后时把它算作读回，审核文件的实际内容由宿主对磁盘文件的检查证明，
+`check.json` 的说明会写明这一限制。

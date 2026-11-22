@@ -10,7 +10,7 @@ language: zh-CN
 # Agent Runtime Environment, Execution Profile and Provider Adaptation
 
 本文是 Runtime 运行环境、Execution Profile 和 Provider 适配的统一设计入口。它说明一次调用的
-参数从哪里来、怎样成为 Claude 或 Codex 的实际配置，以及执行结果和日志怎样返回 Runtime。
+参数从哪里来、怎样成为 Claude、Codex 或 Antigravity 的实际配置，以及执行结果和日志怎样返回 Runtime。
 实际接口、默认值、支持组合和验证结果由发布代码及其随包文档提供；设计中描述一种能力不表示所有
 Adapter 都已经实现它。
 
@@ -24,7 +24,8 @@ Evaluation 承担，不是普通模型运行的隐含步骤。
 
 本合同同时适用于普通 Module 和 ModuleReviewer。后者只在定义端提供默认运行要求。本文不决定
 业务审核结论、Workflow 路由、生产授权政策、数据库内容或软件发布，也不建立 Profile 选择服务、
-第二套日志服务或底层系统调用监控。Claude 与 Codex 均按 §3.2 的外部 CLI 边界接入。
+第二套日志服务或底层系统调用监控。Claude、Codex 与 Antigravity 均按 §3.2 的外部 CLI 边界接入；
+Antigravity 首个绑定只覆盖 `structured_output` 与 `file_review` 两种形状（§3.10）。
 
 <a id="3-reader-gain"></a>
 
@@ -487,11 +488,12 @@ CLI 的私有状态来补齐内部过程，也不把每个内部工具事件当�
 
 #### 3.5.5 Provider 登录与私有配置
 
-Claude 和 Codex 使用宿主已配置的登录方式与私有配置。Runtime 通过正常的 CLI 接口使用它们，不
+Claude、Codex 和 Antigravity 使用宿主已配置的登录方式与私有配置。Runtime 通过正常的 CLI 接口使用它们，不
 解析、刷新或重新管理认证内容，不建立一套按调用复制、比较、回写登录文件的策略。登录不可用时，
 返回实际 CLI 错误并交给宿主处理。Provider 登录以及 MCP 的登录、同意与工具审批由人在原生 CLI 和
 服务中完成。setup 只运行非交互的版本与登录状态查询，以及所选连接的配置查询，并报告缺口；它不启动登录，
-也不代替用户批准。
+也不代替用户批准。Antigravity 没有公开的登录状态命令：setup 只运行 `agy --version`，不读取认证文件，
+也不把模型列表当作登录证据，登录状态报告为 `not_verified`，由首个真实调用确认。
 
 凭据不进入任务正文、命令参数或共享日志，也不作为普通工作文件留档。Runtime 只释放自己创建的
 临时资源，不删除或重写宿主与 Provider 已有的登录状态。不同平台的登录实现属于 Provider／宿主，
@@ -544,7 +546,7 @@ Runtime 的取消结果、所启动进程的退出情况和日志是否接收完
 已发生的执行事实，也不能报告已经留档。停止无法确认时保留原受保护现场，报告未确认的范围与
 恢复位置；不得将它封存为可自动删除的普通历史目录。
 
-任务留档不包含登录材料或未声明的 Provider 会话目录。原始日志仍按 §3.10 的私有内容与脱敏规则
+任务留档不包含登录材料或未声明的 Provider 会话目录。原始日志仍按 §3.11 的私有内容与脱敏规则
 处理；留档不扩大读取权限，也不要求 Runtime 检查、迁移或备份 Provider 的内部状态。
 
 **到期清理。** 宿主资源策略决定留档位置、保留时长、清理周期及明确的保留例外，并遵守适用的
@@ -718,13 +720,58 @@ Reviewer 默认附加 Runtime 代执行命令服务。若当前 Adapter 不支�
 [Codex exec](https://learn.chatgpt.com/docs/developer-commands#codex-exec) 与
 [Configuration Reference](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
+<a id="10b-antigravity-cli-adaptation"></a>
+
+### 3.10. Antigravity CLI Adaptation (first binding)
+
+`antigravity_cli_adapter@v1`（transport `antigravity_cli`，provider `google`）按同一外部调用合同启动
+原生 `agy`。首个绑定只接受两种已发布要求的准确形状：`structured_output`（`tool_free`、`inline`、
+workspace `none`、无任务工具、network `denied`）与 `file_review`（`agent`、`inline`、
+`own_draft_read_write`、恰为 `read/search/edit/shell`、`provider_managed`），两者都要求
+`native_structured_output` 以及显式模型与 effort。其他组合，包括显式项目／`code_change`、MCP／
+`mcp_data`、回调、`resources.commands`、prompt-only JSON 和 Gateway 输入，在 Profile 准备阶段返回
+`ADAPTER_CAPABILITY_UNSUPPORTED`，不建 Attempt 目录、不启动进程，也不改写 Module 要求去迁就。
+
+每次调用由代码生成三份实际文件并记录其路径：`<cwd>/.agents/agents/agent-runtime-task.md` 自定义
+主 agent（`structured_output` 只列 `finish`，即 CLI 交回 schema 结果的机制而非任务工具；
+`file_review` 列 `view_file`、`write_to_file`、`replace_file_content`、`run_command`、`command_status`
+与 `finish`，搜索经原生 Shell，不依赖 `grep_search`）；只作用于本次会话、从不写入全局设置的
+`--settings` 文件；以及原样的 canonical 输出 schema 文件（`--json-schema`）。argv 与通过的原生
+探测一致：`--input-format stream-json --output-format stream-json --json-schema FILE --agent NAME
+--model M --effort E --settings FILE --disable-slash-commands`，不带 `-p`、续接会话、沙箱或跳过权限
+的参数；时限由 Runtime 现有 deadline 与进程停止负责，不承诺停止整棵进程树。stdin 是一条
+stream-json user 事件，随后关闭；其 content 为冻结 envelope（`file_review` 前置既有的 Invocation
+Locations 段）。trace 分别保存 `actual_prompt` 与准确的 `stdin_jsonl`。
+
+`structured_output` 的会话设置拒绝全部文件、命令、MCP 与 URL 操作。`file_review` 以 Attempt
+`work/scratch` 为 cwd 并接受其中的编辑，允许读取 scratch、只读 materials 与所选依赖，拒绝写入
+materials 和 agent 目录；命令只按宿主本次 `command_permits` 渲染为 `command(<permit>)` 允许规则，
+无许可即无命令允许规则。已实测的规则体是 `regex:` 加完整命令的 Python `re.escape`
+（`antigravity_command_permit`）；纯前缀写法未经实测，不作声明，匹配语义由 agy 自己决定。
+headless 模式下无法获批的工具请求被 agy 软拒绝并在 stderr 说明，调用可继续并以 0 退出；
+Runtime 保留该工具步骤与 stderr，不把拒绝本身判为调用失败，也不把被拒工具记为成功。
+
+结果接受条件：退出码 0、恰有一个 `init` 与一个 `result` 事件、`result.status` 为 `SUCCESS`、
+`init.agent` 是生成的 agent、`init.model` 等于所请求模型，且 `result.structured_output` 是通过
+canonical schema 的对象；不从回复文本或代码块解析结果。非 `SUCCESS` 状态按实际值写入失败信息。
+用量只取 `result.usage`：`output_tokens` 原样记录（其中已含 `thinking_tokens`，不再相加）；agy 的
+`input_tokens` 是否包含 `cache_read_tokens` 尚未确立，因此含缓存的输入总量、缓存读取、缓存创建与
+普通输入保持未知，原始用量行保留在 trace。
+
+Inspection 按 `step_index` 配对工具步骤；只给出摘要的读取（`N lines, M bytes`）与不含内容的写入
+是明确的内容限制，不据最终回答补造。`finish` 与 `init.tools`（通用工具目录，不代表所选 agent
+的工具集）不计为任务工具。登录留在原生 CLI：Runtime 不读取认证文件，setup 只运行 `agy --version`
+并把登录报告为 `not_verified`，由首个真实调用确认。具体语法参见
+[Antigravity CLI headless](https://antigravity.google/docs/cli/headless/) 与
+[reference](https://antigravity.google/docs/cli/reference/)。
+
 <a id="11-output-and-execution-records"></a>
 
-### 3.10. Output and Execution Records
+### 3.11. Output and Execution Records
 
 <a id="111-四种结果分别判断"></a>
 
-#### 3.10.1 四种结果分别判断
+#### 3.11.1 四种结果分别判断
 
 | 结果层次 | Runtime 保存和判断什么 |
 | --- | --- |
@@ -739,7 +786,7 @@ Adapter 返回 infrastructure result，不自行批准业务结果、选择 Work
 
 <a id="112-原始日志与按需检查"></a>
 
-#### 3.10.2 原始日志与按需检查
+#### 3.11.2 原始日志与按需检查
 
 Invocation 首先保留实际收到的 stdout、stderr 与公开 Provider 事件，并关联本次执行身份。日志中
 出现的工具请求、拒绝、错误及内部重试作为 Provider 返回的信息保存，不驱动 Runtime 的逐步干预。
@@ -761,7 +808,7 @@ Invocation 首先保留实际收到的 stdout、stderr 与公开 Provider 事件
 
 <a id="113-存储恢复与版本"></a>
 
-#### 3.10.3 存储、恢复与版本
+#### 3.11.3 存储、恢复与版本
 
 有明确授权的持久存储时，由 Ledger 和对应内容存储保存记录；没有持久存储时，自测可返回内存
 结果和日志。注册定义持久化与执行日志持久化是两件事。显式要求持久化而保存失败时报告该失败，
@@ -915,6 +962,10 @@ Execution 在最终提交时验证身份、必要输出条件及适用 fence。�
 | `code_change` | `261115142357-f81e`，11/11 | `261115143453-4333`，11/11 | 合成项目由失败变通过，仅改 pricing.py，模型和宿主各自检查最终文件；Codex 是 configured。dev14 host 的具体业务验收由消费项目持有 |
 | `mcp_data` | `261115150333-d0ce`，10/10 | `261115150522-2592`，10/10 | 合成 stdio MCP 收到调用，完整返回值保存、读回并形成派生摘要；没有验证真实外部数据源、数据库许可或 host/MCP 组合 |
 
+Antigravity（`antigravity_cli_adapter@v1`，0.2.0.dev18）不在上表：本表只收录已回读的保存样例。其两种
+支持形状的实际验收由安装后的 Runtime 运行随包样例完成并单独记录；原生 `agy` 探测只是接口证据，
+不等于 Adapter 验收。
+
 原失败记录保留：Codex file_review `261115143423-3d9f` 未通过 `review_read_back_in_log`；Codex
 mcp_data `261115143524-27ca` 未通过 `data_file_matches_fixture_response`；Claude mcp_data
 `261115142420-3724` 的 fixture 调用及后续数据检查未通过。后续成功样例各有独立定义与记录，不能
@@ -942,3 +993,5 @@ mcp_data `261115143524-27ca` 未通过 `data_file_matches_fixture_response`；Cl
 - [Claude settings](https://code.claude.com/docs/en/configuration)
 - [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands#codex-exec)
 - [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+- [Antigravity CLI headless](https://antigravity.google/docs/cli/headless/)
+- [Antigravity CLI reference](https://antigravity.google/docs/cli/reference/)

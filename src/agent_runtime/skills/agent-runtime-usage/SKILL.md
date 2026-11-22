@@ -102,11 +102,12 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
   python -c "from importlib.resources import files; print(files('agent_runtime') / 'README.md')"
   ```
 
-- 所选 CLI（原生 `claude.exe` 或 `codex.exe`）已安装并由宿主登录。项目尚未准备、或缺程序位置与 MCP 连接时，运行
-  `agent-runtime-setup --root <root> --provider claude|codex|both [--mcp <name>] [--mcp-config FILE]`，按报告的
+- 所选 CLI（原生 `claude.exe`、`codex.exe` 或 `agy.exe`）已安装并由宿主登录。项目尚未准备、或缺程序位置与 MCP 连接时，运行
+  `agent-runtime-setup --root <root> --provider claude|codex|both|antigravity [--mcp <name>] [--mcp-config FILE]`
+  （`both` 只含 Claude 与 Codex；Antigravity 不接受 `--mcp`，登录报告为 `not_verified`，由首个真实调用确认），按报告的
   `missing` 与 `next_steps` 处理：登录与 MCP 授权由本人在原生 CLI 中完成，本 Skill 只在其后运行报告给出的验证命令
   （规则见随包 runbook 的 `project-setup`）。Windows 上 Claude 的 Bash 需要 Git for Windows；
-  必要时宿主在本进程设置 `CLAUDE_CODE_GIT_BASH_PATH`。Codex 需要调用者明确的模型与 effort。
+  必要时宿主在本进程设置 `CLAUDE_CODE_GIT_BASH_PATH`。Codex 与 Antigravity 需要调用者明确的模型与 effort。
 - 按类别需要的本次资源：`file_review` 的材料文件夹与要交给模型的文件（sha256 由代码计算）；`code_change` 的项目目录和
   要允许的检查命令；`mcp_data` 的输出目录，以及宿主已有 MCP 服务器在所选 CLI 中的原生连接配置（命令或 URL、凭据所在
   环境变量名）。
@@ -206,7 +207,10 @@ python -c "from agent_runtime import module_requirements_preset as p; print(p('m
 $Root = "$HOME\Documents\Agent Runtime Examples"
 python -m agent_runtime.testing.conformance_pattern_examples run --pattern structured_output --transport claude_cli --root $Root
 python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_review --transport codex_cli --root $Root --model <codex-model> --effort <effort>
+python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_review --transport antigravity_cli --root $Root --model <agy-model> --effort <effort>
 ```
+
+Antigravity 只有 `structured_output` 与 `file_review` 两个样例；另两种模式会在准备前被拒绝。
 
 `--pattern` 取四个 preset ID 之一；需要指定原生程序时加 `--cli-path`。输出 JSON 的 `passed` 汇总 `checks`；
 `run_directory` 下的 `check.json` 与 `record.json` 留作证据。每次运行与自己的任务走同一路径：`source\` 中的普通 v4 source
@@ -259,14 +263,16 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
 
 ### 5.5 Provider 差异
 
-| 项 | Claude CLI | Codex CLI |
-| --- | --- | --- |
-| 模型与 effort | 可省略，使用 Runtime 默认 | 必须显式给出 |
-| 文件读写 | Read、Grep/Glob、Edit/Write 原生工具 | 经 shell；read/search/edit 都需要 `shell` |
-| 命令 | Bash 只运行自带只读命令与 `--command-permit` 允许的命令 | 不接受逐条许可；范围由 Codex sandbox 与宿主 execpolicy 决定 |
-| Windows Shell | Git Bash（`sh`/`bash` 语法） | PowerShell |
-| 可写位置 | 私有草稿的 `scratch/` 或项目目录 | 私有草稿 scratch 或项目目录；根目录不能在受保护的 Temp 或被重定向的 AppData 下 |
-| MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 |
+| 项 | Claude CLI | Codex CLI | Antigravity CLI（首个绑定） |
+| --- | --- | --- | --- |
+| 支持的模式 | 四种 | 四种 | 仅 `structured_output`、`file_review` |
+| 模型与 effort | 可省略，使用 Runtime 默认 | 必须显式给出 | 必须显式给出 |
+| 文件读写 | Read、Grep/Glob、Edit/Write 原生工具 | 经 shell；read/search/edit 都需要 `shell` | `view_file`、`write_to_file`、`replace_file_content`；搜索经 Shell |
+| 命令 | Bash 只运行自带只读命令与 `--command-permit` 允许的命令 | 不接受逐条许可；范围由 Codex sandbox 与宿主 execpolicy 决定 | 只运行 `--command-permit` 允许的命令；已实测写法 `regex:` 加完整命令的 `re.escape` |
+| Windows Shell | Git Bash（`sh`/`bash` 语法） | PowerShell | PowerShell |
+| 可写位置 | 私有草稿的 `scratch/` 或项目目录 | 私有草稿 scratch 或项目目录；根目录不能在受保护的 Temp 或被重定向的 AppData 下 | 私有草稿 scratch |
+| MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 | 不支持 |
+| 日志 | 工具请求与结果 | 命令输出；补丁正文缺失记为限制 | 读取只有摘要、写入不含内容，均记为限制；用量只有 output 已知 |
 
 ### 5.6 已知陷阱
 

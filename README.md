@@ -19,7 +19,8 @@
 按自己的流程组合成 Workflow。更换受支持的模型时，任务定义可以保持不变，本次执行配置单独记录。
 标识符、hash、执行引用等机器字段由代码生成和传递。
 
-Windows 版本目前通过 **Claude Code CLI（`claude -p`）和 Codex CLI（`codex exec`）** 执行模型任务。
+Windows 版本目前通过 **Claude Code CLI（`claude -p`）和 Codex CLI（`codex exec`）** 执行模型任务；
+**Antigravity CLI（`agy`）** 的首个绑定只支持下表前两种环境（`structured_output` 与 `file_review`）。
 它们是这个封装环境中的执行器。CLI 内部怎样思考、读写文件、运行工具和调用 MCP，由 CLI 自己处理；
 Runtime 维护任务外层的定义、配置、生命周期和交接。业务结论的正确性仍由任务所属项目判断。
 
@@ -41,7 +42,7 @@ Runtime 维护任务外层的定义、配置、生命周期和交接。业务结
 | **搜索工具 `search`** | 关闭 | 开启 | 开启 | 未单独声明 |
 | **执行命令 `shell`** | 关闭 | 开启 | 开启 | 开启 |
 | **调用 MCP 工具** | 关闭 | 关闭 | 关闭 | 开启选定连接；至少选一个 |
-| **CLI 的工作目录（cwd）** | 不提供可写任务目录 | Claude：本次 Attempt 的 `work/`（内含只读 `materials/` 与 `scratch/`）；Codex：本次的 `scratch/` | 调用者指定的项目目录 | 调用者指定的项目目录 |
+| **CLI 的工作目录（cwd）** | 不提供可写任务目录 | Claude：本次 Attempt 的 `work/`（内含只读 `materials/` 与 `scratch/`）；Codex、Antigravity：本次的 `scratch/` | 调用者指定的项目目录（Antigravity 不支持） | 调用者指定的项目目录（Antigravity 不支持） |
 | **文件写到哪里** | 模型不写文件，直接返回结果 | 只写入本次的 `scratch/` 草稿目录，材料副本保持只读 | 在指定项目目录中创建或修改文件 | 在指定项目目录中创建或修改文件 |
 | **工具联网配置** | 无任务工具，额外工具网络关闭 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主及所选连接配置 |
 
@@ -54,6 +55,9 @@ stdin 开头都有一段由代码生成的 `## Runtime Invocation Locations`，�
 Claude 使用原生文件工具和 Bash。MCP 预设虽然没有单独声明 `search`，仍可通过已允许的 Shell 命令搜索。
 “Shell 开启”表示可以使用命令工具；可执行哪些命令仍遵循 CLI 的原生配置。Claude 需要额外允许的命令
 由宿主用 `--command-permit` 提供，Codex 使用自己的权限配置与 execpolicy。
+Antigravity 用原生 `view_file`、`write_to_file`、`replace_file_content` 读写文件，搜索经原生 Shell；它只运行
+`--command-permit` 明确允许的命令（渲染为本次会话设置中的 `command(<permit>)`，已实测写法见
+[Antigravity 执行](docs/agent_runtime_claude_native_tools.md#5-antigravity-执行首个绑定)），没有许可即不运行命令。
 
 ### 怎样选择和提供资源
 
@@ -111,13 +115,14 @@ Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Code
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev17`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev18`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
 - [Package Registry](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/packages)
 
-普通本地运行需要 Windows 11、Python 3.11+，以及已安装并登录的 Claude Code CLI 或 Codex CLI。
+普通本地运行需要 Windows 11、Python 3.11+，以及已安装并登录的 Claude Code CLI、Codex CLI，或（仅
+`structured_output` 与 `file_review`）Antigravity CLI。
 使用文件、代码或 MCP 模式时，还需要提供相应目录、材料或连接。普通 Test Run 的记录保存在本地；
 PostgreSQL 和 Temporal 是需要宿主另行配置的可选集成。跨进程持久恢复需要接入对应存储和执行后端。
 
@@ -238,6 +243,10 @@ Runtime MCP 服务。单独 `git clone` 或 `pip install` 不会把 Skills 安�
 同一命令还把找到的原生 `claude.exe`／`codex.exe` 写入 `.runtime\config.json` 的 `provider_cli_paths`，并报告
 CLI 版本与登录状态；配置中的其他内容保持不变。找不到程序时用 `--claude-path`／`--codex-path` 指定原生程序；
 已配置但无法启动的程序只被报告，不被静默替换。准备 Skills 不需要先登录 Claude／Codex，setup 也不调用模型。
+`--provider both` 仍只表示 Claude 与 Codex；Antigravity 用 `--provider antigravity`（可加 `--antigravity-path`）单独准备：
+依次使用配置的程序、PATH 上的原生 `agy.exe`、安装器的固定位置 `%LOCALAPPDATA%\agy\bin\agy.exe`，只运行
+`agy --version`。agy 没有公开的登录状态命令，setup 不读取认证文件，也不以模型列表代替登录证据，因此报告
+`login: not_verified`；登录由本人在原生 CLI 中完成，首个真实调用（报告给出的样例命令）才确认可用。
 退出码 `0` 表示没有缺项，`1` 表示报告的 `missing` 中还有需要处理的项（例如尚未登录）。其他共享服务的 Skills（如
 `credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这三份 Runtime Skills。
 
@@ -339,13 +348,15 @@ shell 关闭，模型不能存取本地文件。Codex 不支持 `--command-permi
 其 Shell 范围由 Codex 自己的 sandbox 与宿主 execpolicy 决定。第四种模式的“网关”指经已声明 MCP 连接访问的
 既有服务；Runtime 自己的 `gateway_read`／`hybrid` 输入仍未接通。
 
-| 差异 | Claude CLI | Codex CLI |
-| --- | --- | --- |
-| 模型与 effort | 可省略，使用 Runtime 默认 | 必须显式给出 |
-| 文件读写 | Read、Grep／Glob、Edit／Write | 经 shell |
-| 命令 | 自带只读命令加 `--command-permit` 允许的命令 | 不接受逐条许可 |
-| Windows 上的 Shell | Git Bash | PowerShell |
-| MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 |
+| 差异 | Claude CLI | Codex CLI | Antigravity CLI（首个绑定） |
+| --- | --- | --- | --- |
+| 支持的预设 | 四种 | 四种 | 仅 `structured_output`、`file_review` |
+| 模型与 effort | 可省略，使用 Runtime 默认 | 必须显式给出 | 必须显式给出 |
+| 文件读写 | Read、Grep／Glob、Edit／Write | 经 shell | `view_file`、`write_to_file`、`replace_file_content`；搜索经 Shell |
+| 命令 | 自带只读命令加 `--command-permit` 允许的命令 | 不接受逐条许可 | 只运行 `--command-permit` 允许的命令（`command(<permit>)`） |
+| Windows 上的 Shell | Git Bash | PowerShell | PowerShell |
+| MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 | 不支持 |
+| 结构化结果 | `--json-schema` | `--output-schema` | `--json-schema`，结果取 `result.structured_output`（`finish` 机制） |
 
 <a id="runnable-examples"></a>
 
@@ -360,9 +371,10 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern file_
 python -m agent_runtime.testing.conformance_pattern_examples run --pattern code_change --transport claude_cli --root $Root
 python -m agent_runtime.testing.conformance_pattern_examples run --pattern mcp_data --transport claude_cli --root $Root
 # Codex：同样四条，改为 --transport codex_cli 并显式给出 --model <model> --effort <effort>
+# Antigravity：仅前两条，改为 --transport antigravity_cli 并显式给出 --model <model> --effort <effort>
 ```
 
-每次运行在 `$Root` 下新建 `<pattern>-<claude|codex>-<UTC 时间>-<hex>` 文件夹，不复用、不覆盖已有内容，
+每次运行在 `$Root` 下新建 `<pattern>-<claude|codex|antigravity>-<UTC 时间>-<hex>` 文件夹，不复用、不覆盖已有内容，
 走与自己任务相同的普通路径：`source\` 中写出普通 v4 任务 source，`register_module` 从该文件夹读取身份、注册并回读，
 代码写出 `selection.json`，`file_review` 的 `resources.json` 由 `prepare_material_files` 按选定材料计算；运行使用该选择，
 并核对执行的 Workflow 与 Module 身份等于它。文件夹内还有 `host\`（本次 Runtime root：注册的 `example_<pattern>@v1`
@@ -376,7 +388,7 @@ stdout 的 JSON 中 `passed` 汇总 `checks`，退出码 `0` 表示全部检查�
 | 模式 | 运行后核对的文件 |
 | --- | --- |
 | `structured_output` | `record.json` 的 `output` |
-| `file_review` | `attempts\<attempt>\work\scratch\review.md` |
+| `file_review` | `attempts\<attempt>\work\scratch\review.md`（Antigravity 另带一条已实测写法的命令许可，只允许 `Get-Content review.md` 读回） |
 | `code_change` | `project\pricing.py`（Claude 另有 `run_check.sh`，用于固定的 `--command-permit "sh run_check.sh"`） |
 | `mcp_data` | `project\stock_snapshot.json`、`project\stock_summary.json` 与 `mcp_fixture_audit.jsonl` |
 
@@ -436,13 +448,13 @@ Runtime 只为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则�
 
 ### 用量与 token 含义 / Token usage
 
-| 字段 | 含义 | Claude CLI 来源 | Codex CLI 来源 |
-| --- | --- | --- | --- |
-| `input_tokens` | 输入总量，**包含缓存**；与 dev10 含义相同 | 普通输入、缓存读取、缓存创建三项都已报告时的和，否则未知 | Codex 报告的 `input_tokens` |
-| `ordinary_input_tokens` | 非缓存的普通输入（dev11 新增） | Claude 原始 `input_tokens` | 未知（`null`） |
-| `cache_read_tokens` | 缓存读取，属于输入总量 | `cache_read_input_tokens` | `cached_input_tokens` |
-| `cache_creation_tokens` | 缓存创建，属于输入总量 | `cache_creation_input_tokens` | 已报告时记录，否则未知 |
-| `output_tokens` | 输出，单独计算 | `output_tokens` | `output_tokens` |
+| 字段 | 含义 | Claude CLI 来源 | Codex CLI 来源 | Antigravity CLI 来源 |
+| --- | --- | --- | --- | --- |
+| `input_tokens` | 输入总量，**包含缓存**；与 dev10 含义相同 | 普通输入、缓存读取、缓存创建三项都已报告时的和，否则未知 | Codex 报告的 `input_tokens` | 未知：agy 的 `input_tokens` 是否含缓存读取尚未确立 |
+| `ordinary_input_tokens` | 非缓存的普通输入（dev11 新增） | Claude 原始 `input_tokens` | 未知（`null`） | 未知 |
+| `cache_read_tokens` | 缓存读取，属于输入总量 | `cache_read_input_tokens` | `cached_input_tokens` | 未知（原始值保留在 trace） |
+| `cache_creation_tokens` | 缓存创建，属于输入总量 | `cache_creation_input_tokens` | 已报告时记录，否则未知 | 未知 |
+| `output_tokens` | 输出，单独计算 | `output_tokens` | `output_tokens` | `output_tokens`（已含 `thinking_tokens`，不再相加） |
 
 未知值是 `null`，不是零；普通输入不由总量减缓存推算，总量与缓存子集也不再相加。四项输入都已知时，
 `input_tokens` 等于普通输入、缓存读取与缓存创建之和。Test Run 结果的 `usage`、执行记录与
@@ -471,8 +483,9 @@ Module）在 Windows 上通过同一 CLI 注册和运行。审核调用方若在
 
 本开发线只在 Windows 上重新验证；macOS／Linux 两列描述包内实现，不表示本版本已在这些平台测试。
 所有平台的随包 CLI 都未接通生产领域 Gateway（`gateway_read`／`hybrid` 输入）、`managed_attachment`、
-`direct_sandboxed` 工具联网、Codex 逐次命令许可，以及 Codex 无 shell 的 read／search／edit 组合；这些
-请求会在调用前报告不支持。已注册且记录 network `denied` 并含 Shell 的旧 Reviewer 在没有 Claude sandbox 的
+`direct_sandboxed` 工具联网、Codex 逐次命令许可，以及 Codex 无 shell 的 read／search／edit 组合；
+Antigravity 首个绑定只接受 `structured_output` 与 `file_review` 两种形状，显式项目、MCP、callback、
+记录型 `commands` 与 prompt-only JSON 均不在其内。这些请求会在调用前报告不支持。已注册且记录 network `denied` 并含 Shell 的旧 Reviewer 在没有 Claude sandbox 的
 宿主（例如 Windows）上会得到 Claude 自己的 sandbox 拒绝；需要新预设时按
 [升级已有 Reviewer](docs/agent_runtime_registration_runbook.md#upgrade-existing-reviewer) 注册新的定义版本。
 平台细节见 [Claude CLI 工具与宿主环境](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录)。
@@ -1125,8 +1138,8 @@ ModuleReviewer。实际适用项以 Module 的固定要求为准；提供资源�
 
 | 需要的能力 | 当前路径 | 调用者从哪里提供 |
 | --- | --- | --- |
-| 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合 | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
-| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`） | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
+| 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 或 Antigravity 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合（Antigravity 另需 `native_structured_output`） | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
+| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`）。Antigravity v1 只接受 `file_review` 形状（私有草稿、恰为 read/search/edit/shell、`provider_managed`），命令只按 `command_permits` 允许 | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
 | 冻结材料与只读依赖 | 所有宿主：材料以只读副本放入 Attempt 文件夹并在运行后校验；Windows 不表示可执行位 | `--material-root` 加 `--material`／`--all-materials`（[prepare_material_files](docs/agent_runtime_reviewer_api.md#prepare_material_files) 按实际 bytes 计算），或 `--resources` 中的 `material_root`、`material_files`、`read_only_dependencies` |
 | 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v5；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
 | 使用宿主已配置的 MCP 连接 | Module 声明 `mcp__<name>`；只传递声明的连接（Claude 经私有 `mcp.json`，Codex 经 `-c mcp_servers.<name>` 并按次关闭未声明的宿主服务器）；凭据只以环境变量名引用，trace 只记录名称与配置哈希 | `root/.runtime/config.json` 的 `mcp_servers.<transport>` |
@@ -1262,6 +1275,13 @@ The four common patterns have opt-in real CLI cases in
 `AGENT_RUNTIME_CODEX_BIN` naming the native program; without them the cases are
 skipped, not passed. See [Live-run gates](#live-run-gates) for the separate
 `RUN_PROVIDER_INTEGRATION=1` smoke tests.
+
+Antigravity (`--transport antigravity_cli --model MODEL --effort EFFORT`, adapter
+`antigravity_cli_adapter@v1`) runs only the `structured_output` and `file_review`
+requirement shapes and refuses every other shape before a model starts. It has
+no default model or effort. The packaged examples for those two patterns accept
+it; there are no opt-in real-run cases for it in this checkout, so live evidence
+comes from running the packaged examples through an installed Runtime.
 
 For a registered Module, the `agent-runtime-test-run` command also accepts
 `--transport codex_cli --model MODEL --effort EFFORT`. Codex has no default

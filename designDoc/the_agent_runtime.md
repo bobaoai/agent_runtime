@@ -268,7 +268,8 @@ Domain workflow admission, product authorization, Runtime admission, domain acce
 
 ### 5.1 External executor boundary
 
-Claude CLI、Codex CLI 及同类外部执行器按公开调用接口接入。Runtime 负责确定本次参数、输入和
+Claude CLI、Codex CLI、Antigravity CLI（首个绑定只覆盖 `structured_output` 与 `file_review` 两种形状）及同类
+外部执行器按公开调用接口接入。Runtime 负责确定本次参数、输入和
 工作目录，启动与停止自己发起的调用，接收运行日志、退出状态和最终结果，并保存自己的执行事实。
 内部规划、模型迭代、原生文件读写、命令／MCP 调用、内部重试和服务授权由执行器及服务自行处理。
 Runtime 的工作分为启动前任务组装、运行中外层调用与日志接收、结束时结果交接与留档。普通 CLI 调用不另做
