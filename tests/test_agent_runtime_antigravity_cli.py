@@ -11,6 +11,7 @@ use the fake native programs of the setup tests.
 import base64
 import json
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -30,6 +31,8 @@ CATALOG = ["ask_custom_permission", "ask_permission", "ask_question", "browser_c
            "read_url_content", "replace_file_content", "run_command", "search_web", "send_command_input",
            "view_file", "write_to_file"]
 CONVERSATION = "4e82a1b3-6216-49c6-a23f-caf276605680"
+# result.denied_actions as agy reported a headless command denial.
+DENIED = [{"action": "command", "display_name": "Bash"}]
 
 
 def _profile(preset, **changes):
@@ -45,10 +48,11 @@ def _step(index, state, step_type, **fields):
 
 
 def _stream(*, agent=agy.AGENT_NAME, model=MODEL, cwd="C:/w", schema=None, tools=(), output=None,
-            status="SUCCESS", usage=None, extra_lines=()):
+            status="SUCCESS", usage=None, extra_lines=(), denied_actions=None):
     """A stream in the shape agy 1.5.14 emitted: init, step_update events, then one result.
 
     tools: (tool_name, parameters, output or None, final state) per tool step.
+    denied_actions: the result's native denial list, when agy reported one.
     """
     usage = usage or {"input_tokens": 2100, "output_tokens": 257, "thinking_tokens": 236,
                       "cache_read_tokens": 0, "total_tokens": 2357}
@@ -72,6 +76,8 @@ def _stream(*, agent=agy.AGENT_NAME, model=MODEL, cwd="C:/w", schema=None, tools
               "num_turns": 1, "json_schema": schema or {"type": "object"}, "usage": usage}
     if output is not None:
         result["structured_output"] = output
+    if denied_actions is not None:
+        result["denied_actions"] = denied_actions
     events.append({"event": "result", "result": result})
     return ("\n".join(json.dumps(event) for event in events) + "\n" + "".join(extra_lines)).encode("utf-8")
 
@@ -150,8 +156,44 @@ def test_argv_stdin_agent_and_settings_follow_the_passing_probes(tmp_path):
                  "mcp(*)", "read_url(*)", "execute_url(*)"]}
     assert not any(rule.startswith("command(") for rule in agy.session_settings(
         "agent", working_directory=scratch, materials=materials)["permissions"]["allow"])
-    with pytest.raises(ValueError):
-        agy.antigravity_command_permit("python -c print(1)")
+    assert agy.antigravity_command_permit("python -c print(1)") == "regex:python\\ \\-c\\ print\\(1\\)"
+
+
+@pytest.mark.deterministic
+def test_each_permit_is_the_escaped_literal_of_the_exact_command_the_caller_gives_the_task(tmp_path):
+    # The measured native path probe (user folder replaced): agy accepted this rule and ran the interpreter.
+    probe = "& 'C:/Users/me/Documents/Runtime Command Cases (\u8fc1\u79fb)/env/Scripts/python.exe' 'probe_path.py'"
+    assert agy.antigravity_command_permit(probe) == (
+        "regex:\\&\\ 'C:/Users/me/Documents/Runtime\\ Command\\ Cases\\ \\(\u8fc1\u79fb\\)/env/Scripts/python\\.exe'"
+        "\\ 'probe_path\\.py'")
+    # Caller pattern: one canonical string per command, built from the selected Runtime Python, given to the
+    # task and to the helper unchanged. Other drives, spaces and parentheses need nothing more.
+    commands = (probe, "& 'D:/Program Files (x86)/Agent Runtime/env/Scripts/python.exe' 'build.py'",
+                "& 'E:\\Runtime Envs\\Python 3.12\\python.exe' 'check.py'", "Get-Content 'output (draft).json'")
+    permits = tuple(agy.antigravity_command_permit(command) for command in commands)
+    assert permits == tuple("regex:" + re.escape(command) for command in commands)
+    from agent_runtime.registry import RuntimeReleaseRegistry
+    agy.AntigravityCliAdapter(release_registry=RuntimeReleaseRegistry(), artifact_host=type("Host", (), {})(),
+                              workspace_root=tmp_path, cli_path=_cli(tmp_path), command_permits=permits)
+    settings = agy.session_settings("agent", working_directory=tmp_path / "scratch", materials=tmp_path / "materials",
+                                    command_permits=permits)
+    rendered = json.loads(json.dumps(settings, ensure_ascii=False))["permissions"]["allow"]
+    assert rendered[-len(permits):] == [f"command({permit})" for permit in permits]
+
+    # The helper only escapes what it is given: an alias, another path form or a joined pair is another
+    # string with another rule; it is never derived from the separate permits.
+    interpreter = "& 'D:/Program Files (x86)/Agent Runtime/env/Scripts/python.exe'"
+    build, check = f"{interpreter} 'build.py'", f"{interpreter} 'check.py'"
+    separate = {agy.antigravity_command_permit(build), agy.antigravity_command_permit(check)}
+    for other in ("python build.py", "D:\\Program Files (x86)\\Agent Runtime\\env\\Scripts\\python.exe build.py",
+                  f"{build}; {check}"):
+        assert agy.antigravity_command_permit(other) not in separate
+    for refused in ("python a.py\npython b.py", "python a.py\r", "python a\x00.py", " python a.py"):
+        with pytest.raises(ValueError):
+            agy.antigravity_command_permit(refused)
+    with pytest.raises(ValueError, match="command_permits"):
+        agy.AntigravityCliAdapter(release_registry=RuntimeReleaseRegistry(), artifact_host=type("Host", (), {})(),
+                                  workspace_root=tmp_path, cli_path=_cli(tmp_path), command_permits=("regex:a\x00",))
 
 
 @pytest.mark.deterministic
@@ -359,6 +401,7 @@ def test_a_summary_read_before_the_last_write_is_not_read_back_evidence(tmp_path
 @pytest.mark.parametrize("case, code", [
     ("no_structured_output", "antigravity_cli_structured_output_missing"),
     ("schema_violation", "ADAPTER_OUTPUT_INVALID"),
+    ("schema_violation_after_denial", "ADAPTER_OUTPUT_INVALID"),
     ("error_status", "antigravity_cli_error_result"),
     ("nonzero_exit", "antigravity_cli_nonzero_exit"),
     ("other_agent", "antigravity_cli_agent_not_applied"),
@@ -374,6 +417,8 @@ def test_terminal_outcomes_fail_with_their_own_code_and_keep_the_native_facts(tm
             return 0, _stream(cwd=cwd, schema=schema, output=None), b""
         if case == "schema_violation":
             return 0, _stream(cwd=cwd, schema=schema, output={"order_id": 7}), b""
+        if case == "schema_violation_after_denial":
+            return 0, _stream(cwd=cwd, schema=schema, output={"order_id": 7}, denied_actions=DENIED), b""
         if case == "error_status":
             return 0, _stream(cwd=cwd, schema=schema, output=None, status="ERROR"), b""
         if case == "nonzero_exit":
@@ -396,12 +441,48 @@ def test_terminal_outcomes_fail_with_their_own_code_and_keep_the_native_facts(tm
         assert "'ERROR'" in trace["adapter_failure"]["message"] and trace["result_status"] == "ERROR"
     if case == "nonzero_exit":
         assert base64.b64decode(trace["raw_streams"]["stderr"]["data"]) == b"model error\n"
+    if case == "no_structured_output":
+        # Without a native denial the missing receipt keeps its generic explanation.
+        assert record["failure_detail"]["message"] == (
+            "Antigravity CLI result carries no structured_output; response text is not parsed")
+        assert "native_denied_actions" not in trace
+    if case == "schema_violation_after_denial":
+        assert "denied" not in record["failure_detail"]["message"] and trace["native_denied_actions"] == DENIED
+
+
+@pytest.mark.fake_run
+def test_an_observed_command_denial_without_structured_output_fails_and_names_the_native_denial(
+        tmp_path, short_root, monkeypatch):
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "antigravity_command_denial"
+                          / "denied_command_no_output.json").read_text(encoding="utf-8"))
+    stdout = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in fixture["stdout_events"]).encode("utf-8")
+    stderr = fixture["stderr"].encode("utf-8")
+    _double(monkeypatch, lambda *args: (0, stdout, stderr))
+    result = examples.run_pattern_example(short_root, "file_review", "antigravity_cli", cli_path=_cli(tmp_path),
+                                          model_id=MODEL, reasoning_profile=EFFORT)
+    record = json.loads((Path(result["run_directory"]) / "record.json").read_text(encoding="utf-8"))
+    assert record["status"] == "failed" and record["output"] is None
+    detail, trace = record["failure_detail"], record["provider_trace"]
+    assert (detail["failure_class"], detail["failure_code"], detail["retryable"]) == (
+        "schema", "antigravity_cli_structured_output_missing", False)
+    assert detail["message"] == (
+        'Antigravity CLI denied native actions [{"action": "command", "display_name": "Bash"}] '
+        "(failed tool steps: run_command #8); its result carries no structured_output and response text is not parsed")
+    assert trace["adapter_failure"]["retry_disposition_id"] == "retry_denied"
+    assert (trace["exit_code"], trace["result_status"], trace["native_denied_actions"]) == (0, "SUCCESS", DENIED)
+    # Complete native evidence: both raw streams are kept byte for byte.
+    assert base64.b64decode(trace["raw_streams"]["stdout"]["data"]) == stdout
+    assert base64.b64decode(trace["raw_streams"]["stderr"]["data"]) == stderr
+    denied_command = fixture["stdout_events"][-2]["step_update"]["tool_info"]["parameters"]
+    calls = record["execution_log"]["attempts"][0]["tool_calls"]
+    assert [(call["tool_name"], call["status"]) for call in calls][-1] == ("run_command", "failed")
+    assert calls[-1]["request"] == denied_command
 
 
 @pytest.mark.fake_run
 def test_a_soft_denied_tool_is_kept_as_a_failed_step_without_failing_a_valid_result(tmp_path, short_root, monkeypatch):
     def behavior(manifest, cwd, schema):
-        returncode, raw, _ = _structured_output(manifest, cwd, schema)
+        returncode, raw, _ = _structured_output(manifest, cwd, schema, denied_actions=DENIED)
         events = raw.decode().splitlines()
         denied = [json.dumps(_step(40, "ACTIVE", "tool", tool_name="run_command",
                                    tool_info={"name": "run_command", "parameters": {"CommandLine": "whoami"}})),
@@ -413,10 +494,11 @@ def test_a_soft_denied_tool_is_kept_as_a_failed_step_without_failing_a_valid_res
     result = examples.run_pattern_example(short_root, "structured_output", "antigravity_cli", cli_path=_cli(tmp_path),
                                           model_id=MODEL, reasoning_profile=EFFORT)
     record = json.loads((Path(result["run_directory"]) / "record.json").read_text(encoding="utf-8"))
-    assert record["status"] == "completed"
+    assert record["status"] == "completed" and record["failure_detail"] is None
     calls = record["execution_log"]["attempts"][0]["tool_calls"]
     assert [(call["tool_name"], call["status"]) for call in calls] == [("run_command", "failed")]
     assert "denied" in record["provider_trace"]["stderr"]
+    assert record["provider_trace"]["native_denied_actions"] == DENIED
     assert _failed(result) == {"no_task_tools"}  # The example still reports the attempted tool.
 
 

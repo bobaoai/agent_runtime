@@ -115,7 +115,7 @@ Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Code
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev18`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev19`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)

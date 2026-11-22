@@ -71,7 +71,7 @@ FILE_REVIEW_NATIVE_TOOLS = ("view_file", "write_to_file", "replace_file_content"
                             "command_status", "finish")
 FILE_REVIEW_TOOL_POLICY = frozenset({"edit", "read", "search", "shell"})
 _EFFORTS = ("low", "medium", "high", "xhigh", "max")
-_PERMIT = re.compile(r"^[^\r\n)]+$")
+_PERMIT = re.compile(r"^[^\r\n\x00]+$")
 _PREFLIGHT_LIMIT_SECONDS = 30
 # Host variables passed to every agy process; Windows essentials (USERPROFILE,
 # APPDATA, LOCALAPPDATA, SYSTEMROOT, ...) are added by the host platform, so the
@@ -115,18 +115,34 @@ class AntigravityCapabilityUnsupportedError(ValueError):
 
 
 def antigravity_command_permit(command: str) -> str:
-    """Return the live-tested agy rule body that permits exactly this one command.
+    """Return the live-tested agy rule body for exactly this one command string.
 
     The form is ``regex:`` followed by Python ``re.escape`` of the complete
-    command, rendered by the adapter as ``command(<body>)``. Whether agy matches
-    the pattern against the whole command or a part of it is native behavior
-    that Runtime does not test or claim. A plain-prefix body is not validated.
+    command, rendered by the adapter as ``command(<body>)``. Parentheses are
+    escaped like every other special character; agy accepted that form for an
+    interpreter path with spaces, non-ASCII text and parentheses. Whether agy
+    matches the pattern against the whole command or a part of it is native
+    behavior that Runtime does not test or claim. A plain-prefix body is not
+    validated.
+
+    Only the supplied string is escaped: Runtime does not resolve ``python``
+    to an interpreter, normalize path separators or quotes, or combine
+    separately permitted commands. Build each canonical command once (for
+    example with the selected Runtime Python), put exactly that string in the
+    task input, derive its permit from the same value and ask for one tool call
+    per command. A model that rewrites the path or joins commands with ``;``
+    submits a different string from the one the permit was derived from; agy
+    denied such a request in the observed case.
+
+    Raises:
+        ValueError: The command is empty, has surrounding spaces, spans lines or
+            contains NUL.
     """
     if type(command) is not str or not command or command != command.strip():
         raise ValueError("command must be a non-empty single command without surrounding spaces")
     body = "regex:" + re.escape(command)
     if not _PERMIT.fullmatch(body):
-        raise ValueError("this command cannot be expressed as a single-line command permit without ')'")
+        raise ValueError("this command cannot be expressed as a single-line command permit without NUL")
     return body
 
 
@@ -295,7 +311,9 @@ class AntigravityCliAdapter:
     requests (reported on stderr while the run continues) and other native
     observations stay in the raw streams and the Inspection view. A denied tool
     request does not by itself fail the Attempt; it is never reported as a
-    succeeded tool either.
+    succeeded tool either. When the result carries no structured_output and
+    agy reports result.denied_actions, the unchanged missing-output failure
+    names those native denials and the failed tool steps first.
     """
 
     def __init__(self, *, release_registry: RuntimeReleaseRegistry, artifact_host: ModuleArtifactHost,
@@ -316,7 +334,8 @@ class AntigravityCliAdapter:
             command_permits: Host-chosen agy command rule bodies for file_review,
                 rendered as command(<permit>) allow rules. The live-tested form is
                 antigravity_command_permit(command): regex: plus re.escape of the
-                complete command. Single line, no ')'. No permit: no command rule.
+                complete command string, unnormalized. Single line, no NUL. No
+                permit: no command rule.
             mcp_servers: Accepted only empty; MCP is outside this binding.
             project_directory: Accepted only None; explicit projects are outside
                 this binding.
@@ -332,7 +351,7 @@ class AntigravityCliAdapter:
             raise AntigravityCapabilityUnsupportedError("antigravity_cli takes no explicit project directory in this binding")
         if type(command_permits) is not tuple or any(
                 type(item) is not str or item != item.strip() or not _PERMIT.fullmatch(item) for item in command_permits):
-            raise ValueError("command_permits must be non-empty single-line agy rule bodies without ')'")
+            raise ValueError("command_permits must be non-empty single-line agy rule bodies without NUL")
         self.executor_adapter_id, self.executor_adapter_revision = CURRENT_BINDING
         self._registry = release_registry
         self._artifacts = artifact_host
@@ -456,6 +475,8 @@ class AntigravityCliAdapter:
             if parsed["result"] is not None:
                 trace["result_status"] = parsed["result"].get("status")
                 trace["native_usage"] = parsed["result"].get("usage")
+                if "denied_actions" in parsed["result"]:
+                    trace["native_denied_actions"] = parsed["result"]["denied_actions"]
             trace["observed_tool_steps"] = parsed["tool_steps"]
 
         if self._command_permits and tool_free:
@@ -660,8 +681,16 @@ class AntigravityCliAdapter:
             fail("schema", "antigravity_cli_usage_invalid", "Antigravity CLI returned invalid usage metadata")
         payload = terminal.get("structured_output")
         if payload is None:
-            fail("schema", "antigravity_cli_structured_output_missing",
-                 "Antigravity CLI result carries no structured_output; response text is not parsed")
+            message = "Antigravity CLI result carries no structured_output; response text is not parsed"
+            denied = terminal.get("denied_actions")
+            if isinstance(denied, list) and denied:
+                # The native denial is the more direct cause; the missing receipt stays the failure.
+                failed_steps = ", ".join(f"{step['tool_name']} #{step['step_index']}"
+                                         for step in parsed["tool_steps"] if step["state"] == "ERROR")
+                message = (f"Antigravity CLI denied native actions {json.dumps(denied, ensure_ascii=False)}"
+                           + (f" (failed tool steps: {failed_steps})" if failed_steps else "")
+                           + "; its result carries no structured_output and response text is not parsed")
+            fail("schema", "antigravity_cli_structured_output_missing", message)
         try:
             if not isinstance(payload, dict):
                 raise ValueError("Antigravity structured_output must be a JSON object")

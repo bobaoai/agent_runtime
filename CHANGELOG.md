@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0.dev19
+
+- Antigravity: when a run ends with exit 0 and `SUCCESS` but no `structured_output`, and agy's result reports `denied_actions`, the failure message now starts with those native denials and the failed tool steps, for example `Antigravity CLI denied native actions [{"action": "command", "display_name": "Bash"}] (failed tool steps: run_command #8); its result carries no structured_output and response text is not parsed`. The failure class (`schema`), code (`antigravity_cli_structured_output_missing`), retry disposition (`retry_denied`) and the complete raw streams are unchanged. The trace also keeps the native list as `native_denied_actions`. A valid `structured_output` after an earlier denial still completes. An invalid one is still `ADAPTER_OUTPUT_INVALID`. A missing one without `denied_actions` keeps the generic message. Stderr text is not parsed.
+- `antigravity_command_permit` and the adapter's `command_permits` no longer refuse `)`. `re.escape` escapes parentheses, and agy accepted that rule for an interpreter path with spaces, non-ASCII text and parentheses, ran it and exited 0. Permits must still be non-empty and single-line, and now must not contain NUL.
+- The helper only escapes the string it is given. It does not resolve `python` to an interpreter, normalize path separators or quotes, or combine separately permitted commands. Callers build each canonical command once (for example with the selected Runtime Python), put exactly that string in the task input, derive its permit from the same value and ask for one tool call per command.
+- Claude and Codex behavior, saved definitions, records and replay are unchanged.
+
 ## 0.2.0.dev18
 
 - Add the Antigravity CLI (`agy`) as a third transport, `antigravity_cli` (adapter `antigravity_cli_adapter@v1`, provider `google`). This first binding runs exactly two requirement shapes:
