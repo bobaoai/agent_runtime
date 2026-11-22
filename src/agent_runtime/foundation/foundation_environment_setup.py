@@ -140,7 +140,7 @@ def load_runtime_config(root: Path) -> dict[str, object]:
             JSON object accepts provider_cli_paths, read_only_dependencies,
             attempt_workspace_root, mcp_servers and release_stores.
             provider_cli_paths maps
-            claude_cli or codex_cli to executable paths; read_only_dependencies is
+            claude_cli, codex_cli or antigravity_cli to executable paths; read_only_dependencies is
             a list of trusted dependency directory paths; attempt_workspace_root
             is where this root's Attempt folders are retained (default
             root/.runtime/attempt_workspaces); mcp_servers maps claude_cli or
@@ -202,8 +202,8 @@ def _parse_runtime_config(root: Path, body: bytes | None) -> dict[str, object]:
         raise ValueError("mcp_servers must map claude_cli/codex_cli to connection entries")
     providers = document.get("provider_cli_paths", {})
     dependencies = document.get("read_only_dependencies", [])
-    if type(providers) is not dict or set(providers) - {"claude_cli", "codex_cli"}:
-        raise ValueError("provider_cli_paths must map claude_cli/codex_cli to resource locators")
+    if type(providers) is not dict or set(providers) - {"claude_cli", "codex_cli", "antigravity_cli"}:
+        raise ValueError("provider_cli_paths must map claude_cli/codex_cli/antigravity_cli to resource locators")
     if type(dependencies) is not list:
         raise ValueError("read_only_dependencies must be a list of directory locators")
 

@@ -215,6 +215,7 @@ def test_clean_wheel_cli_entry_points_do_not_import_claude_sdk(tmp_path: Path) -
         assert Path(agent_runtime.__file__).is_relative_to(Path(sys.argv[1]))  # Any host path separator.
         from agent_runtime.invocation.invocation_claude_cli_execution import ClaudeAdapter
         from agent_runtime.invocation.invocation_codex_module_invocation import CodexCliModuleExecutor
+        from agent_runtime.invocation.invocation_antigravity_cli_execution import AntigravityCliAdapter
         from agent_runtime.execution.execution_content_staging import InMemoryCellArtifactStore
         from agent_runtime.registry.registry_release_registration import RuntimeReleaseRegistry
         from agent_runtime.registry.registry_release_compilation import (

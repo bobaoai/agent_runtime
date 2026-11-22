@@ -50,7 +50,9 @@ from ..registry.registry_module_authoring import MODULE_REQUIREMENT_PRESETS
 
 _MODULE = "agent_runtime.testing.conformance_pattern_examples"
 PATTERN_NAMES = MODULE_REQUIREMENT_PRESETS  # One example per requirements preset, with the same IDs.
-TRANSPORTS = ("claude_cli", "codex_cli")
+TRANSPORTS = ("claude_cli", "codex_cli", "antigravity_cli")
+# The first Antigravity binding admits only these two requirement shapes.
+ANTIGRAVITY_PATTERNS = ("structured_output", "file_review")
 EXAMPLE_VERSION = "v1"
 MCP_CONNECTION = "example_data"
 MCP_TOOL = "get_stock_snapshot"
@@ -253,9 +255,12 @@ def _require_pattern(pattern):
         raise ValueError(f"unknown pattern {pattern!r}; choose one of {', '.join(PATTERN_NAMES)}")
 
 
-def _require_transport(transport):
+def _require_transport(transport, pattern=None):
     if transport not in TRANSPORTS:
-        raise ValueError(f"unknown transport {transport!r}; choose claude_cli or codex_cli")
+        raise ValueError(f"unknown transport {transport!r}; choose claude_cli, codex_cli or antigravity_cli")
+    if transport == "antigravity_cli" and pattern is not None and pattern not in ANTIGRAVITY_PATTERNS:
+        raise ValueError(f"antigravity_cli supports only the {' and '.join(ANTIGRAVITY_PATTERNS)} patterns in this "
+                         f"binding; {pattern} is not available for it")
 
 
 def _sha256(data: bytes) -> str:
@@ -408,9 +413,11 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
             Windows sandbox cannot enter protected temporary or redirected
             app-data folders, and that CLI failure is reported as it occurs.
         pattern: One of PATTERN_NAMES.
-        transport: claude_cli or codex_cli. It shapes only per-call inputs
-            (the code_change check command and Claude permit, the MCP entry
-            form); the registered definition is the same for both.
+        transport: claude_cli, codex_cli or antigravity_cli. It shapes only
+            per-call inputs (the code_change check command and Claude permit,
+            the MCP entry form, the Antigravity file_review read-back permit);
+            the registered definition is the same for all. antigravity_cli
+            accepts only structured_output and file_review.
         cli_path, model_id, reasoning_profile, run_timeout_seconds: Optional
             values copied into the printed agent-runtime-test-run command.
     Returns:
@@ -440,7 +447,7 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
     from ..registry.registry_plugin_registration import register_module
 
     _require_pattern(pattern)
-    _require_transport(transport)
+    _require_transport(transport, pattern)
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
@@ -489,6 +496,11 @@ def prepare_pattern_example(root: Path, pattern: str, transport: str, *, cli_pat
                                           material_files=rows)
         payload = {"material_path": _MATERIAL_PATH, "review_file": "review.md"}
         manifest["resources_path"] = str(resources)
+        if transport == "antigravity_cli":
+            # agy runs only explicitly permitted commands: the live-tested exact regex rule for the
+            # plain read-back the task suggests. Its file tools need no permit.
+            from ..invocation.invocation_antigravity_cli_execution import antigravity_command_permit
+            manifest["command_permits"] = [antigravity_command_permit("Get-Content " + payload["review_file"])]
         manifest["expected"] = {"material_sha256": _sha256(material)}
     elif pattern == "code_change":
         project = run_directory / "project"
@@ -609,17 +621,33 @@ def _succeeded(call) -> bool:
     return True
 
 
-_READ_STEPS = {"Read", "Bash", "command_execution"}
+_READ_STEPS = {"Read", "Bash", "command_execution", "read_file", "run_command"}
+# Antigravity's stream reports a file read as a summary ("N lines, M bytes"), not its content,
+# and a file write by its path only.
+_SUMMARY_READ_STEPS = {"read_file"}
+_PATH_ONLY_WRITE_STEPS = {"write_file"}
 
 
 def _readbacks(calls, *, file_name: str, marker: str, after: int = -1) -> list[int]:
-    """Indices of completed read steps after `after` that name file_name and whose result, not request, shows marker."""
+    """Indices of completed read steps after `after` that name file_name and whose result, not request, shows marker.
+
+    A summary-only read (Antigravity read_file) cannot show the marker. It counts
+    only when it follows the last logged write naming the same file; the file's
+    content is then shown by the host's own disk checks, not by the log.
+    """
     found = []
+    writes = [index for index, call in enumerate(calls)
+              if call.get("tool_name") in _PATH_ONLY_WRITE_STEPS and file_name in _text(call.get("request"))]
     for index, call in enumerate(calls):
         if index <= after or call.get("tool_name") not in _READ_STEPS or not _succeeded(call):
             continue
         request = _text(call.get("request"))
-        if file_name in request and marker not in request and marker in _text(call.get("response")):
+        if file_name not in request:
+            continue
+        if call.get("tool_name") in _SUMMARY_READ_STEPS:
+            if writes and index > writes[-1]:
+                found.append(index)
+        elif marker not in request and marker in _text(call.get("response")):
             found.append(index)
     return found
 
@@ -683,7 +711,10 @@ def _check_file_review(checks, manifest, record, calls, output):
     checks.add("review_contains_material_fact", f"Release code: {code}" in lines, f"expected 'Release code: {code}'")
     checks.add("review_has_findings", len(bullets) >= 1, f"{len(bullets)} bullet lines")
     readbacks = _readbacks(calls, file_name=payload["review_file"], marker=code) if code else []
-    checks.add("review_read_back_in_log", readbacks, f"read steps showing the saved fact: {readbacks}")
+    summary_only = [index for index in readbacks if calls[index].get("tool_name") in _SUMMARY_READ_STEPS]
+    checks.add("review_read_back_in_log", readbacks, f"read steps showing the saved fact: {readbacks}" + (
+        f"; summary-only reads after the last write {summary_only}: the provider log does not contain the "
+        "read content, which the host file checks above show" if summary_only else ""))
     checks.add("output_review_file", isinstance(output.get("review_file"), str)
                and Path(output["review_file"].strip()).name == payload["review_file"], output.get("review_file"))
     checks.add("output_release_code", output.get("release_code") == code, output.get("release_code"))
@@ -874,9 +905,9 @@ def build_parser():
                              help="The CLI to run; never switched automatically")
         command.add_argument("--root", required=True, type=Path,
                              help="Example root; each run creates a new subfolder (use an ordinary user folder)")
-        command.add_argument("--cli-path", type=Path, help="Native claude.exe/codex.exe (default: PATH lookup)")
-        command.add_argument("--model", help="Model for this call (required for codex_cli)")
-        command.add_argument("--effort", help="Effort for this call (required for codex_cli)")
+        command.add_argument("--cli-path", type=Path, help="Native claude.exe/codex.exe/agy.exe (default: PATH lookup)")
+        command.add_argument("--model", help="Model for this call (required for codex_cli and antigravity_cli)")
+        command.add_argument("--effort", help="Effort for this call (required for codex_cli and antigravity_cli)")
         command.add_argument("--run-timeout-seconds", type=int, help="Outer time limit for this call (default 1200)")
     check = commands.add_parser("check")
     check.add_argument("--run-dir", required=True, type=Path, help="Folder created by prepare or run")
@@ -907,7 +938,7 @@ def main(argv=None) -> int:
     return 0 if args.command == "prepare" or result["passed"] else 1
 
 
-__all__ = ["PATTERN_NAMES", "TRANSPORTS", "EXAMPLE_VERSION", "MCP_CONNECTION", "MCP_TOOL",
+__all__ = ["PATTERN_NAMES", "TRANSPORTS", "ANTIGRAVITY_PATTERNS", "EXAMPLE_VERSION", "MCP_CONNECTION", "MCP_TOOL",
            "build_pattern_workflow", "module_id_for", "pattern_source", "pattern_requirements",
            "write_pattern_source", "prepare_pattern_example", "run_pattern_example", "check_pattern_example", "main"]
 

@@ -34,9 +34,10 @@ _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _forwarded_variable(name: str) -> bool:
+    from ..invocation.invocation_antigravity_cli_execution import _ENVIRONMENT_KEYS as antigravity_keys
     from ..invocation.invocation_claude_cli_execution import _ENVIRONMENT_KEYS as claude_keys
     from ..invocation.invocation_codex_module_invocation import _ENVIRONMENT_KEYS as codex_keys
-    return name in claude_keys | codex_keys
+    return name in claude_keys | codex_keys | antigravity_keys
 
 
 def _definition_source(*, workflow_id, version, release_store, release_database_url_env, release_schema,
@@ -150,17 +151,26 @@ def run_local_workflow_test(
             or project directory, or only declared MCP connections with the
             shell tool off; both take denied or provider_managed network. It
             requires explicit model_id and effort; unsupported requirements are
-            rejected, never reduced to fit.
+            rejected, never reduced to fit. antigravity_cli (agy, adapter v1)
+            runs only the structured_output shape (tool_free, workspace none,
+            no tools, network denied) and the file_review shape (agent,
+            own_draft_read_write, exactly read/search/edit/shell,
+            provider_managed), both with native structured output, and also
+            requires explicit model_id and effort; every other shape is refused
+            with ADAPTER_CAPABILITY_UNSUPPORTED before a model starts.
         model_id: This call's concrete model ID; None falls back through the same
             layers to the Claude default.
-            Codex requires an explicit model. Claude verifies observed model
-            identity, allowing its known CLI [1m] selector. Codex retains the
-            requested identity and available Provider facts without inventing
-            an unreported actual response model. Model names do not select transport.
+            Codex and Antigravity require an explicit model. Claude verifies
+            observed model identity, allowing its known CLI [1m] selector.
+            Antigravity requires its init event to report the requested model.
+            Codex retains the requested identity and available Provider facts
+            without inventing an unreported actual response model. Model names
+            do not select transport.
         reasoning_profile: This call's effort; None falls back through the same
             layers to Runtime's default. A model or effort written in a layer
             whose transport differs from the resolved transport is rejected.
-            Required for codex_cli; no default is inferred from another Provider.
+            Required for codex_cli and antigravity_cli; no default is inferred
+            from another Provider.
         run_timeout_seconds: Total synchronous work budget in seconds through the four layers; default 1200.
         parent_run: Optional live context issued by the active managed parent host.
             JSON, arbitrary deadlines and cross-process contexts are rejected.
@@ -172,8 +182,11 @@ def run_local_workflow_test(
             Both definition modes use the same root configuration. On Windows
             the PATH lookup finds the native program (claude.exe, codex.exe);
             a .cmd/.bat/.ps1 launcher is not started because it would re-parse
-            the exact arguments. Each CLI uses the host's own login and
-            configuration, never credentials from task JSON.
+            the exact arguments. For antigravity_cli, when PATH has no agy.exe
+            (a process started before the installer changed PATH), the fixed
+            installed location %LOCALAPPDATA%\\agy\\bin\\agy.exe is used if present.
+            Each CLI uses the host's own login and configuration, never
+            credentials from task JSON.
         resources_path: Declarative resource JSON with material_root,
             material_files, read_only_dependencies and commands; relative paths
             resolve against that file. Excludes the four decomposed resource
@@ -240,7 +253,11 @@ def run_local_workflow_test(
             Claude renders them as Bash(<permit>) allow rules under dontAsk: they
             pre-approve those commands, Claude's built-in read-only commands still
             run, and other commands are denied. Without permits Runtime adds no
-            Bash allow rule. Codex cannot express per-call permits and refuses them.
+            Bash allow rule. Antigravity renders each permit as an agy
+            command(<permit>) allow rule in its session settings; the
+            live-tested body is regex: plus Python re.escape of the complete
+            command (antigravity_command_permit), and without permits no command
+            is allowed. Codex cannot express per-call permits and refuses them.
         codex_execution_mode: Per-call host resource choice, configured (default)
             preserves the existing CLI permission configuration. host selects
             Codex native host execution only for agent, explicit_project_read_write,
@@ -402,10 +419,13 @@ def run_local_workflow_test(
             material_files=material_files, read_only_dependencies=dependencies, commands=commands)
         dependencies = (() if resource_body is None else
             tuple(Path(value) for value in parse_local_resources(resource_body)["read_only_dependencies"]))
-        program = {"claude_cli": "claude", "codex_cli": "codex"}[selected_profile.transport_kind]
+        program = {"claude_cli": "claude", "codex_cli": "codex", "antigravity_cli": "agy"}[selected_profile.transport_kind]
         executable = cli_path if cli_path is not None else config["provider_cli_paths"].get(selected_profile.transport_kind)
         if executable is None:
             executable = HOST_PLATFORM.resolve_cli_program(program, os.environ)
+        if executable is None and selected_profile.transport_kind == "antigravity_cli":
+            from ..invocation.invocation_antigravity_cli_execution import installed_agy_program
+            executable = installed_agy_program(os.environ)
         if executable is None:
             raise FileNotFoundError(f"{program} CLI executable is unavailable; provide cli_path, provider_cli_paths "
                                     "or a native program on host PATH")
@@ -425,6 +445,10 @@ def run_local_workflow_test(
                 workspace_root=workspace, cli_path=executable, read_only_dependencies=dependencies,
                 adapter_binding=(selected_profile.executor_adapter_id, selected_profile.executor_adapter_revision),
                 **observation, **resources)
+        elif selected_profile.transport_kind == "antigravity_cli":
+            from ..invocation.invocation_antigravity_cli_execution import AntigravityCliAdapter
+            adapter = AntigravityCliAdapter(release_registry=saved.registry, artifact_host=artifacts,
+                workspace_root=workspace, cli_path=executable, read_only_dependencies=dependencies, **resources)
         elif (selected_profile.executor_adapter_id, selected_profile.executor_adapter_revision) == (
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_id,
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_revision):

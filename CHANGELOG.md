@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0.dev18
+
+- Add the Antigravity CLI (`agy`) as a third transport, `antigravity_cli` (adapter `antigravity_cli_adapter@v1`, provider `google`). This first binding runs exactly two requirement shapes:
+  - `structured_output`: tool-free, inline input, workspace `none`, no tools, network `denied`.
+  - `file_review`: agent, inline input, `own_draft_read_write`, exactly read/search/edit/shell, network `provider_managed`.
+  - Both need native structured output and an explicit model and effort (no default). Every other shape (explicit project or `code_change`, MCP or `mcp_data`, callbacks, recorded commands, prompt-only JSON, Gateway input) fails with `ADAPTER_CAPABILITY_UNSUPPORTED` during Profile preparation, before any folder, process or model.
+- Per call Runtime writes three files and starts agy once, with the argv the passing native probes used (`--input-format stream-json --output-format stream-json --json-schema FILE --agent agent-runtime-task --model M --effort E --settings FILE --disable-slash-commands`, no `-p`):
+  - a custom primary agent in `<cwd>/.agents/agents/agent-runtime-task.md`. `structured_output` lists only `finish`, the CLI's structured-result mechanism. `file_review` lists `view_file`, `write_to_file`, `replace_file_content`, `run_command`, `command_status` and `finish`; search goes through the native Shell, and `grep_search` is not used.
+  - session-only settings passed with `--settings`; the global agy settings are never written. `structured_output` denies every file, command, MCP and URL operation. `file_review` accepts edits in its private scratch cwd, allows reads of the scratch, the read-only materials and selected dependencies, and allows exactly the host's `command_permits`, rendered as `command(<permit>)`. It denies writes to materials and to the agent folder. No permit means no command allow rule. `antigravity_command_permit(command)` returns the live-tested body: `regex:` plus `re.escape` of the complete command.
+  - the canonical registered output schema, unchanged.
+  - stdin is one stream-json user event (the frozen envelope, or the existing Invocation Locations section plus the envelope for `file_review`), then EOF. The trace keeps both `actual_prompt` and the exact `stdin_jsonl`.
+- Success needs exit 0, one `init` and one `result` event, `result.status` `SUCCESS`, the generated agent and the requested model in `init`, and a `result.structured_output` object valid against the canonical schema. Response text is never parsed. Each failure has its own code (`antigravity_cli_structured_output_missing`, `_error_result` with the actual status, `_agent_not_applied`, `_model_identity_mismatch`, `_nonzero_exit`, `_result_missing_or_invalid`, `_usage_invalid`, `_timeout`, `_interrupted`, `_cleanup_failed`). A tool request the CLI soft-denies in headless mode stays a failed tool step and a stderr notice; by itself it does not fail the Attempt.
+- Usage: `output_tokens` is taken as reported (agy's `thinking_tokens` are already part of it and are never added). Whether agy's `input_tokens` includes `cache_read_tokens` is not established, so input total, cache read, cache creation and ordinary input stay unknown; the raw usage row is kept in the trace.
+- Inspection's provider log pairs agy tool steps by `step_index`. A read that the stream reports only as a summary (`N lines, M bytes`) and a write without content are explicit content limitations. `finish` and the `init.tools` catalog are never counted as task tools.
+- `run_local_workflow_test`, `agent-runtime-test-run --transport antigravity_cli`, `provider_cli_paths.antigravity_cli` and the packaged `structured_output` and `file_review` examples accept the new transport. Program lookup: explicit path, configured path, native `agy.exe` on PATH, then `%LOCALAPPDATA%\agy\bin\agy.exe`.
+- `agent-runtime-setup --provider antigravity [--antigravity-path EXE]` records the program and installs the Skills. It runs only `agy --version`; login is reported `not_verified` because agy has no documented status command, and no auth file or model listing is read. `--provider both` still means Claude plus Codex. `--mcp` is refused for Antigravity.
+- The architecture registry now also lists `conformance_host_setup.py`, which 0.2.0.dev17 had left unregistered.
+- Claude and Codex behavior, saved definitions, records and replay are unchanged.
+
 ## 0.2.0.dev17
 
 - Add the `agent-runtime-setup --root DIR --provider claude|codex|both [--claude-path EXE] [--codex-path EXE] [--mcp NAME ...] [--mcp-config FILE]` console entry. It prepares a project in one command.

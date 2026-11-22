@@ -1,4 +1,4 @@
-"""Installed setup CLI: prepare one project root for Runtime use with Claude and/or Codex.
+"""Installed setup CLI: prepare one project root for Runtime use with Claude, Codex or Antigravity.
 
 The command is agent-runtime-setup. It composes existing pieces only:
 setup_runtime (operator Skills), load_runtime_config (the one host config),
@@ -23,14 +23,19 @@ from ..foundation.foundation_environment_setup import (
     _MCP_NAME, _RESERVED_MCP_NAMES, _parse_runtime_config, _read, _target, _write,
     load_runtime_config, setup_runtime, validate_mcp_connection_entries,
 )
+from ..invocation.invocation_antigravity_cli_execution import installed_agy_program
 from ..invocation.invocation_codex_module_invocation import validate_codex_mcp_connections
 from ..invocation.invocation_host_platform_selection import HOST_PLATFORM
 from ..invocation.invocation_process_execution import run_cli_process
 
 
-_TRANSPORTS = {"claude": ("claude_cli",), "codex": ("codex_cli",), "both": ("claude_cli", "codex_cli")}
-_PROGRAM_NAMES = {"claude_cli": "claude", "codex_cli": "codex"}
-_LOGIN_COMMANDS = {"claude_cli": "claude auth login", "codex_cli": "codex login"}
+# "both" keeps meaning Claude plus Codex; Antigravity is selected only by name.
+_TRANSPORTS = {"claude": ("claude_cli",), "codex": ("codex_cli",), "both": ("claude_cli", "codex_cli"),
+               "antigravity": ("antigravity_cli",)}
+_PROGRAM_NAMES = {"claude_cli": "claude", "codex_cli": "codex", "antigravity_cli": "agy"}
+_PATH_FLAGS = {"claude_cli": "--claude-path", "codex_cli": "--codex-path", "antigravity_cli": "--antigravity-path"}
+_LOGIN_COMMANDS = {"claude_cli": "claude auth login", "codex_cli": "codex login",
+                   "antigravity_cli": "agy, completing its sign-in when it asks"}
 _PROBE_SECONDS = 15
 _PROBE_OUTPUT_BYTES = 1 << 20
 # Codex `mcp get --json` keys that describe the listing, not the connection.
@@ -90,7 +95,14 @@ def _probe(program: str, arguments: list[str], root: Path) -> tuple[int | None, 
 
 
 def _login(transport: str, program: str, root: Path) -> dict:
-    """Login status from the CLI's own status command; only a summary is kept."""
+    """Login status from the CLI's own status command; only a summary is kept.
+
+    Antigravity has no documented login-status command. Setup neither reads its
+    authentication files nor treats a model listing as sign-in evidence, so the
+    status is not_verified until a real call succeeds.
+    """
+    if transport == "antigravity_cli":
+        return {"login": "not_verified"}
     if transport == "claude_cli":
         code, output = _probe(program, ["auth", "status", "--json"], root)
         try:
@@ -110,18 +122,20 @@ def _prepare_program(transport: str, explicit: Path | None, configured: Path | N
                      missing: list[str]) -> tuple[dict, str | None]:
     """Choose, start-check and probe one provider program; return its report and a path to write."""
     name = _PROGRAM_NAMES[transport]
-    flag = f"--{name}-path"
+    flag = _PATH_FLAGS[transport]
     if explicit is not None:
         candidates = [(os.path.abspath(explicit), "explicit")]
     elif configured is not None:
         candidates = [(str(configured), "configured")]
     else:
+        fallback = ((installed_agy_program(os.environ), "installed_path") if transport == "antigravity_cli"
+                    else (_npm_package_program(name), "npm_package"))
         candidates = [(program, source) for program, source in (
-            (HOST_PLATFORM.resolve_cli_program(name, os.environ), "path"),
-            (_npm_package_program(name), "npm_package")) if program is not None]
+            (HOST_PLATFORM.resolve_cli_program(name, os.environ), "path"), fallback) if program is not None]
     if not candidates:
-        missing.append(f"{transport}: no native {name} program on PATH or in its npm package; install the CLI "
-                       f"or pass {flag} EXE")
+        where = ("on PATH or at %LOCALAPPDATA%\\agy\\bin\\agy.exe" if transport == "antigravity_cli"
+                 else "on PATH or in its npm package")
+        missing.append(f"{transport}: no native {name} program {where}; install the CLI or pass {flag} EXE")
         return {"program": None, "source": None, "started": False}, None
     failures = []
     for program, source in candidates:
@@ -130,7 +144,7 @@ def _prepare_program(transport: str, explicit: Path | None, configured: Path | N
             report = {"program": program, "source": source, "started": True,
                       "version": (output.strip().splitlines() or [""])[0][:200],
                       **_login(transport, program, root)}
-            if report["login"] != "logged_in":
+            if report["login"] not in ("logged_in", "not_verified"):
                 missing.append(f"{transport}: login status is {report['login']}; the human signs in natively "
                                f"({_LOGIN_COMMANDS[transport]}) and then reruns this setup")
             return report, (None if source == "configured" else program)
@@ -316,7 +330,11 @@ def _with_enabled_state(transport: str, name: str, entry: dict, native_disabled:
 def _next_steps(root: Path, providers: dict, connections: dict) -> list[str]:
     steps = []
     for transport, report in providers.items():
-        if report["started"] and report.get("login") != "logged_in":
+        if report["started"] and report.get("login") == "not_verified":
+            steps.append(f"Human: if {transport} is not signed in yet, sign in natively ({_LOGIN_COMMANDS[transport]}) "
+                         "in a terminal. The CLI has no documented login-status command, so setup cannot check it; "
+                         "the verification call below shows whether the sign-in works. Setup never starts a login.")
+        elif report["started"] and report.get("login") != "logged_in":
             steps.append(f"Human: sign in to {transport} natively ({_LOGIN_COMMANDS[transport]}) in a terminal, "
                          "then rerun this setup command to refresh the status. Setup never starts a login.")
     for transport, entries in connections.items():
@@ -333,7 +351,7 @@ def _next_steps(root: Path, providers: dict, connections: dict) -> list[str]:
     for transport, report in providers.items():
         if not report["started"]:
             continue
-        extra = ("--model", "<model>", "--effort", "<effort>") if transport == "codex_cli" else ()
+        extra = ("--model", "<model>", "--effort", "<effort>") if transport in ("codex_cli", "antigravity_cli") else ()
         steps.append(f"Agent (after any human steps above): verify {transport} with one real model call using the "
                      "packaged check: " + _shell_command(
                          sys.executable, "-m", "agent_runtime.testing.conformance_pattern_examples", "run",
@@ -364,13 +382,14 @@ def _mcp_name(value: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-runtime-setup", description=(
-        "Prepare a project root for Runtime: install the operator Skills, record the native Claude/Codex "
+        "Prepare a project root for Runtime: install the operator Skills, record the native Claude/Codex/Antigravity "
         "programs and selected MCP connections in root/.runtime/config.json, and report what is still missing. "
         "It never logs in, approves tools or calls a model."))
     parser.add_argument("--root", required=True, type=Path, help="Project root to prepare (created when absent).")
-    parser.add_argument("--provider", required=True, choices=sorted(_TRANSPORTS), help="CLI(s) to prepare: claude, codex or both.")
+    parser.add_argument("--provider", required=True, choices=sorted(_TRANSPORTS), help="CLI(s) to prepare: claude, codex, both (Claude and Codex) or antigravity (agy; structured_output and file_review only, no MCP).")
     parser.add_argument("--claude-path", type=Path, help="Native claude.exe to record; replaces the configured program. Default: the configured program, else PATH, else the npm package.")
     parser.add_argument("--codex-path", type=Path, help="Native codex.exe to record; replaces the configured program. Default: the configured program, else PATH, else the npm package.")
+    parser.add_argument("--antigravity-path", type=Path, help="Native agy.exe to record; replaces the configured program. Default: the configured program, else PATH, else %%LOCALAPPDATA%%\\agy\\bin\\agy.exe.")
     parser.add_argument("--mcp", action="append", default=[], type=_mcp_name, metavar="NAME", help="Existing MCP connection to add for each selected provider (repeatable). Unselected connections are never read or changed.")
     parser.add_argument("--mcp-config", type=Path, metavar="FILE", help="Explicit source for --mcp: an existing Runtime config (mcp_servers.<transport>.<name>, copied with its tool, approval and environment-name choices) or a Claude mcpServers file. Without it Codex reads codex mcp get NAME --json.")
     return parser
@@ -405,9 +424,13 @@ def main(argv=None):
     if args.mcp_config is not None and not args.mcp:
         parser.error("--mcp-config is a source for the connections selected with --mcp NAME")
     transports = _TRANSPORTS[args.provider]
-    for transport, value in (("claude_cli", args.claude_path), ("codex_cli", args.codex_path)):
+    explicit = {"claude_cli": args.claude_path, "codex_cli": args.codex_path, "antigravity_cli": args.antigravity_path}
+    for transport, value in explicit.items():
         if value is not None and transport not in transports:
-            parser.error(f"--{_PROGRAM_NAMES[transport]}-path needs --provider {_PROGRAM_NAMES[transport]} or both")
+            choices = "antigravity" if transport == "antigravity_cli" else f"{_PROGRAM_NAMES[transport]} or both"
+            parser.error(f"{_PATH_FLAGS[transport]} needs --provider {choices}")
+    if args.mcp and "antigravity_cli" in transports:
+        parser.error("--mcp is not available for --provider antigravity: MCP is outside the first Antigravity binding")
     root = Path(args.root).resolve()
     report = {"root": str(root), "status": "failed", "changed_paths": [], "providers": {}, "mcp_servers": {},
               "missing": [], "next_steps": [],
@@ -427,7 +450,6 @@ def main(argv=None):
         missing = report["missing"]
         paths = dict(document.get("provider_cli_paths", {}))
         servers = {transport: dict(entries) for transport, entries in document.get("mcp_servers", {}).items()}
-        explicit = {"claude_cli": args.claude_path, "codex_cli": args.codex_path}
         for transport in transports:
             program, write = _prepare_program(transport, explicit[transport],
                                               config["provider_cli_paths"].get(transport), root, missing)

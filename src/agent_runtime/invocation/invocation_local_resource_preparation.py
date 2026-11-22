@@ -142,7 +142,8 @@ def _dependencies(values):
 
 # Current bindings that accept frozen materials, dependencies and commands.
 _RESOURCE_BINDINGS = {("claude_cli_adapter", "v4", "claude_cli"),
-                      ("codex_cli_agent_workspace_executor", "v5", "codex_cli")}
+                      ("codex_cli_agent_workspace_executor", "v5", "codex_cli"),
+                      ("antigravity_cli_adapter", "v1", "antigravity_cli")}
 
 
 def _profile_resources(profile, *, used, commands):
@@ -157,7 +158,7 @@ def _profile_resources(profile, *, used, commands):
             or profile.network_policy not in {"denied", "provider_managed"} or profile.gateway_access_reasons
             or not set(profile.tool_policy) & {"read", "search", "edit", "shell"}):
         raise LocalResourceError("local files/dependencies/commands require a supported agent binding "
-                                 "(Claude v4 or Codex workspace v5) with a native file tool",
+                                 "(Claude v4, Codex workspace v5 or Antigravity v1) with a native file tool",
                                  error_code="ADAPTER_CAPABILITY_UNSUPPORTED")
     if commands and sys.platform != "darwin":
         raise LocalResourceError("declared local commands require macOS sandbox-exec",
@@ -573,13 +574,14 @@ def compose_invocation_prompt(locations: dict | None, envelope: str) -> str:
 
 
 def describe_local_resources(*, profile, body: bytes | None) -> str:
-    """Render the Claude or Codex workspace layout for exact request rebuilding.
+    """Render the Claude, Codex or Antigravity workspace layout for exact request rebuilding.
 
     Claude v2/v3 and Codex workspace v3 keep their exact original texts for
     committed replay; they grant no execution capability. The v4 texts describe
     the actual layout of each workspace policy (private draft, explicit project,
     none); explicit command/callback extension calls keep the earlier scratch
-    layout. Earlier bindings and Codex tool-free keep empty descriptions. Only
+    layout. Antigravity v1 file_review uses the Codex scratch-cwd text. Earlier
+    bindings and Codex and Antigravity tool-free keep empty descriptions. Only
     relative paths appear, so the prompt hash does not vary per Attempt.
     Resource capture/admission and the Adapter still require the current revision.
     The private material_root/read_only_dependencies
@@ -590,6 +592,9 @@ def describe_local_resources(*, profile, body: bytes | None) -> str:
     binding = (profile.executor_adapter_id, profile.executor_adapter_revision, profile.transport_kind)
     if binding in {("claude_cli_adapter", "v4", "claude_cli"), ("codex_cli_agent_workspace_executor", "v4", "codex_cli"), ("codex_cli_agent_workspace_executor", "v5", "codex_cli")}:
         return _describe_v4(profile, document, codex=binding[0] == "codex_cli_agent_workspace_executor")
+    if binding == ("antigravity_cli_adapter", "v1", "antigravity_cli") and profile.execution_mode == "agent":
+        # The same scratch-cwd layout as Codex: cwd is the private scratch, materials at ../materials.
+        return _describe_v4(profile, document, codex=True)
     if (profile.executor_adapter_id, profile.executor_adapter_revision, profile.transport_kind) == (
             "codex_cli_agent_workspace_executor", "v3", "codex_cli"):
         sections = ["## Runtime Input Resources", "The task input is available at ../materials/task_input.",
