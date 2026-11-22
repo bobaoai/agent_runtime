@@ -747,9 +747,14 @@ Locations 段）。trace 分别保存 `actual_prompt` 与准确的 `stdin_jsonl`
 `work/scratch` 为 cwd 并接受其中的编辑，允许读取 scratch、只读 materials 与所选依赖，拒绝写入
 materials 和 agent 目录；命令只按宿主本次 `command_permits` 渲染为 `command(<permit>)` 允许规则，
 无许可即无命令允许规则。已实测的规则体是 `regex:` 加完整命令的 Python `re.escape`
-（`antigravity_command_permit`）；纯前缀写法未经实测，不作声明，匹配语义由 agy 自己决定。
+（`antigravity_command_permit`）；含空格、非 ASCII 字符与括号的解释器路径按此写法已实测运行。许可须非空、
+单行、不含 NUL。纯前缀写法未经实测，不作声明，匹配语义由 agy 自己决定。该函数只转义给定字符串，不解析
+`python` 别名、不规范化路径或引号、不合并命令；调用方用同一命令字符串写任务输入并生成许可，要求每条命令单独调用。
 headless 模式下无法获批的工具请求被 agy 软拒绝并在 stderr 说明，调用可继续并以 0 退出；
-Runtime 保留该工具步骤与 stderr，不把拒绝本身判为调用失败，也不把被拒工具记为成功。
+Runtime 保留该工具步骤与 stderr，不把拒绝本身判为调用失败，也不把被拒工具记为成功。结果因此没有
+`structured_output` 且 `result.denied_actions` 非空时，失败类别与代码不变（`schema`、
+`antigravity_cli_structured_output_missing`），信息先列出这些原生拒绝与失败的工具步骤，trace 另存
+`native_denied_actions`；不解析 stderr，不拆分或重放被拒命令。
 
 结果接受条件：退出码 0、恰有一个 `init` 与一个 `result` 事件、`result.status` 为 `SUCCESS`、
 `init.agent` 是生成的 agent、`init.model` 等于所请求模型，且 `result.structured_output` 是通过

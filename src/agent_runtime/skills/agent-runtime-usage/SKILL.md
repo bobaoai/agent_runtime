@@ -66,7 +66,7 @@ metadata:
 | 任务含义、prompt、输入输出 schema | 任务 owner | 为了套用某个 preset 改写任务指令或 schema |
 | Module 运行要求 | 任务 owner 在注册前选定 preset；保存后不可变 | 运行时改工具、改网络策略，或手改 `.runtime` JSON |
 | 模型、effort、transport、时限 | 每次调用或执行参数文件 | 把模型写进 preset 或 source；Codex 未给模型时自动改用 Claude |
-| Shell 命令范围 | 宿主每次给 Claude 的 `--command-permit` | 给 Claude 开放裸 Bash；给 Codex 传逐条许可 |
+| Shell 命令范围 | 宿主每次给 Claude 的 `--command-permit`（Bash 规则）；Antigravity 同样逐次给出，为 agy 规则体，用 `antigravity_command_permit` 由任务输入中的同一命令字符串生成；Codex 由其 sandbox 与 execpolicy 决定 | 给 Claude 开放裸 Bash；给 Codex 传逐条许可；Antigravity 的任务命令与许可来自不同字符串，或任务允许改写路径、串联命令 |
 | MCP 连接与后端授权 | 宿主（连接配置）与服务 owner（授权） | 读取、复制或改写服务凭据；用 Runtime callback 代替 MCP |
 | 宿主配置与项目文件 | 宿主 | 样例或任务覆盖已有 `config.json`、项目文件或用户设置 |
 | 机器字段 | Runtime 代码（注册、选择文件、材料准备、记录保存） | 从目录名推断后手输 ID，从输出中抄写 ref/hash 到下一条命令，手算材料 sha256，或编辑选择文件 |

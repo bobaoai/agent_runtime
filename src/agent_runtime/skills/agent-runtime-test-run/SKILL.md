@@ -56,7 +56,9 @@ workspace 为 none、私有草稿或调用者的项目目录），以及 Codex C
 关闭 shell）。Codex 不支持逐条命令许可，收到 `--command-permit` 时报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
 Antigravity CLI（`antigravity_cli_adapter@v1`）首个绑定只运行 `structured_output` 与 `file_review` 两种要求形状，
 需显式模型与 effort；命令只按 `--command-permit` 允许（agy 规则体，已实测写法为 `regex:` 加完整命令的
-`re.escape`），其他形状在启动模型前报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
+`re.escape`，由 `antigravity_command_permit` 生成，它只转义给定字符串）。任务输入里的每条命令与其许可须来自
+同一字符串，并要求每条命令单独一次工具调用（见随包 registration runbook 的 `antigravity-command-permits`）。
+其他形状在启动模型前报告 `ADAPTER_CAPABILITY_UNSUPPORTED`。
 Runtime 不会把有工具 Module 降为无工具；完整相容性以当前安装的 CLI 和自动 API 文档为准。请求超出当前公开
 参数时，报告准确缺口，交 Runtime 维护者处理，不临时拼执行器或增加参数。
 

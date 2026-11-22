@@ -449,6 +449,27 @@ Claude 的 Shell 命令只按宿主给出的 `--command-permit RULE`（可重复
 例如 `--command-permit "python -m pytest:*"`；未给许可时 Runtime 不添加 Bash 允许规则。Codex 不支持逐次许可。
 统一日志按真实返回 ID 关联父进程和 CLI 观察；没有配对证据就明确不完整，不能凭命令名猜测。
 
+<a id="antigravity-command-permits"></a>
+
+Antigravity（`file_review`）的命令同样只按 `--command-permit` 允许：每条许可是 agy 规则体，渲染为本次会话设置中的
+`command(<permit>)`。已实测写法由 `antigravity_command_permit(command)` 生成，即 `regex:` 加完整命令字符串的
+Python `re.escape`；含空格、非 ASCII 字符与括号的解释器路径按此写法已实测运行。许可须非空、单行、不含 NUL。
+该函数只转义给定的字符串：不把 `python` 解析为某个解释器，不规范化路径分隔符或引号，也不合并分别许可的命令。
+调用方在代码里用所选 Runtime Python 把每条命令只构造一次，把这同一字符串原样写进任务输入，并由同一值生成许可；
+任务写明每条命令单独一次工具调用，不改路径或引号、不用 `;` 串联：
+
+```python
+from agent_runtime.invocation.invocation_antigravity_cli_execution import antigravity_command_permit
+
+# runtime_python 例如 Path("D:/Program Files (x86)/Agent Runtime/env/Scripts/python.exe")
+task_commands = [f"& '{runtime_python.as_posix()}' 'build.py'"]          # 原样写进任务输入
+permits = [antigravity_command_permit(item) for item in task_commands]  # 同一值生成 --command-permit
+```
+
+模型改写的字符串（例如把 `python` 换成绝对路径的 `python.exe`，或把两条命令用 `;` 连接）不是许可所依据的字符串，
+实际运行中曾被 agy 拒绝。拒绝后若结果没有 `structured_output`，失败仍是 `antigravity_cli_structured_output_missing`，
+信息先列出 agy 的 `denied_actions` 与失败的工具步骤；Runtime 不拆分、不重放被拒命令，也不放宽许可。
+
 自定义 callback 使用 Python 的 `tool_session_factory`，由可信宿主提供函数定义与实际会话；
 多节点入口使用 `tool_session_factory_for_node`。它们不是 `--resources` 字段，也不是普通 CLI
 可从 JSON 导入的函数或服务。非原生工具名须匹配 Module/Profile 声明，工具 schema 由 factory 定义并固定；
