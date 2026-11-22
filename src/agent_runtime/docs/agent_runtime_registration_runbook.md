@@ -462,7 +462,8 @@ Python `re.escape`；含空格、非 ASCII 字符与括号的解释器路径按�
 from agent_runtime.invocation.invocation_antigravity_cli_execution import antigravity_command_permit
 
 # runtime_python 例如 Path("D:/Program Files (x86)/Agent Runtime/env/Scripts/python.exe")
-task_commands = [f"& '{runtime_python.as_posix()}' 'build.py'"]          # 原样写进任务输入
+python_literal = runtime_python.as_posix().replace("'", "''")            # PowerShell 单引号字面量
+task_commands = [f"& '{python_literal}' 'build.py'"]                     # 原样写进任务输入
 permits = [antigravity_command_permit(item) for item in task_commands]  # 同一值生成 --command-permit
 ```
 
