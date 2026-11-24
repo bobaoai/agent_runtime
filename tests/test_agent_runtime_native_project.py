@@ -1,9 +1,12 @@
-"""Native project execution: option validation, unchanged defaults, rendering, records and CLI forwarding.
+"""Native project execution: validation, refusals before setup, default argv/settings, native rendering,
+CLI forwarding and the example check's evidence rules.
 
-Real Provider coverage of the same mode lives in tests/test_agent_runtime_pattern_examples.py
-(test_real_cli_native_project_example), gated by AGENT_RUNTIME_REAL_RUN=1.
+Execution records (trace and effective_configuration) are verified through real runs of the packaged
+native_project example (tests/test_agent_runtime_pattern_examples.py, test_real_cli_native_project_example,
+gated by AGENT_RUNTIME_REAL_RUN=1); no Provider substitute stands in for them here.
 """
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -40,10 +43,16 @@ def _claude_adapter(tmp_path, *, native_project, mcp=None, permits=()):
         native_project=native_project)
 
 
+def _settings(base, profile, *, native_project, declared=()):
+    """The settings the execute path would send, from the same _call_settings it uses."""
+    return claude._call_settings(profile=profile, cwd=base / "project", materials=base / "work" / "materials",
+        read_dependencies=(), write_rule="./**", cli_temporary=base / "tmp", writable_draft=False,
+        native_project=native_project, mcp_declared=bool(declared))
+
+
 def _render(adapter, profile, *, declared=()):
-    settings = ({"autoMemoryEnabled": False, "disableAllHooks": True} if adapter._native_project else
-                {"permissions": {"blockReadsOutsideWorkingDirectories": True,
-                                 "blockWritesOutsideWorkingDirectories": True, "additionalDirectories": []}})
+    base = adapter._cli_path.parent
+    settings = _settings(base, profile, native_project=adapter._native_project, declared=declared)
     return adapter.build_command(profile=profile, settings=settings, output_schema={"type": "object"},
         mcp_config_path=Path("mcp.json") if declared else None, declared_mcp=declared, write_rule="./**")
 
@@ -122,6 +131,76 @@ def test_run_refuses_incompatible_native_input_before_setup(tmp_path, arguments,
 
 
 @pytest.mark.deterministic
+@pytest.mark.parametrize("arguments", [
+    {"material_root": Path("materials"), "material_files": ({"relative_path": "a.md", "sha256": "0" * 64,
+                                                              "executable": False},)},
+    {"commands": ({"command_id": "c", "argv": ["x"], "cwd": "scratch", "timeout_seconds": 5},)},
+    {"read_only_dependencies": (Path("dependency"),)},
+    {"resources_path": Path("resources.json")},
+])
+def test_run_refuses_native_resources_before_setup(tmp_path, arguments):
+    root = tmp_path / "must_not_create"
+    with pytest.raises(NativeProjectUnsupportedError, match="native_project"):
+        run_local_workflow_test(root, "missing", input_payload={}, native_project=True,
+                                project_directory=tmp_path, **arguments)
+    assert not root.exists()
+
+
+class _SetupReached(Exception):
+    pass
+
+
+def _registered(short_root, preset, monkeypatch):
+    """A locally registered example Module and its selection; setup_runtime then raises if it is reached."""
+    pytest.importorskip("mcp")
+    from agent_runtime.foundation import foundation_environment_setup as foundation
+    from agent_runtime.registry.registry_definition_selection import selection_from_registration
+    from agent_runtime.registry.registry_plugin_registration import register_module
+    from agent_runtime.testing import conformance_pattern_examples as examples
+    host = short_root / "host"
+    source = examples.write_pattern_source(short_root / "source", preset)
+    result = register_module(host, source=source, module_version="v1",
+                             execution_requirements=examples.pattern_requirements(preset))
+    project = short_root / "project"
+    project.mkdir()
+
+    def reached(root):
+        raise _SetupReached(str(root))
+    monkeypatch.setattr(foundation, "setup_runtime", reached)
+    return host, selection_from_registration(result, root=host), project
+
+
+@pytest.mark.deterministic
+def test_native_profile_mismatch_is_refused_before_setup(short_root, monkeypatch):
+    host, selection, project = _registered(short_root, "file_review", monkeypatch)
+    with pytest.raises(NativeProjectUnsupportedError, match="explicit_project_read_write"):
+        run_local_workflow_test(host, selection=selection, input_payload={}, native_project=True,
+                                project_directory=project, transport_kind="claude_cli")
+
+
+@pytest.mark.deterministic
+def test_host_default_dependencies_are_refused_before_setup_and_cleared_explicitly(short_root, monkeypatch):
+    host, selection, project = _registered(short_root, "code_change", monkeypatch)
+    dependency = short_root / "dependency"
+    dependency.mkdir()
+    (host / ".runtime" / "config.json").write_text(json.dumps({"read_only_dependencies": [str(dependency)]}),
+                                                   encoding="utf-8")
+    with pytest.raises(NativeProjectUnsupportedError, match="read_only_dependencies"):
+        run_local_workflow_test(host, selection=selection, input_payload={}, native_project=True,
+                                project_directory=project, transport_kind="claude_cli")
+    with pytest.raises(_SetupReached):
+        run_local_workflow_test(host, selection=selection, input_payload={}, native_project=True,
+                                project_directory=project, transport_kind="claude_cli", read_only_dependencies=())
+
+
+@pytest.mark.deterministic
+def test_default_calls_still_run_setup_first(short_root, monkeypatch):
+    host, selection, project = _registered(short_root, "file_review", monkeypatch)
+    with pytest.raises(_SetupReached):
+        run_local_workflow_test(host, selection=selection, input_payload={}, transport_kind="claude_cli")
+
+
+@pytest.mark.deterministic
 def test_codex_host_without_native_project_keeps_its_exact_shape():
     with pytest.raises(codex.CodexCapabilityUnsupportedError):
         codex.validate_codex_execution_mode("host", profile=_profile("codex_cli", "mcp_data"))
@@ -130,21 +209,370 @@ def test_codex_host_without_native_project_keeps_its_exact_shape():
 
 # --- Claude rendering -------------------------------------------------------------------------
 
+DEV19_DEFAULT_ARGV = {
+ "claude:code_change:0": [
+  "<BASE>\\claude.exe",
+  "-p",
+  "--safe-mode",
+  "--disable-slash-commands",
+  "--strict-mcp-config",
+  "--mcp-config",
+  "{\"mcpServers\":{}}",
+  "--no-chrome",
+  "--no-session-persistence",
+  "--model",
+  "claude-opus-5[1m]",
+  "--effort",
+  "xhigh",
+  "--permission-mode",
+  "dontAsk",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--tools",
+  "Edit,Write,Read,Grep,Glob,Bash",
+  "--allowedTools",
+  "Read",
+  "Grep",
+  "Glob",
+  "Edit(./**)",
+  "--settings",
+  "{\"permissions\":{\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true,\"additionalDirectories\":[\"<BASE_JSON>\\\\work\\\\materials\"]}}",
+  "--json-schema",
+  "{\"type\":\"object\"}",
+  "--add-dir",
+  "<BASE>\\work\\materials"
+ ],
+ "claude:code_change:1": [
+  "<BASE>\\claude.exe",
+  "-p",
+  "--safe-mode",
+  "--disable-slash-commands",
+  "--strict-mcp-config",
+  "--mcp-config",
+  "{\"mcpServers\":{}}",
+  "--no-chrome",
+  "--no-session-persistence",
+  "--model",
+  "claude-opus-5[1m]",
+  "--effort",
+  "xhigh",
+  "--permission-mode",
+  "dontAsk",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--tools",
+  "Edit,Write,Read,Grep,Glob,Bash",
+  "--allowedTools",
+  "Read",
+  "Grep",
+  "Glob",
+  "Edit(./**)",
+  "Bash(python -m pytest:*)",
+  "--settings",
+  "{\"permissions\":{\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true,\"additionalDirectories\":[\"<BASE_JSON>\\\\work\\\\materials\"]}}",
+  "--json-schema",
+  "{\"type\":\"object\"}",
+  "--add-dir",
+  "<BASE>\\work\\materials"
+ ],
+ "claude:mcp_data:0": [
+  "<BASE>\\claude.exe",
+  "-p",
+  "--disable-slash-commands",
+  "--strict-mcp-config",
+  "--mcp-config",
+  "{\"mcpServers\":{}}",
+  "<BASE>\\mcp.json",
+  "--no-chrome",
+  "--no-session-persistence",
+  "--model",
+  "claude-opus-5[1m]",
+  "--effort",
+  "xhigh",
+  "--permission-mode",
+  "dontAsk",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--tools",
+  "Edit,Write,Read,Bash",
+  "--allowedTools",
+  "Read",
+  "Edit(./**)",
+  "mcp__team_data",
+  "--settings",
+  "{\"permissions\":{\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true,\"additionalDirectories\":[\"<BASE_JSON>\\\\work\\\\materials\"]}}",
+  "--json-schema",
+  "{\"type\":\"object\"}",
+  "--add-dir",
+  "<BASE>\\work\\materials"
+ ],
+ "codex:code_change:configured": [
+  "codex.exe",
+  "exec",
+  "-m",
+  "gpt-6-astra",
+  "-c",
+  "model_reasoning_effort=\"xhigh\"",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "approval_policy=\"never\"",
+  "-c",
+  "agents.enabled=false",
+  "-c",
+  "skills.include_instructions=false",
+  "-c",
+  "features.code_mode.excluded_tool_namespaces=[\"collaboration\",\"clock\"]",
+  "-c",
+  "mcp_servers={}",
+  "-c",
+  "features.skip_host_skill_discovery=true",
+  "-c",
+  "web_search=\"disabled\"",
+  "-c",
+  "features.shell_tool=true",
+  "-c",
+  "features.multi_agent=false",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.plugin_sharing=false",
+  "-c",
+  "features.apps=false",
+  "-c",
+  "features.browser_use=false",
+  "-c",
+  "features.computer_use=false",
+  "-c",
+  "features.skill_search=false",
+  "-c",
+  "features.tool_suggest=false",
+  "-c",
+  "features.memories=false",
+  "-c",
+  "features.view_image=false",
+  "-c",
+  "features.image_generation=false",
+  "-c",
+  "features.hooks=false",
+  "-c",
+  "features.workspace_dependencies=false",
+  "-c",
+  "allow_login_shell=false",
+  "-c",
+  "default_permissions=\"runtime_attempt\"",
+  "-c",
+  "permissions.runtime_attempt.extends=\":read-only\"",
+  "-c",
+  "permissions.runtime_attempt.filesystem={\"<BASE_JSON>\\\\work\\\\materials\"=\"read\", \"<BASE_JSON>\\\\project\"=\"write\"}",
+  "-C",
+  "<BASE>\\project",
+  "--skip-git-repo-check",
+  "--strict-config",
+  "--ephemeral",
+  "--json",
+  "-"
+ ],
+ "codex:code_change:host": [
+  "codex.exe",
+  "exec",
+  "-m",
+  "gpt-6-astra",
+  "-c",
+  "model_reasoning_effort=\"xhigh\"",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "approval_policy=\"never\"",
+  "-c",
+  "agents.enabled=false",
+  "-c",
+  "skills.include_instructions=false",
+  "-c",
+  "features.code_mode.excluded_tool_namespaces=[\"collaboration\",\"clock\"]",
+  "-c",
+  "mcp_servers={}",
+  "-c",
+  "features.skip_host_skill_discovery=true",
+  "-c",
+  "web_search=\"disabled\"",
+  "-c",
+  "features.shell_tool=true",
+  "-c",
+  "features.multi_agent=false",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.plugin_sharing=false",
+  "-c",
+  "features.apps=false",
+  "-c",
+  "features.browser_use=false",
+  "-c",
+  "features.computer_use=false",
+  "-c",
+  "features.skill_search=false",
+  "-c",
+  "features.tool_suggest=false",
+  "-c",
+  "features.memories=false",
+  "-c",
+  "features.view_image=false",
+  "-c",
+  "features.image_generation=false",
+  "-c",
+  "features.hooks=false",
+  "-c",
+  "features.workspace_dependencies=false",
+  "-c",
+  "allow_login_shell=false",
+  "-C",
+  "<BASE>\\project",
+  "-s",
+  "danger-full-access",
+  "--skip-git-repo-check",
+  "--strict-config",
+  "--ephemeral",
+  "--json",
+  "-"
+ ],
+ "codex:mcp_data:configured": [
+  "codex.exe",
+  "exec",
+  "-m",
+  "gpt-6-astra",
+  "-c",
+  "model_reasoning_effort=\"xhigh\"",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "approval_policy=\"never\"",
+  "-c",
+  "agents.enabled=false",
+  "-c",
+  "skills.include_instructions=false",
+  "-c",
+  "features.code_mode.excluded_tool_namespaces=[\"collaboration\",\"clock\"]",
+  "-c",
+  "mcp_servers={}",
+  "-c",
+  "mcp_servers.team_data={\"command\"=\"server.exe\", \"args\"=[\"--x\"], \"default_tools_approval_mode\"=\"approve\"}",
+  "-c",
+  "features.skip_host_skill_discovery=true",
+  "-c",
+  "web_search=\"disabled\"",
+  "-c",
+  "features.shell_tool=true",
+  "-c",
+  "features.multi_agent=false",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.plugin_sharing=false",
+  "-c",
+  "features.apps=false",
+  "-c",
+  "features.browser_use=false",
+  "-c",
+  "features.computer_use=false",
+  "-c",
+  "features.skill_search=false",
+  "-c",
+  "features.tool_suggest=false",
+  "-c",
+  "features.memories=false",
+  "-c",
+  "features.view_image=false",
+  "-c",
+  "features.image_generation=false",
+  "-c",
+  "features.hooks=false",
+  "-c",
+  "features.workspace_dependencies=false",
+  "-c",
+  "allow_login_shell=false",
+  "-c",
+  "default_permissions=\"runtime_attempt\"",
+  "-c",
+  "permissions.runtime_attempt.extends=\":read-only\"",
+  "-c",
+  "permissions.runtime_attempt.filesystem={\"<BASE_JSON>\\\\work\\\\materials\"=\"read\", \"<BASE_JSON>\\\\project\"=\"write\"}",
+  "-C",
+  "<BASE>\\project",
+  "--skip-git-repo-check",
+  "--strict-config",
+  "--ephemeral",
+  "--json",
+  "-"
+ ]
+}
+
+
+def _baseline(key, base):
+    """Golden argv as the installed 0.2.0.dev19 package rendered it, rebased onto this test's folder."""
+    base_text = str(base)
+    base_json = json.dumps(base_text)[1:-1]
+    return [item.replace("<BASE_JSON>", base_json).replace("<BASE>", base_text) for item in DEV19_DEFAULT_ARGV[key]]
+
+
+def _baseline_fixture(tmp_path):
+    base = tmp_path / "fixture"
+    (base / "project").mkdir(parents=True)
+    (base / "claude.exe").write_bytes(b"")
+    return base
+
+
 @pytest.mark.deterministic
-@pytest.mark.parametrize("preset", ["code_change", "mcp_data"])
-def test_claude_default_rendering_is_unchanged_by_the_new_option(tmp_path, preset):
-    profile = _profile("claude_cli", preset)
-    mcp = {"team_data": {"config": {"command": "x"}, "environment_keys": []}}
+@pytest.mark.skipif(os.name != "nt", reason="the golden argv was rendered on Windows")
+@pytest.mark.parametrize("key", ["claude:code_change:0", "claude:code_change:1", "claude:mcp_data:0"])
+def test_claude_default_argv_equals_the_dev19_rendering(tmp_path, key):
+    _, preset, permits = key.split(":")
+    base = _baseline_fixture(tmp_path)
+    profile = _execution_profile_for_requirements(_requirements(preset))
+    adapter = claude.ClaudeAdapter(release_registry=None, artifact_host=None, workspace_root=base / "attempts",
+        cli_path=base / "claude.exe", project_directory=base / "project",
+        mcp_servers={"team_data": {"config": {"command": "server.exe", "args": ["--x"]}, "environment_keys": []}},
+        command_permits=("python -m pytest:*",) if permits == "1" else ())
     declared = ("team_data",) if preset == "mcp_data" else ()
-    implicit = claude.ClaudeAdapter(release_registry=None, artifact_host=None, workspace_root=tmp_path / "a",
-        cli_path=_claude_adapter(tmp_path, native_project=False)._cli_path, project_directory=tmp_path / "project",
-        mcp_servers=mcp)
-    explicit = _claude_adapter(tmp_path, native_project=False, mcp=mcp)
-    argv = _render(explicit, profile, declared=declared)
-    assert argv == _render(implicit, profile, declared=declared)
-    assert "--disable-slash-commands" in argv and "Skill" not in argv[argv.index("--tools") + 1]
-    assert ("--safe-mode" in argv) is (not declared)
-    assert "Bash" not in _allowed(argv) and "PowerShell" not in argv[argv.index("--tools") + 1]
+    # The dev19 rendering used _native_settings alone; _call_settings' MCP exclusions are checked separately.
+    settings = claude._native_settings(profile=profile, cwd=base / "project", materials=base / "work" / "materials",
+        read_dependencies=(), write_rule="./**", cli_temporary=base / "tmp", draft_layout=False)
+    argv = adapter.build_command(profile=profile, settings=settings, output_schema={"type": "object"},
+        mcp_config_path=base / "mcp.json" if declared else None, declared_mcp=declared, write_rule="./**")
+    assert argv == _baseline(key, base)
+
+
+@pytest.mark.deterministic
+@pytest.mark.skipif(os.name != "nt", reason="the golden argv was rendered on Windows")
+@pytest.mark.parametrize("key", ["codex:code_change:configured", "codex:code_change:host", "codex:mcp_data:configured"])
+def test_codex_default_argv_equals_the_dev19_rendering(tmp_path, key):
+    _, preset, mode = key.split(":")
+    base = _baseline_fixture(tmp_path)
+    folder = base / "project"
+    permission = (None if mode == "host" else codex.codex_permission_profile(write_folders=(folder,),
+        network_policy="provider_managed", read_folders=(base / "work" / "materials",)))
+    connections = ({"team_data": {"config": {"command": "server.exe", "args": ["--x"],
+                                             "default_tools_approval_mode": "approve"}, "environment_keys": []}}
+                   if preset == "mcp_data" else None)
+    argv = codex.build_workspace_command(profile=_profile("codex_cli", preset), main_folder=folder,
+        codex_bin="codex.exe", permission_profile=permission, mcp_connections=connections, codex_execution_mode=mode)
+    assert argv == _baseline(key, base)
+
+
+@pytest.mark.deterministic
+def test_call_settings_keep_defaults_and_give_native_calls_only_the_two_switches(tmp_path):
+    profile = _profile("claude_cli", "mcp_data")
+    default = _settings(tmp_path, profile, native_project=False)
+    assert set(default) == {"permissions"} and default["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+    with_mcp = _settings(tmp_path, profile, native_project=False, declared=("team_data",))
+    assert with_mcp == {**default, "claudeMdExcludes": ["**"], "autoMemoryEnabled": False, "disableAllHooks": True,
+                        "enabledPlugins": {}}
+    for declared in ((), ("team_data",)):
+        assert _settings(tmp_path, profile, native_project=True, declared=declared) == {
+            "autoMemoryEnabled": False, "disableAllHooks": True}
 
 
 @pytest.mark.deterministic
@@ -284,3 +712,78 @@ def test_native_project_example_prepares_a_project_without_putting_its_facts_in_
     assert manifest["registered"]["module_release_ref"] == "runtime-module:example_native_project@v1"
     with pytest.raises(ValueError):
         examples.prepare_pattern_example(short_root / "other", examples.NATIVE_PROJECT_PATTERN, "antigravity_cli")
+
+
+def _native_run(short_root, transport):
+    """A prepared example folder plus the files and log a passing run leaves; tests remove one piece at a time."""
+    pytest.importorskip("mcp")
+    from agent_runtime.testing import conformance_pattern_examples as examples
+    manifest = examples.prepare_pattern_example(short_root, examples.NATIVE_PROJECT_PATTERN, transport,
+                                                model_id="m", reasoning_profile="high")
+    expected, project = manifest["expected"], Path(manifest["project_directory"])
+    result = {"response_id": "resp-1", "warehouse": expected["warehouse"], "request_tag": expected["request_tag"],
+              "items": [{"sku": "A", "units": 3}, {"sku": "B", "units": 4}], "source": "fixture"}
+    audit = {"event": "tools/call", "tool": examples.MCP_TOOL, "result": result,
+             "arguments": {"warehouse": expected["warehouse"], "request_tag": expected["request_tag"]}}
+    Path(expected["audit_path"]).write_text(json.dumps(audit) + "\n", encoding="utf-8")
+    (project / "data").mkdir()
+    (project / "data" / "snapshot.json").write_text(json.dumps(result), encoding="utf-8")
+    summary = {"response_id": "resp-1", "warehouse": expected["warehouse"], "total_units": 7, "sku_count": 2,
+               "python_executable": expected["interpreter"], "script_nonce": expected["script_nonce"]}
+    (project / "reports").mkdir()
+    (project / "reports" / "stock_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    (project / "reports" / "stock_report.md").write_text(f"Project-Marker: {expected['marker']}\n", encoding="utf-8")
+    shell = "Bash" if transport == "claude_cli" else "command_execution"
+    if transport == "claude_cli":
+        skill = {"tool_name": "Skill", "status": "completed", "request": {"skill": "stock-report"}, "response": {}}
+    else:
+        skill = {"tool_name": shell, "status": "completed",
+                 "request": {"command": "Get-Content .agents/skills/stock-report/SKILL.md"},
+                 "response": {"exit_code": 0, "output": "# Stock report"}}
+    command = f"{expected['interpreter']} scripts/summarize_stock.py data/snapshot.json reports/stock_summary.json"
+    script = {"tool_name": shell, "status": "completed", "request": {"command": command},
+              "response": {"exit_code": 0, "output": json.dumps(summary)}}
+    enabled = ["claude_md", "skills"] if transport == "claude_cli" else ["agents_md", "skills"]
+    configuration = {"native_project": True, "context_enabled": enabled, "command_scope": "host",
+                     "filesystem_scope": "task_directed", "context_suppressed": ["auto_memory", "hooks"],
+                     "allowed_rules": ["Skill", "Bash", "PowerShell"]}
+    init = json.dumps({"type": "system", "subtype": "init", "skills": ["stock-report", "meeting-notes"]})
+    record = {"input_payload": {"request": "stock report"}, "execution_log": {"attempts": [{
+        "provider_log": {"effective_configuration": configuration, "stdout": init, "actual_prompt": "task"},
+        "tool_calls": [skill, script]}]}}
+    output = {"report_file": "reports/stock_report.md", "response_id": "resp-1", "total_units": 7, "sku_count": 2}
+    return examples, manifest, record, output
+
+
+def _native_checks(examples, manifest, record, output):
+    checks = examples._Checks()
+    calls = record["execution_log"]["attempts"][0]["tool_calls"]
+    examples._check_native_project(checks, manifest, record, calls, output)
+    return {row["check"]: row["passed"] for row in checks.rows}
+
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli"])
+def test_native_example_check_passes_only_with_the_required_evidence(short_root, transport):
+    examples, manifest, record, output = _native_run(short_root, transport)
+    assert all(_native_checks(examples, manifest, record, output).values())
+    calls = record["execution_log"]["attempts"][0]["tool_calls"]
+    skill, script = list(calls)
+    if transport == "claude_cli":
+        # Reading SKILL.md is not a Skill tool use for Claude.
+        calls[0] = {"tool_name": "Read", "status": "completed",
+                    "request": {"file_path": ".claude/skills/stock-report/SKILL.md"}, "response": {}}
+    else:
+        calls[0] = {**skill, "request": {"command": "Get-ChildItem .agents/skills"}}
+    assert _native_checks(examples, manifest, record, output)["relevant_skill_used"] is False
+    calls[0] = skill
+    # The artifact alone does not prove the project script ran: the log must show the run and its printed JSON.
+    nonce = manifest["expected"]["script_nonce"]
+    calls[1] = {**script, "request": {"command": "cat scripts/summarize_stock.py"},
+                "response": {"exit_code": 0, "output": f'SCRIPT_NONCE = "{nonce}"'}}
+    assert _native_checks(examples, manifest, record, output)["project_python_script_ran"] is False
+    calls[1] = {**script, "status": "failed"}
+    assert _native_checks(examples, manifest, record, output)["project_python_script_ran"] is False
+    calls[1] = script
+    assert all(_native_checks(examples, manifest, record, output).values())
+

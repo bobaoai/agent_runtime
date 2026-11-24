@@ -310,6 +310,30 @@ def _extension_settings(*, cwd: Path, materials: Path, cli_temporary: Path, read
     return settings
 
 
+def _call_settings(*, profile, cwd: Path, materials: Path, read_dependencies, write_rule: str | None,
+                   cli_temporary: Path, writable_draft: bool, native_project: bool, mcp_declared: bool,
+                   extension_roots=None) -> dict:
+    """The exact --settings object of one call; execute renders it unchanged. Pure; no IO.
+
+    extension_roots (private roots of the command/callback extensions, or None)
+    keeps the extensions' unchanged settings. A native project call gets only
+    autoMemoryEnabled=false and disableAllHooks=true, with or without MCP. Every
+    other call keeps _native_settings, and declared MCP adds the existing
+    context exclusions (claudeMdExcludes, auto-memory, hooks, enabledPlugins={}).
+    """
+    if extension_roots is not None:
+        return _extension_settings(cwd=cwd, materials=materials, cli_temporary=cli_temporary,
+                                   read_dependencies=read_dependencies, writable_draft=writable_draft,
+                                   private_roots=extension_roots)
+    if native_project:
+        return dict(_NATIVE_PROJECT_SETTINGS)
+    settings = _native_settings(profile=profile, cwd=cwd, materials=materials, read_dependencies=read_dependencies,
+                                write_rule=write_rule, cli_temporary=cli_temporary, draft_layout=writable_draft)
+    if mcp_declared:
+        settings.update(claudeMdExcludes=["**"], autoMemoryEnabled=False, disableAllHooks=True, enabledPlugins={})
+    return settings
+
+
 def _model_identity(value):
     """Accept exact model IDs and the known CLI context-window selector only.
 
@@ -830,21 +854,14 @@ class ClaudeAdapter:
                         factory=self._tool_factory, definitions=self._tool_definitions, timeout_seconds=profile.timeout_seconds))
                     if events is not None:
                         events.bind_callback_tools(provider_tools.cli_tools)
-                if local_commands is not None or provider_tools is not None:
-                    settings = _extension_settings(cwd=cwd, materials=materials, cli_temporary=cli_temporary,
-                        read_dependencies=read_dependencies, writable_draft=writable_draft,
-                        private_roots=[item.private_root for item in (local_commands, provider_tools) if item is not None])
-                elif self._native_project:
-                    settings = dict(_NATIVE_PROJECT_SETTINGS)
-                else:
-                    settings = _native_settings(profile=profile, cwd=cwd, materials=materials,
-                        read_dependencies=read_dependencies, write_rule=write_rule, cli_temporary=cli_temporary,
-                        draft_layout=writable_draft)
+                settings = _call_settings(profile=profile, cwd=cwd, materials=materials,
+                    read_dependencies=read_dependencies, write_rule=write_rule, cli_temporary=cli_temporary,
+                    writable_draft=writable_draft, native_project=self._native_project,
+                    mcp_declared=bool(connections),
+                    extension_roots=None if local_commands is None and provider_tools is None else
+                    [item.private_root for item in (local_commands, provider_tools) if item is not None])
                 mcp_config_path = None
                 if connections:
-                    if not self._native_project:
-                        settings.update(claudeMdExcludes=["**"], autoMemoryEnabled=False, disableAllHooks=True,
-                                        enabledPlugins={})
                     mcp_config_path = cli_temporary / "mcp.json"
                     mcp_config_path.write_text(json.dumps({"mcpServers": {name: entry["config"]
                         for name, entry in connections.items()}}, ensure_ascii=False), encoding="utf-8")

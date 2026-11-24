@@ -977,6 +977,18 @@ def _claude_init_events(logs) -> list[dict]:
     return events
 
 
+def _strings(value):
+    """Every string inside a decoded log value (tool output can be nested in lists and objects)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
 def _check_native_project(checks, manifest, record, calls, output):
     expected = manifest["expected"]
     project = Path(manifest["project_directory"])
@@ -1007,12 +1019,17 @@ def _check_native_project(checks, manifest, record, calls, output):
         checks.add("project_skills_discovered", listed and all(set(expected["skills"]) <= set(names) for names in listed),
                    f"init skills include {expected['skills']}: {[sorted(set(expected['skills']) & set(n)) for n in listed]}")
     skill = expected["used_skill"]
-    used = [index for index, call in enumerate(calls) if _succeeded(call) and (
-        (call.get("tool_name") == "Skill" and skill in _text(call.get("request")))
-        or (call.get("tool_name") in {"Read", "Bash", "PowerShell", "command_execution"}
-            and skill in _text(call.get("request")) and "SKILL.md" in _text(call.get("request"))))]
-    checks.add("relevant_skill_used", used, f"log steps invoking or reading {skill}: "
-               + _text([(index, calls[index].get("tool_name")) for index in used]))
+    # Claude must invoke the skill through its native Skill tool; Codex has no such tool and must
+    # actually read the skill's SKILL.md through its Shell. Reading the file does not count for Claude.
+    if transport == "claude_cli":
+        used = [index for index, call in enumerate(calls) if _succeeded(call)
+                and call.get("tool_name") == "Skill" and skill in _text(call.get("request"))]
+    else:
+        used = [index for index, call in enumerate(calls) if _succeeded(call)
+                and call.get("tool_name") == "command_execution"
+                and skill in _text(call.get("request")) and "SKILL.md" in _text(call.get("request"))]
+    checks.add("relevant_skill_used", used, f"log steps {'invoking' if transport == 'claude_cli' else 'reading'} "
+               f"{skill}: " + _text([(index, calls[index].get("tool_name")) for index in used]))
     requested = {"warehouse": expected["warehouse"], "request_tag": expected["request_tag"]}
     audit = [row for row in _audit_calls(Path(expected["audit_path"])) if row.get("arguments") == requested]
     checks.add("fixture_received_tools_call", audit, f"{len(audit)} audited calls with this task's arguments")
@@ -1026,10 +1043,20 @@ def _check_native_project(checks, manifest, record, calls, output):
     totals = {"response_id": result.get("response_id"), "warehouse": result.get("warehouse"),
               "total_units": sum(item.get("units", 0) for item in items), "sku_count": len(items)}
     summary = _load_json_file(project / "reports" / "stock_summary.json")
-    ran = isinstance(summary, dict) and summary.get("script_nonce") == expected["script_nonce"] and os.path.normcase(
-        os.path.abspath(str(summary.get("python_executable")))) == os.path.normcase(os.path.abspath(expected["interpreter"]))
-    checks.add("project_python_script_ran", ran, {key: (summary or {}).get(key) for key in (
-        "script_nonce", "python_executable")} if isinstance(summary, dict) else summary)
+    # The run itself must be in the log: a completed shell step whose command starts Python on the project
+    # script and whose own output carries the JSON the script prints (reading the script shows only its
+    # SCRIPT_NONCE assignment, not this printed field). The artifact then names the interpreter it ran under.
+    printed = f'"script_nonce": "{expected["script_nonce"]}"'
+    runs = [index for index, call in enumerate(calls) if _succeeded(call)
+            and call.get("tool_name") in {"Bash", "PowerShell", "command_execution"}
+            and "summarize_stock.py" in _text(call.get("request")) and "python" in _text(call.get("request")).lower()
+            and any(printed in text for text in _strings(call.get("response")))]
+    interpreter_matches = isinstance(summary, dict) and summary.get("script_nonce") == expected["script_nonce"] and (
+        os.path.normcase(os.path.abspath(str(summary.get("python_executable"))))
+        == os.path.normcase(os.path.abspath(expected["interpreter"])))
+    checks.add("project_python_script_ran", runs and interpreter_matches,
+               {"log_steps_running_the_script": runs, **({key: summary.get(key) for key in (
+                   "script_nonce", "python_executable")} if isinstance(summary, dict) else {"summary": summary})})
     checks.add("python_artifact_matches_fixture", bool(result) and isinstance(summary, dict) and all(
         summary.get(key) == value for key, value in totals.items()), f"got {summary}, expected {totals}")
     checks.add("output_matches_artifact", bool(result) and all(

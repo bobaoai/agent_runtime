@@ -342,7 +342,10 @@ def run_local_workflow_test(
         TypeError: progress_observer is not callable, checked before setup.
         Exception: Existing provider/environment errors retain their contracts.
     Effects:
-        Runs lightweight setup_runtime(root), reads fixed definitions (reading
+        Runs lightweight setup_runtime(root) (with native_project only after
+        the arguments, the in-memory definition and Profile, and the host
+        defaults pass the native checks, so a refused call writes nothing),
+        reads fixed definitions (reading
         PostgreSQL only for a PostgreSQL definition), stages input in memory,
         calls the admitted Adapter through the existing Workflow Module kernel,
         and returns facts. Does not write PostgreSQL, register definitions,
@@ -367,6 +370,10 @@ def run_local_workflow_test(
             raise NativeProjectUnsupportedError("native_project takes no command_permits; Shell uses host permissions")
         if tool_session_factory is not None:
             raise NativeProjectUnsupportedError("native_project takes no callback tool_session_factory")
+        if (resources_path is not None or material_root is not None or material_files or commands
+                or read_only_dependencies not in (None, ())):
+            raise NativeProjectUnsupportedError(
+                "native_project takes no resources file, material package, additional dependencies or command extension")
     if progress_observer is not None and not callable(progress_observer):
         raise TypeError("progress_observer must be callable")
     if parent_run is not None:
@@ -400,7 +407,10 @@ def run_local_workflow_test(
     from ..foundation.foundation_environment_setup import load_runtime_config, setup_runtime
     from ..invocation.invocation_local_resource_preparation import capture_local_resources, parse_local_resources
 
-    setup_runtime(root)
+    if not native_project:
+        setup_runtime(root)
+    # A native project call first proves its definition, Profile and host defaults acceptable with
+    # in-memory preparation and reads only; setup, which may install root Skills, runs afterwards.
     if resources_path is not None:
         resources = _resource_arguments(Path(resources_path))
         material_root = resources.get("material_root")
@@ -446,9 +456,11 @@ def run_local_workflow_test(
             dependencies = config["read_only_dependencies"] if selected_profile.tool_policy else ()
         if type(dependencies) is not tuple:
             raise ValueError("read_only_dependencies must be a tuple or None for host defaults")
-        if native_project and (material_root is not None or material_files or dependencies or commands):
-            raise NativeProjectUnsupportedError(
-                "native_project takes no material package, additional dependencies or command extension")
+        if native_project:
+            if dependencies:
+                raise NativeProjectUnsupportedError("native_project takes no additional read_only_dependencies; "
+                                                    "pass read_only_dependencies=() to clear the host defaults")
+            setup_runtime(root)
         if codex_execution_mode == "host" and (material_root is not None or material_files or dependencies or commands):
             raise CodexCapabilityUnsupportedError(
                 "host execution takes no material package, extra dependencies or command extension")

@@ -2954,7 +2954,10 @@ scene. maintain_attempt_workspaces later cleans expired sealed folders.
 - `Exception`: Existing provider/environment errors retain their contracts.
 **Effects**
 
-Runs lightweight setup_runtime(root), reads fixed definitions (reading
+Runs lightweight setup_runtime(root) (with native_project only after
+the arguments, the in-memory definition and Profile, and the host
+defaults pass the native checks, so a refused call writes nothing),
+reads fixed definitions (reading
 PostgreSQL only for a PostgreSQL definition), stages input in memory,
 calls the admitted Adapter through the existing Workflow Module kernel,
 and returns facts. Does not write PostgreSQL, register definitions,
