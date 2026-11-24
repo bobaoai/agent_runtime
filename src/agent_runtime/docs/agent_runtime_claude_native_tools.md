@@ -374,3 +374,69 @@ AGENT_RUNTIME_REAL_RUN=1 python -B -m pytest -q -p no:cacheprovider tests/test_a
 随包 `file_review` 样例为 Antigravity 加一条许可，只允许 `Get-Content review.md` 读回。模型若改用 `view_file` 读回，
 日志只有摘要：检查仅在该读取位于最后一次写入之后时把它算作读回，审核文件的实际内容由宿主对磁盘文件的检查证明，
 `check.json` 的说明会写明这一限制。
+
+<a id="6-native-project-execution"></a>
+
+## 6. 原生项目执行（native_project）
+
+需要 Agent 在调用者自己的项目里按项目指令和项目 Skills 工作时，给一次调用加 `native_project=True`（CLI
+`--native-project`）。仍是一次独立的 `claude -p` 或 `codex exec`：Runtime 组装输入、输出 schema、模型、时限与
+选定的 MCP 连接，接收日志与最终结果，按 canonical schema 校验并保存记录；不保存、不续接会话。合同见
+[Design 08 §3.4.7](../designDoc/agent_runtime_08_agent_execution_adapter_contract.md#57-native-project-execution)，
+参数见 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)。
+
+**适用的 Module 与本次资源。** Module 用既有 `code_change` 或 `mcp_data` 预设注册（选择 native 不改定义）；
+本次提供 `--project-directory`（调用者的项目，cwd 与可写范围），Codex 另加 `--codex-execution-mode host`。
+材料包、`--resources` 中的 commands 与额外依赖、`--command-permit`、callback 和 Antigravity 在启动 Provider
+前被拒绝（`ADAPTER_CAPABILITY_UNSUPPORTED`）。宿主的 `read_only_dependencies` 默认值也会被拒绝，Python API 用
+`read_only_dependencies=()` 清除。
+
+| 原生表面 | Claude（claude_cli_adapter@v4） | Codex（workspace v5，host） |
+| --- | --- | --- |
+| 项目指令 | CLAUDE.md 层级（用户、项目上级目录、项目） | AGENTS.md（项目文档默认发现） |
+| Skills | 用户与项目 `.claude/skills` 及 Claude 自带 Skills；经 `Skill` 工具调用，不需要在任务里点名 | 用户与项目 `.agents/skills`；模型读取 SKILL.md 后用 Shell 执行 |
+| 文件与命令 | Read、Grep／Glob（声明 search 时）、Edit／Write，`Bash` 与 `PowerShell`；`dontAsk` 下整项允许，写入规则为 `Edit(./**)` | 原生 Shell（Windows 为 PowerShell），`-s danger-full-access`、`approval_policy="never"` |
+| MCP | 只传根配置中被 Module 声明的连接（私有 `mcp.json`、`--strict-mcp-config`）；同时提供 `ListMcpResourcesTool`、`ReadMcpResourceTool`、`ToolSearch`（延迟加载的 MCP 工具经它取得 schema） | 渲染声明连接；未声明的已启用宿主服务器本次关闭；需要无人值守的工具在连接配置中设 `default_tools_approval_mode: "approve"` |
+| 本次关闭 | 自动记忆、hooks（托管策略照常） | agents、Web 搜索、memories、hooks、plugins 等既有关闭项 |
+| Python | Runtime Python 位于 PATH 首位；项目要用自己的环境时，在 CLAUDE.md／AGENTS.md 或 Skill 中写明解释器的绝对路径 | 同左 |
+
+与默认（configured／隔离）模式的区别：默认 Claude 调用使用 safe-mode 与 `--disable-slash-commands`，不加载
+CLAUDE.md 与 Skills，只按 `--command-permit` 预批准 Bash，文件工具限定在工作目录；默认 Codex 关闭项目文档与
+Skills，以按次生成的权限 profile 运行。原生项目模式下 Shell 以本人宿主权限运行，项目目录是任务范围而非
+操作系统边界；用户、项目与托管的 deny／ask 规则和 Codex execpolicy 仍然生效，不使用 bypassPermissions 或
+跳过权限的参数。
+
+**凭据与连接身份。** 连接写在 `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>`。使用 OAuth 等原生
+登录的连接，`<name>` 与 URL 要和 CLI 自己的连接一致（`agent-runtime-setup --mcp <name>` 按原名写入），CLI 才能
+在本次调用中找到已有登录；名称不同的连接在 Claude init 中显示为需要认证。Runtime 不读取、复制或改写认证文件
+和全局设置。记录中的连接身份是名称与配置哈希；Codex 另有 `host_mcp_overlaid`（与宿主同名连接叠加）和
+`host_mcp_disabled`。
+
+**记录与检查。** 每个 Attempt 的 `effective_configuration` 写入 `native_project: true`、`context_enabled`
+（Claude `["claude_md", "skills"]`，Codex `["agents_md", "skills"]`，表示 Runtime 不再关闭这些原生发现）、
+`context_suppressed`、实际工具与允许规则、`command_scope=host`、`filesystem_scope=task_directed`。实际发现与
+使用看原始日志：Claude 的 init 事件列出工具、Skills、plugins 与连接状态；`Skill`、命令、文件与 MCP 调用由
+`agent-runtime-inspect --view log` 返回。Shell 里发起的 HTTP 请求是命令，不计为 MCP 调用。
+
+```powershell
+# Claude：项目指令与 Skills 原生加载
+agent-runtime-test-run --root $Root --selection $Selection --input $Input `
+  --transport claude_cli --model claude-sonnet-5-5 --effort high `
+  --project-directory $Project --native-project --record-out $Record
+# Codex：同一 Module，另以 host 权限运行
+agent-runtime-test-run --root $Root --selection $Selection --input $Input `
+  --transport codex_cli --model gpt-6-astra --effort xhigh `
+  --project-directory $Project --native-project --codex-execution-mode host --record-out $Record
+```
+
+随包样例生成一个带 CLAUDE.md／AGENTS.md、两个 Skills（各一份给两种 CLI）、一个 Python 脚本和 MCP fixture 的
+项目，用普通注册与 Test Run 运行，并检查项目指令中的标记、Skill 的实际调用或读取、Claude init 的 Skills 列表、
+fixture 审计、脚本产物与结构化输出：
+
+```powershell
+python -m agent_runtime.testing.conformance_pattern_examples run --pattern native_project --transport claude_cli --root $Root --model claude-sonnet-5-5 --effort high
+python -m agent_runtime.testing.conformance_pattern_examples run --pattern native_project --transport codex_cli --root $Root --model gpt-6-astra --effort xhigh
+```
+
+源码 checkout 中的真实用例：`AGENT_RUNTIME_REAL_RUN=1` 加 `AGENT_RUNTIME_CLAUDE_BIN`／`AGENT_RUNTIME_CODEX_BIN`，
+运行 `tests/test_agent_runtime_pattern_examples.py -k native_project`。

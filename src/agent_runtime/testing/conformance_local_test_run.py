@@ -96,7 +96,7 @@ def run_local_workflow_test(
     read_only_dependencies: tuple[Path, ...] | None = None, commands: tuple[dict, ...] = (),
     tool_session_factory=None, user_cancel_requested=None, resource_cancel_requested=None,
     progress_observer=None, project_directory: Path | None = None, command_permits: tuple[str, ...] = (),
-    codex_execution_mode: str = "configured",
+    codex_execution_mode: str = "configured", native_project: bool = False,
 ) -> dict:
     """Test-run a registered single-node Workflow with retained Attempt folders.
 
@@ -261,12 +261,36 @@ def run_local_workflow_test(
         codex_execution_mode: Per-call host resource choice, configured (default)
             preserves the existing CLI permission configuration. host selects
             Codex native host execution only for agent, explicit_project_read_write,
-            provider_managed and exactly read/search/edit/shell. It uses host
-            permissions; cwd is task scope, not an OS filesystem boundary.
-            No material package, additional dependencies or recorded commands
-            are accepted in host mode. Unknown values and null are rejected.
+            provider_managed and exactly read/search/edit/shell (with
+            native_project, the native project shapes including declared MCP).
+            It uses host permissions; cwd is task scope, not an OS filesystem
+            boundary. No material package, additional dependencies or recorded
+            commands are accepted in host mode. Unknown values and null are rejected.
             Parameter files and Module definitions do not select this option.
             Actual mode, argv and directory are retained in provider_trace.
+        native_project: Per-call choice, False by default (every behavior above
+            unchanged; parameter files and Module definitions never select it).
+            True runs one independent claude -p or codex exec in the caller's
+            project_directory with the project's native context: Claude loads
+            CLAUDE.md and skills (no safe-mode or slash-command disabling; Skill
+            tool, PowerShell beside Bash; whole-tool allow rules under dontAsk;
+            auto-memory and hooks off), Codex loads AGENTS.md and skills under
+            the explicit codex_execution_mode="host". Only the declared MCP
+            connections from root/.runtime/config.json are passed; credentials
+            stay in each CLI's own mechanism. Shell runs with host permissions;
+            the directory is task scope, not an OS boundary. Python runs as
+            the project's own instructions direct; the Runtime Python still
+            leads PATH. Accepts only the code_change and mcp_data shapes (see
+            validate_native_project) and needs project_directory; a material
+            package, resources commands, additional read_only_dependencies
+            (pass () to clear host defaults), command_permits, a
+            tool_session_factory and Antigravity are refused before any
+            Provider with ADAPTER_CAPABILITY_UNSUPPORTED. Each call is one
+            fresh session that is never resumed (Claude
+            --no-session-persistence, Codex --ephemeral). Recorded as native_project with
+            context_enabled/context_suppressed in each Attempt's
+            effective_configuration; what was discovered and used is in the
+            raw Provider events.
     Returns:
         JSON-compatible execution facts and output. execution_parameter_sources
         gives each parameter's source layer (call, workflow_file,
@@ -333,7 +357,16 @@ def run_local_workflow_test(
     from ..invocation.invocation_codex_module_invocation import (
         validate_codex_execution_mode, CodexCapabilityUnsupportedError,
     )
+    from ..invocation.invocation_tool_definition import NativeProjectUnsupportedError, validate_native_project
     validate_codex_execution_mode(codex_execution_mode)
+    validate_native_project(native_project)
+    if native_project:
+        if project_directory is None:
+            raise NativeProjectUnsupportedError("native_project needs the caller's project_directory")
+        if command_permits:
+            raise NativeProjectUnsupportedError("native_project takes no command_permits; Shell uses host permissions")
+        if tool_session_factory is not None:
+            raise NativeProjectUnsupportedError("native_project takes no callback tool_session_factory")
     if progress_observer is not None and not callable(progress_observer):
         raise TypeError("progress_observer must be callable")
     if parent_run is not None:
@@ -405,13 +438,17 @@ def run_local_workflow_test(
         binding = variant.policy_document()["bindings"][0]
         selected_profile = saved.registry.get_execution_profile(
             binding["execution_profile_release_ref"], binding["execution_profile_release_sha256"])
-        validate_codex_execution_mode(codex_execution_mode, profile=selected_profile)
+        validate_codex_execution_mode(codex_execution_mode, profile=selected_profile, native_project=native_project)
+        validate_native_project(native_project, profile=selected_profile, codex_execution_mode=codex_execution_mode)
         config = load_runtime_config(root)
         dependencies = read_only_dependencies
         if dependencies is None:
             dependencies = config["read_only_dependencies"] if selected_profile.tool_policy else ()
         if type(dependencies) is not tuple:
             raise ValueError("read_only_dependencies must be a tuple or None for host defaults")
+        if native_project and (material_root is not None or material_files or dependencies or commands):
+            raise NativeProjectUnsupportedError(
+                "native_project takes no material package, additional dependencies or command extension")
         if codex_execution_mode == "host" and (material_root is not None or material_files or dependencies or commands):
             raise CodexCapabilityUnsupportedError(
                 "host execution takes no material package, extra dependencies or command extension")
@@ -444,7 +481,7 @@ def run_local_workflow_test(
             adapter = ClaudeAdapter(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, cli_path=executable, read_only_dependencies=dependencies,
                 adapter_binding=(selected_profile.executor_adapter_id, selected_profile.executor_adapter_revision),
-                **observation, **resources)
+                native_project=native_project, **observation, **resources)
         elif selected_profile.transport_kind == "antigravity_cli":
             from ..invocation.invocation_antigravity_cli_execution import AntigravityCliAdapter
             adapter = AntigravityCliAdapter(release_registry=saved.registry, artifact_host=artifacts,
@@ -454,7 +491,7 @@ def run_local_workflow_test(
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_revision):
             adapter = CodexCliAgentWorkspaceModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, codex_bin=str(executable), read_only_dependencies=dependencies,
-                codex_execution_mode=codex_execution_mode, **resources)
+                codex_execution_mode=codex_execution_mode, native_project=native_project, **resources)
         else:
             adapter = CodexCliModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, codex_bin=str(executable), **resources)
@@ -619,7 +656,7 @@ def _execute_registered(args):
             cli_path=args.cli_path, resources_path=args.resources,
             project_directory=None if args.project_directory is None else args.project_directory.resolve(),
             command_permits=tuple(args.command_permits), codex_execution_mode=args.codex_execution_mode,
-            **_cli_materials(args))
+            native_project=args.native_project, **_cli_materials(args))
         document = record
         print(json.dumps(record, ensure_ascii=False, allow_nan=False))
         status = 0 if record["status"] == "completed" else 130 if record["status"] == "cancelled" else 1
@@ -734,7 +771,8 @@ def main(argv=None):
                 parser.error("--version selects a local definition; a PostgreSQL definition uses --workflow-ref and --workflow-sha256")
         return _execute_registered(args)
     if (args.version is not None or args.resources is not None or args.expected_module_id is not None
-            or args.material_root is not None or args.record_out is not None or args.codex_execution_mode != "configured"):
+            or args.material_root is not None or args.record_out is not None or args.codex_execution_mode != "configured"
+            or args.native_project):
         parser.error("packaged examples own their fixed versions, fixture resources and Modules")
     if args.example == "agent_evaluation_example" and args.scenario not in (None, "accepted"):
         parser.error("agent_evaluation_example does not use selector scenarios")

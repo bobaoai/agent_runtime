@@ -921,6 +921,10 @@ workflow = Module.to_workflow(exported).export()
 仍由每次调用或执行参数文件决定。完整的选择方法与随包样例见随包 Skill `agent-runtime-usage`；
 样例中的 `build_pattern_workflow` 是同一组合的可读实例。
 
+需要在调用者项目里按项目指令和项目 Skills 执行时，照样用 `code_change` 或 `mcp_data` 注册；原生项目模式是
+每次调用的 `--native-project`（Codex 另加 `--codex-execution-mode host`），不写入定义，也不需要新的 preset。
+见 [原生项目执行](agent_runtime_claude_native_tools.md#6-native-project-execution)。
+
 <a id="skill-task-base"></a>
 
 ### 4.2 从 Skill 提取一项独立任务的执行 prompt / Build one task's execution prompt from a Skill

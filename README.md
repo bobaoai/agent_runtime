@@ -115,7 +115,7 @@ Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Code
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev19`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev20`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -146,12 +146,12 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev17-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev20-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev17-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev20-py3-none-any.whl
 ```
 
 安装后，用一条命令准备要使用 Runtime 的业务项目（`--provider` 取 `claude`、`codex` 或 `both`）：
@@ -169,7 +169,7 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev17`）和命令：
+安装后核对实际版本（本说明对应 `0.2.0.dev20`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -358,6 +358,45 @@ shell 关闭，模型不能存取本地文件。Codex 不支持 `--command-permi
 | MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 | 不支持 |
 | 结构化结果 | `--json-schema` | `--output-schema` | `--json-schema`，结果取 `result.structured_output`（`finish` 机制） |
 
+<a id="native-project"></a>
+
+### 原生项目模式 / Native project execution
+
+**让 Agent 在你自己的项目里按项目指令和项目 Skills 工作时，给这次调用加 `--native-project`。** 仍是一次独立的
+`claude -p` 或 `codex exec`，每次是新会话、不续接；Runtime 照常准备输入、输出 schema、模型、时限与选定的 MCP
+连接，校验结构化结果并保存执行记录。它是每次调用的选择，不改 Module 定义：Module 仍用 `code_change`（无 MCP）
+或 `mcp_data`（带 MCP）预设注册。
+
+| | Claude | Codex |
+| --- | --- | --- |
+| 项目指令 | CLAUDE.md | AGENTS.md |
+| Skills | `.claude/skills`（及用户 Skills），经原生 `Skill` 工具使用；任务里不用点名 | `.agents/skills`（及用户 Skills），模型读取 SKILL.md 后执行 |
+| 命令 | `Bash` 与 `PowerShell` 在 `dontAsk` 下整项允许，不需要 `--command-permit` | 原生 Shell，须另加 `--codex-execution-mode host` |
+| MCP | 只传 Module 声明、root 配置中同名的连接；登录留在 CLI 自己的机制里 | 同左；未声明的宿主服务器本次关闭 |
+| Python | 项目指令或 Skill 写明项目解释器的绝对路径；Runtime Python 仍在 PATH 首位 | 同左 |
+| 本次关闭 | 自动记忆、hooks | agents、Web 搜索、memories、hooks、plugins 等既有关闭项 |
+
+Shell 以本人宿主权限运行：项目目录是任务范围，不是操作系统边界；用户、项目与托管的 deny／ask 规则和 Codex
+execpolicy 照常生效，不使用 bypassPermissions 或跳过权限的参数。材料包、`--resources` 中的 commands 与额外依赖、
+`--command-permit` 和 Antigravity 不适用，在启动模型前被拒绝。记录中的 `effective_configuration` 写明
+`native_project`、`context_enabled`、`context_suppressed` 与实际工具、允许规则；实际发现和调用了哪些 Skills、命令与
+MCP 工具，以原始日志为准（`agent-runtime-inspect --view log`）。
+
+```powershell
+# Claude
+agent-runtime-test-run --root $Root --selection $Selection --input $Input --transport claude_cli `
+  --model claude-sonnet-5-5 --effort high --project-directory $Project --native-project --record-out $Record
+# Codex
+agent-runtime-test-run --root $Root --selection $Selection --input $Input --transport codex_cli `
+  --model gpt-6-astra --effort xhigh --project-directory $Project --native-project `
+  --codex-execution-mode host --record-out $Record
+```
+
+Python API 对应 `run_local_workflow_test(..., project_directory=project, native_project=True)`，Codex 另加
+`codex_execution_mode="host"`。完整说明、两种 CLI 的原生表面、连接名与登录的关系见
+[原生项目执行](docs/agent_runtime_claude_native_tools.md#6-native-project-execution)；随包可运行样例为
+`--pattern native_project`（见下节）。
+
 <a id="runnable-examples"></a>
 
 ### 可运行样例 / Runnable examples
@@ -372,6 +411,8 @@ python -m agent_runtime.testing.conformance_pattern_examples run --pattern code_
 python -m agent_runtime.testing.conformance_pattern_examples run --pattern mcp_data --transport claude_cli --root $Root
 # Codex：同样四条，改为 --transport codex_cli 并显式给出 --model <model> --effort <effort>
 # Antigravity：仅前两条，改为 --transport antigravity_cli 并显式给出 --model <model> --effort <effort>
+# 原生项目模式（Claude 或 Codex；Codex 自动以 host 运行，需显式 --model 与 --effort）：
+python -m agent_runtime.testing.conformance_pattern_examples run --pattern native_project --transport claude_cli --root $Root
 ```
 
 每次运行在 `$Root` 下新建 `<pattern>-<claude|codex|antigravity>-<UTC 时间>-<hex>` 文件夹，不复用、不覆盖已有内容，
@@ -391,6 +432,7 @@ stdout 的 JSON 中 `passed` 汇总 `checks`，退出码 `0` 表示全部检查�
 | `file_review` | `attempts\<attempt>\work\scratch\review.md`（Antigravity 另带一条已实测写法的命令许可，只允许 `Get-Content review.md` 读回） |
 | `code_change` | `project\pricing.py`（Claude 另有 `run_check.sh`，用于固定的 `--command-permit "sh run_check.sh"`） |
 | `mcp_data` | `project\stock_snapshot.json`、`project\stock_summary.json` 与 `mcp_fixture_audit.jsonl` |
+| `native_project` | `project\reports\stock_report.md`（首行须是项目指令要求的标记）、`project\reports\stock_summary.json`（项目脚本以项目解释器生成）、`project\data\snapshot.json` 与 `mcp_fixture_audit.jsonl`；另查日志中的 Skill 调用或 SKILL.md 读取，以及 Claude init 列出的项目 Skills |
 
 `prepare` 只准备文件夹并在 `run.json` 记录等价的 `agent-runtime-test-run --selection ... --record-out ...` 命令，便于逐步观察；
 `check --run-dir DIR [--record FILE]` 对保存的记录重新检查（`--record-out` 写 UTF-8；若改用 PowerShell 5.1 重定向 stdout，
@@ -499,7 +541,7 @@ skipped，不算通过：
 
 | 开关 | 开启的用例 | 另需 |
 | --- | --- | --- |
-| `AGENT_RUNTIME_REAL_RUN=1` | 四种常用模式样例（`tests/test_agent_runtime_pattern_examples.py`）、外层 CLI 边界验收（`tests/test_agent_runtime_cli_boundary_acceptance.py`）、Codex workspace、时限与进度等真实运行用例 | 样例与边界验收用 `AGENT_RUNTIME_CLAUDE_BIN`／`AGENT_RUNTIME_CODEX_BIN` 指向原生程序；可选 `AGENT_RUNTIME_CLAUDE_MODEL`、`AGENT_RUNTIME_CODEX_MODEL`、`AGENT_RUNTIME_ACCEPTANCE_EFFORT`、`AGENT_RUNTIME_EXAMPLE_ROOT` |
+| `AGENT_RUNTIME_REAL_RUN=1` | 四种常用模式样例与 `native_project` 样例（`tests/test_agent_runtime_pattern_examples.py`）、外层 CLI 边界验收（`tests/test_agent_runtime_cli_boundary_acceptance.py`）、Codex workspace、时限与进度等真实运行用例 | 样例与边界验收用 `AGENT_RUNTIME_CLAUDE_BIN`／`AGENT_RUNTIME_CODEX_BIN` 指向原生程序；可选 `AGENT_RUNTIME_CLAUDE_MODEL`、`AGENT_RUNTIME_CODEX_MODEL`、`AGENT_RUNTIME_ACCEPTANCE_EFFORT`、`AGENT_RUNTIME_EXAMPLE_ROOT` |
 | `RUN_PROVIDER_INTEGRATION=1` | 较早的 Provider smoke 用例：原生结构化输出（`-k live`）、Claude 原生工具真实用例、`--example` 多 Agent 样例（仅 macOS/Linux）等 | 已登录的 CLI；部分用例另需各自说明的变量 |
 
 ```powershell
@@ -544,6 +586,7 @@ Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开�
 | 用宿主环境首次测试 Reviewer / test a reviewer | [从已注册定义执行测试](docs/agent_runtime_registration_runbook.md#test-reviewer) |
 | 查看 Claude 运行中状态 / watch a running Claude review | [运行中安全摘要](docs/agent_runtime_registration_runbook.md#watch-claude-run)：进程存活、耗时、输出字节与当前事件，不含正文 |
 | 查询审核结果、执行日志或失败 / inspect a review | [按执行 ID 查询](docs/agent_runtime_registration_runbook.md#inspect-reviewer) |
+| 让 Agent 带着项目指令、项目 Skills、已有 MCP 与项目 Python 在自己的项目里工作 | [原生项目模式](#native-project)：`--native-project`（Codex 另加 `--codex-execution-mode host`） |
 | 选择纯输出、文件审核、代码开发或 MCP 取数的配置 | [四种常用模式](#four-common-patterns)、`module_requirements_preset` 与随包 Skill `agent-runtime-usage` |
 | 在新宿主上先跑通四种模式 | [可运行样例](#runnable-examples)：`python -m agent_runtime.testing.conformance_pattern_examples run ...` |
 | 清理已留档的 Attempt 文件夹 | [任务材料、留档与宿主清理](#retention-and-cleanup) |
@@ -1320,6 +1363,11 @@ is task scope, not an OS-enforced boundary. It requires Codex agent, inline inpu
 material packages, extra dependencies, command extensions and MCP are refused.
 The option is per-call only, with no parameter-file or raw-flag override. Actual
 mode, argv, cwd and tool configuration are recorded in the existing provider trace.
+Adding `native_project=True` (`--native-project`) to a host call runs the caller's
+project natively: AGENTS.md and skills are no longer suppressed, the declared MCP
+connections are passed (undeclared host servers stay disabled), and the
+`code_change` or `mcp_data` shape is accepted. Claude takes the same option
+without a host choice. Each call stays one fresh session that is never resumed.
 The task owner can include non-secret concrete tool and application entry points
 in the ordinary input before Runtime freezes the complete prompt.
 

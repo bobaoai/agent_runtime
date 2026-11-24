@@ -388,7 +388,49 @@ Execution Profile 保存选择结果；它与 preset、下述 Codex 选项及应
 `host` 当前拒绝 material package、额外只读依赖、`resources.commands` 声明命令扩展及 MCP；调用方
 可显式用 `read_only_dependencies=()` 清除宿主默认依赖。参数未知或为 null 时拒绝；不相容能力组合
 返回 `ADAPTER_CAPABILITY_UNSUPPORTED`，不启动一个更宽的替代调用。这些是 Runtime 当前接口的
-支持范围，不能解释为 Codex 产品无法执行这些任务。`mcp_data` 仍由原 configured 路径提供。
+支持范围，不能解释为 Codex 产品无法执行这些任务。`mcp_data` 仍由原 configured 路径提供；
+需要项目上下文与 MCP 的 host 调用使用 §3.4.7 的原生项目执行。
+
+<a id="57-native-project-execution"></a>
+
+#### 3.4.7 Native project execution
+
+`native_project` 是每次调用的显式选择（CLI `--native-project`），让一次独立的 `claude -p` 或 `codex exec`
+在调用者提供的项目目录中按 CLI 原生规则加载项目指令和 Skills。Runtime 仍组装输入、输出 schema、模型、
+时限与选定连接，接收日志与最终结果并校验、记录和交接。省略时为 false，现有 configured 与 Codex host
+调用的参数与记录完全不变；执行参数文件与 Module 定义不选择它。每次调用不保存、不续接会话，跨次调用
+不共享对话记忆。
+
+它只接受既有 `code_change` 与 `mcp_data` 形状：`agent`、inline 输入、`explicit_project_read_write`、
+`provider_managed`，工具含 read、edit、shell（search 可选），另可有声明的 `mcp__<name>` 连接，不含 callback。
+Claude 使用 `claude_cli`；Codex 另须显式 `codex_execution_mode="host"`。必须提供 `project_directory`；
+材料包、`resources.commands`、额外只读依赖、`command_permits` 与 callback factory 都被拒绝。其他组合与
+Antigravity 在启动 Provider 前返回 `ADAPTER_CAPABILITY_UNSUPPORTED`，不降级为其他模式，也不换 Provider。
+
+| 项目 | Claude | Codex |
+| --- | --- | --- |
+| 项目上下文 | 不加 `--safe-mode` 与 `--disable-slash-commands`；CLAUDE.md 层级与用户、项目 Skills 按 Claude 原生规则发现，经 `Skill` 工具使用 | 不再关闭项目文档与 Skills（不传 `project_doc_max_bytes=0`、`skills.include_instructions=false`、`features.skip_host_skill_discovery=true`）；AGENTS.md 与 `.agents/skills` 按 Codex 文档发现 |
+| 本次仍关闭 | 自动记忆（`autoMemoryEnabled=false`）与 hooks（`disableAllHooks=true`）；托管策略照常生效。Runtime 不另行控制 plugins，实际加载的 plugins 以 init 事件为准 | agents、Web 搜索与既有关闭的 features（memories、hooks、plugins 等）保持关闭 |
+| 工具与许可 | 映射工具加 `Skill`；shell 同时请求 `Bash` 与 `PowerShell`（Claude 只在提供该工具的宿主上给出）；声明 MCP 时加 `ListMcpResourcesTool`、`ReadMcpResourceTool`、`ToolSearch`。`dontAsk` 下允许这些工具、`Edit(./**)` 与每个 `mcp__<name>`；用户、项目与托管的 deny／ask 规则照常优先 | 宿主权限：`-s danger-full-access`、`approval_policy="never"`、非登录 shell；execpolicy 照常生效 |
+| MCP | 只有私有 `mcp.json` 中声明的连接，`--strict-mcp-config` | 渲染声明连接，并逐次关闭宿主配置中未声明的已启用服务器 |
+| Python | Runtime Python 照旧位于 PATH 首位；项目自己的解释器由项目指令或 Skill 写明，经 Shell 调用 | 同左 |
+
+两种 CLI 都不使用 bypassPermissions、跳过权限或关闭托管保护。Shell 以本人宿主权限运行，项目目录是任务
+范围而非操作系统边界。凭据留在 CLI 原生机制中：根配置的连接名与 URL 与原生连接一致时，CLI 自己找到
+已有登录；Runtime 不读取、复制或改写认证文件与全局设置。Runtime 不安装 Python 包、不改全局环境，
+也不替换自己的解释器。
+
+记录：trace 与 `effective_configuration` 写入 `native_project: true`、`context_enabled`（本次不再关闭的
+原生上下文发现，是配置意图而非观察）、`context_suppressed`、实际工具与允许规则、`command_scope=host`、
+`filesystem_scope=task_directed`；MCP 仍以名称与配置哈希记录，不复制 URL 或命令。实际发现与使用以原始
+日志为准：Claude 的 init 事件列出工具、Skills、plugins 与连接状态，两种 CLI 的工具、命令与 MCP 事件由
+Inspection 返回。Shell 发起的 HTTP 请求是命令，不记为 MCP 调用。
+
+**Adapter revision。** 这个选择不新增 Adapter revision：Claude 仍为 `claude_cli_adapter@v4`，Codex workspace
+仍为 `codex_cli_agent_workspace_executor@v5`，Profile／Variant 准备不变。每个既有请求（Profile 加既有的本次
+资源与选择）的转换逐字节不变；新的转换路径只能经新增且被记录的本次选择到达，与 §3.4.6 的
+`codex_execution_mode` 相同，记录中的绑定、`native_project` 与 `runtime_version` 共同说明实际执行了哪条转换。
+改变某个既有请求的转换仍须更新 Adapter revision 及对应绑定（§3.11.3）。
 
 <a id="6-host-environment-and-preparation"></a>
 
@@ -969,7 +1011,8 @@ Execution 在最终提交时验证身份、必要输出条件及适用 fence。�
 
 Antigravity（`antigravity_cli_adapter@v1`，0.2.0.dev18）不在上表：本表只收录已回读的保存样例。其两种
 支持形状的实际验收由安装后的 Runtime 运行随包样例完成并单独记录；原生 `agy` 探测只是接口证据，
-不等于 Adapter 验收。
+不等于 Adapter 验收。§3.4.7 的 `native_project`（0.2.0.dev20）同样不在上表：其随包 `native_project`
+样例与业务项目的真实运行由该版本的发布验收单独记录。
 
 原失败记录保留：Codex file_review `261115143423-3d9f` 未通过 `review_read_back_in_log`；Codex
 mcp_data `261115143524-27ca` 未通过 `data_file_matches_fixture_response`；Claude mcp_data

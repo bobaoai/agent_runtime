@@ -206,7 +206,7 @@ def test_cli_passes_pg_locator_and_constraints_to_the_api_unchanged(tmp_path, mo
                     "transport_kind": "claude_cli", "model_id": None, "reasoning_profile": None, "run_timeout_seconds": None,
                     "cli_path": None, "resources_path": Path("resources.json"),
                     "project_directory": None, "command_permits": (),
-                    "codex_execution_mode": "configured"}
+                    "codex_execution_mode": "configured", "native_project": False}
 
 
 @pytest.mark.real_run

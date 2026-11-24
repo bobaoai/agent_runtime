@@ -271,6 +271,20 @@ agent-runtime-test-run --root /path/to/host --selection /path/to/registered.sele
   --command-permit "python -m pytest:*"
 ```
 
+要让 Agent 在调用者项目里按项目指令和项目 Skills 工作时，用原生项目模式代替命令许可：加 `--native-project`
+（Codex 另加 `--codex-execution-mode host`），不再给 `--command-permit`。Claude 加载 CLAUDE.md 与 `.claude/skills`，
+Codex 加载 AGENTS.md 与 `.agents/skills`；Shell 以宿主权限运行，只传 Module 声明的 MCP 连接，每次是一次新的会话。
+只接受 `code_change`／`mcp_data` 形状的 Module，材料包、记录型 commands、额外依赖和 Antigravity 会在调用模型前被拒绝：
+
+```sh
+agent-runtime-test-run --root /path/to/host --selection /path/to/registered.selection.json \
+  --input /path/to/prepared_input.json --project-directory /path/to/project \
+  --transport codex_cli --model MODEL --effort EFFORT --native-project --codex-execution-mode host
+```
+
+记录中每个 Attempt 的 `effective_configuration` 写明 `native_project`、`context_enabled`、`context_suppressed`；实际
+调用了哪些 Skills、命令与 MCP 工具，用 `agent-runtime-inspect --view log` 看原始事件，不以配置或模型自述代替。
+
 不要把模型、凭据或生产授权写进资源文件。需要留存时用 `--record-out` 写到调用者明确的新文件，并保留 stderr 和
 退出码；已有文件不会被覆盖，命令在 setup 和模型调用前以用法错误退出。仅使用当前 CLI 已公开的参数，不追加未支持的
 持久保存或执行配置开关。

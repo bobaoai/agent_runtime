@@ -57,7 +57,14 @@ def build_parser(*, require_workflow=True, require_input=True):
     parser.add_argument("--all-materials", action="store_true", help="Select every ordinary file below --material-root. A link, reparse point or special file anywhere below it is refused rather than skipped.")
     parser.add_argument("--project-directory", type=Path, help="Caller-owned existing writable directory (checkout, worktree, task copy or output directory) for a Module whose workspace policy is explicit_project_read_write. Runtime never deletes it.")
     parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="configured",
-        help="Per-call Codex configuration: configured preserves the default; host uses native host permissions for code_change with an explicit project directory. cwd is task scope, not an OS boundary. No material package, extra dependencies, command extension or MCP in host mode.")
+        help="Per-call Codex configuration: configured preserves the default; host uses native host permissions for code_change with an explicit project directory. cwd is task scope, not an OS boundary. No material package, extra dependencies or command extension in host mode, and no MCP unless --native-project is also given.")
+    parser.add_argument("--native-project", action="store_true",
+        help="Run one independent CLI call inside --project-directory with the project's native context: Claude loads "
+             "CLAUDE.md and its skills (Skill tool; PowerShell beside Bash; allow rules under dontAsk; auto-memory and "
+             "hooks off), Codex loads AGENTS.md and .agents/skills and needs --codex-execution-mode host. Only declared "
+             "MCP connections are passed; credentials stay with each CLI. Shell uses host permissions; the directory is "
+             "task scope, not an OS boundary. Only code_change/mcp_data-shaped Modules; no materials, --resources "
+             "commands or dependencies, --command-permit, or Antigravity. Each call is one fresh session that is never resumed (Claude --no-session-persistence, Codex --ephemeral).")
     parser.add_argument("--command-permit", action="append", default=[], dest="command_permits",
         help="Repeatable Shell command permit for this call. Claude: a Bash rule body, e.g. \"python -m pytest:*\"; Claude's own read-only commands still run; other commands are denied. Antigravity: an agy command rule body rendered as command(<permit>); the live-tested form is regex: plus Python re.escape of the complete command. Codex refuses per-call permits.")
     parser.add_argument("--record-out", type=Path, help="New file (its folder must exist) that receives the returned record, or the error document when no record was returned; an existing file is refused before setup or any model call. Read it later with agent-runtime-inspect --test-run-record.")
