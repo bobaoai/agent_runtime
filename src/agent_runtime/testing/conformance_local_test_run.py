@@ -460,6 +460,9 @@ def run_local_workflow_test(
             if dependencies:
                 raise NativeProjectUnsupportedError("native_project takes no additional read_only_dependencies; "
                                                     "pass read_only_dependencies=() to clear the host defaults")
+            # The project directory check the Adapter repeats, made here before any setup write.
+            from ..invocation.invocation_workspace_preparation import validate_project_directory
+            validate_project_directory(project_directory, workspace_root=Path(config["attempt_workspace_root"]))
             setup_runtime(root)
         if codex_execution_mode == "host" and (material_root is not None or material_files or dependencies or commands):
             raise CodexCapabilityUnsupportedError(

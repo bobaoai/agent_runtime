@@ -194,6 +194,25 @@ def test_host_default_dependencies_are_refused_before_setup_and_cleared_explicit
 
 
 @pytest.mark.deterministic
+@pytest.mark.parametrize("kind", ["missing", "file", "relative", "inside_attempt_root"])
+def test_invalid_project_directory_is_refused_before_setup(short_root, monkeypatch, kind):
+    host, selection, project = _registered(short_root, "code_change", monkeypatch)
+    if kind == "missing":
+        project = short_root / "no such project"
+    elif kind == "file":
+        project = short_root / "project.txt"
+        project.write_text("not a folder", encoding="utf-8")
+    elif kind == "relative":
+        project = Path("project")
+    else:
+        project = host / ".runtime" / "attempt_workspaces" / "inside"
+        project.mkdir(parents=True)
+    with pytest.raises((ValueError, OSError)):
+        run_local_workflow_test(host, selection=selection, input_payload={}, native_project=True,
+                                project_directory=project, transport_kind="claude_cli", read_only_dependencies=())
+
+
+@pytest.mark.deterministic
 def test_default_calls_still_run_setup_first(short_root, monkeypatch):
     host, selection, project = _registered(short_root, "file_review", monkeypatch)
     with pytest.raises(_SetupReached):
