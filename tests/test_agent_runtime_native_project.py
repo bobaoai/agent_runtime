@@ -794,6 +794,14 @@ def test_native_example_check_passes_only_with_the_required_evidence(short_root,
                     "request": {"file_path": ".claude/skills/stock-report/SKILL.md"}, "response": {}}
     else:
         calls[0] = {**skill, "request": {"command": "Get-ChildItem .agents/skills"}}
+        assert _native_checks(examples, manifest, record, output)["relevant_skill_used"] is False
+        # Naming SKILL.md is not a read unless the step's own output shows the skill body.
+        calls[0] = {**skill, "status": "failed", "response": {"exit_code": 1, "output": "Cannot find path"}}
+        assert _native_checks(examples, manifest, record, output)["relevant_skill_used"] is False
+        # A read followed by a failing command on the same Shell line still read the file.
+        calls[0] = {**skill, "status": "failed", "response": {"exit_code": 1, "output": "# Stock report\nrg: not found"}}
+        assert _native_checks(examples, manifest, record, output)["relevant_skill_used"] is True
+        calls[0] = {**skill, "request": {"command": "Get-ChildItem .agents/skills"}}
     assert _native_checks(examples, manifest, record, output)["relevant_skill_used"] is False
     calls[0] = skill
     # The artifact alone does not prove the project script ran: the log must show the run and its printed JSON.

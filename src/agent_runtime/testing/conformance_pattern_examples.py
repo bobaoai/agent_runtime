@@ -497,6 +497,10 @@ print(json.dumps(summary))
 '''
 
 
+# The heading of the stock-report skill body; a Codex Shell step that read the file shows it in its output.
+_NATIVE_SKILL_HEADING = "# Stock report"
+
+
 def _write_native_project(project: Path, *, marker: str, script_nonce: str, interpreter: str) -> None:
     """A caller-owned project as each CLI discovers it natively: CLAUDE.md + .claude/skills, AGENTS.md + .agents/skills.
 
@@ -1021,13 +1025,15 @@ def _check_native_project(checks, manifest, record, calls, output):
     skill = expected["used_skill"]
     # Claude must invoke the skill through its native Skill tool; Codex has no such tool and must
     # actually read the skill's SKILL.md through its Shell. Reading the file does not count for Claude.
+    # A Codex read is proven by the step's own output carrying the skill body: a later command on the
+    # same Shell line may still fail the step as a whole after the file was read.
     if transport == "claude_cli":
         used = [index for index, call in enumerate(calls) if _succeeded(call)
                 and call.get("tool_name") == "Skill" and skill in _text(call.get("request"))]
     else:
-        used = [index for index, call in enumerate(calls) if _succeeded(call)
-                and call.get("tool_name") == "command_execution"
-                and skill in _text(call.get("request")) and "SKILL.md" in _text(call.get("request"))]
+        used = [index for index, call in enumerate(calls) if call.get("tool_name") == "command_execution"
+                and skill in _text(call.get("request")) and "SKILL.md" in _text(call.get("request"))
+                and any(_NATIVE_SKILL_HEADING in text for text in _strings(call.get("response")))]
     checks.add("relevant_skill_used", used, f"log steps {'invoking' if transport == 'claude_cli' else 'reading'} "
                f"{skill}: " + _text([(index, calls[index].get("tool_name")) for index in used]))
     requested = {"warehouse": expected["warehouse"], "request_tag": expected["request_tag"]}
