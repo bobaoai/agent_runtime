@@ -1,10 +1,13 @@
 # Agent Runtime for Windows
 
-**Agent Runtime 为业务项目中的 AI Agent 提供稳定的封装环境，让一个 Agent 能力可以作为有明确合同的软件组件，被注册、调用、独立测试和组合使用。**
+**Agent Runtime 在 Windows 上运行有版本的 Agent 任务，也能接入带项目指令、业务 skills、MCP 和 Python 依赖的 Claude Code／Codex 原生项目。每次执行通过统一入口启动，并交回结构化结果和运行记录。**
 
 业务项目负责定义 Agent 要完成什么工作、需要什么输入、怎样的结果才有业务意义。Runtime 负责把这份
 定义放进统一的运行环境，准备执行配置和资源，管理执行过程，并向调用方交回结果及可追查的运行记录。
 各个业务项目可以共用这套底座，同时保留自己的任务内容和业务流程。
+
+在评测场景中，题库、参考答案、业务评分、批量实验和成绩比较由调用方或平台组织。Runtime 提供单次任务的
+执行与证据：技术执行状态、实际配置、工具调用、产物位置和用量；业务判定使用这些记录及所属项目的评分规则。
 
 这里的封装环境包含四个部分：
 
@@ -20,9 +23,27 @@
 标识符、hash、执行引用等机器字段由代码生成和传递。
 
 Windows 版本目前通过 **Claude Code CLI（`claude -p`）和 Codex CLI（`codex exec`）** 执行模型任务；
-**Antigravity CLI（`agy`）** 的首个绑定只支持下表前两种环境（`structured_output` 与 `file_review`）。
+**Antigravity CLI（`agy`）** 的首个绑定只支持 `structured_output` 与 `file_review` 两种环境。
 它们是这个封装环境中的执行器。CLI 内部怎样思考、读写文件、运行工具和调用 MCP，由 CLI 自己处理；
 Runtime 维护任务外层的定义、配置、生命周期和交接。业务结论的正确性仍由任务所属项目判断。
+
+<a id="agent-entry-paths"></a>
+
+## 先选接入方式：Module 任务或原生项目
+
+两种方式都使用已注册的 Module 保存任务合同和能力要求，也都返回结构化结果与运行记录。
+
+| 你的任务从哪里来 | 接入方式 | 本次调用的关键选择 |
+| --- | --- | --- |
+| 已有一份任务 prompt、输入输出格式，按它完成审核、分析、写作或文件处理 | **默认 Module 调用**：按定义和本次输入执行；Claude／Codex 的原生项目指令与业务 skills 保持关闭 | 从下方四种预设选择工具与工作区，提供输入及相应资源 |
+| 已有 Claude Code／Codex 项目，希望保留项目指令及多个业务 skills，由 Agent 在一次任务中自主选择方法 | **原生项目调用**：保留 Module 合同，由 CLI 按原生规则发现项目指令与 skills | 注册为 `code_change` 或 `mcp_data`，传 `--project-directory` 与 `--native-project`；Codex 另加 `--codex-execution-mode host` |
+
+`--native-project` 是每次调用的选项，与工具／工作区预设分别选择。Claude 使用 `CLAUDE.md` 和
+`.claude/skills/`；Codex 使用 `AGENTS.md` 和 `.agents/skills/`。每次是独立的 `claude -p` 或 `codex exec`，
+已有 MCP 连接由 Module 选择，业务 Python 的解释器和依赖由项目准备。
+
+已有原生项目可直接从[原生项目接入说明与调用示例](#native-project)开始；首次确认宿主能否运行该模式，使用
+[随包 `native_project` 样例](#runnable-examples)。该样例带本地 MCP fixture，需要安装 `[cli_tools]` 可选依赖。
 
 <a id="four-common-patterns"></a>
 
@@ -42,6 +63,7 @@ Runtime 维护任务外层的定义、配置、生命周期和交接。业务结
 | **搜索工具 `search`** | 关闭 | 开启 | 开启 | 未单独声明 |
 | **执行命令 `shell`** | 关闭 | 开启 | 开启 | 开启 |
 | **调用 MCP 工具** | 关闭 | 关闭 | 关闭 | 开启选定连接；至少选一个 |
+| **原生项目指令与业务 skills** | 不适用 | 不适用 | 可显式加 `--native-project` | 可显式加 `--native-project` |
 | **CLI 的工作目录（cwd）** | 不提供可写任务目录 | Claude：本次 Attempt 的 `work/`（内含只读 `materials/` 与 `scratch/`）；Codex、Antigravity：本次的 `scratch/` | 调用者指定的项目目录（Antigravity 不支持） | 调用者指定的项目目录（Antigravity 不支持） |
 | **文件写到哪里** | 模型不写文件，直接返回结果 | 只写入本次的 `scratch/` 草稿目录，材料副本保持只读 | 在指定项目目录中创建或修改文件 | 在指定项目目录中创建或修改文件 |
 | **工具联网配置** | 无任务工具，额外工具网络关闭 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主配置 | 沿用 CLI／宿主及所选连接配置 |
@@ -53,8 +75,9 @@ stdin 开头都有一段由代码生成的 `## Runtime Invocation Locations`，�
 
 这张表区分工具声明和实际执行方式：Codex 的文件读取、编辑与搜索均通过原生 Shell 完成；
 Claude 使用原生文件工具和 Bash。MCP 预设虽然没有单独声明 `search`，仍可通过已允许的 Shell 命令搜索。
-“Shell 开启”表示可以使用命令工具；可执行哪些命令仍遵循 CLI 的原生配置。Claude 需要额外允许的命令
-由宿主用 `--command-permit` 提供，Codex 使用自己的权限配置与 execpolicy。
+“Shell 开启”表示可以使用命令工具。默认 Module 调用中，Claude 需要额外允许的命令由宿主用
+`--command-permit` 提供，Codex 使用自己的权限配置与 execpolicy。原生项目调用中，Shell 使用执行账号的
+宿主权限，`--command-permit` 不适用；具体工具和配置见[原生项目模式](#native-project)。
 Antigravity 用原生 `view_file`、`write_to_file`、`replace_file_content` 读写文件，搜索经原生 Shell；它只运行
 `--command-permit` 明确允许的命令（渲染为本次会话设置中的 `command(<permit>)`，已实测写法见
 [Antigravity 执行](docs/agent_runtime_claude_native_tools.md#5-antigravity-执行首个绑定)），没有许可即不运行命令。
@@ -71,6 +94,9 @@ Antigravity 用原生 `view_file`、`write_to_file`、`replace_file_content` 读
 例如，生成一份新报告可以使用独立任务工作区，也可以使用项目工作区，取决于产物应放在哪个目录。
 MCP 环境可以使用所选服务提供的工具；具体工具操作由 prompt 和服务端已有授权决定。Runtime 只传递
 选定连接配置，服务登录、凭据与授权仍由宿主和服务维护。
+
+`--project-directory` 选择本次工作位置；加载该目录的原生项目指令和业务 skills，还需显式选择
+`--native-project`。业务 Python 与 Runtime Python 可以是不同环境，项目指令或 skill 应写明所需解释器。
 
 ### 所有预设共用的能力与配置
 
@@ -103,11 +129,11 @@ MCP 环境可以使用所选服务提供的工具；具体工具操作由 prompt
 ## 第一次使用，从这里开始
 
 1. **安装 Runtime 和操作 Skills：** 按[Clone 后安装 Runtime 和 Skills](#clone-and-install-skills)准备你的业务项目。
-2. **先跑一个样例：** 从[可运行样例](#runnable-examples)中的无工具环境 `structured_output` 开始，确认 CLI 能运行并返回结果。
-3. **换成自己的任务：** 使用随包的 `agent-runtime-usage` Skill 选择模式，再按[注册与运行 Runbook](docs/agent_runtime_registration_runbook.md)接入自己的材料和任务定义。
+2. **按接入方式跑样例：** 已有原生项目时选 `native_project`，检查项目指令、skill、MCP 和 Python 的实际使用；默认 Module 调用按任务需要选择四种预设对应的[样例](#runnable-examples)，只需确认模型调用时可选 `structured_output`。
+3. **换成自己的任务或项目：** 使用随包的 `agent-runtime-usage` Skill 选择要求，再按[注册与运行 Runbook](docs/agent_runtime_registration_runbook.md)注册任务、准备输入，并按所选接入方式调用。
 
-Runtime 对外提供 Python API 和命令行工具。Skills 是给 Claude／Codex 阅读的操作说明，
-用于引导它们调用这些入口。安装后可以直接让项目里的 Agent：
+Runtime 对外提供 Python API 和命令行工具。随包三份 Runtime 操作 Skills 指导 Claude／Codex 选择模式、
+注册和运行任务；项目已有的业务 skills 则在原生项目模式中由 CLI 发现和使用。安装后可以直接让项目里的 Agent：
 
 > 使用 agent-runtime-usage，帮这个项目接入一个文件审核任务。先说明推荐模式、需要我提供的材料，以及从哪个样例开始。
 
@@ -167,7 +193,7 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 验证命令（详见[项目 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup)）。
 程序化宿主仍可直接调用 `from agent_runtime import setup_runtime` 只安装 Skills。仅安装 wheel 不会自动修改项目目录。
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
-`[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data` 样例的 MCP fixture）、
+`[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data`／`native_project` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
 安装后核对实际版本（本说明对应 `0.2.0.dev20`）和命令：
 
@@ -317,7 +343,7 @@ DSN 留在该名称配置的环境变量里，每次运行按当前配置打开�
 | --- | --- | --- | --- |
 | `structured_output` 纯文本／结构化输出 | `tool_free`、`inline`、工具 `()`、workspace `none`、network `denied` | `--input` | 输出字段与本次生成的输入一致；没有任务工具调用 |
 | `file_review` 文件审核 | `agent`、工具 `edit, read, search, shell`、`own_draft_read_write`、`provider_managed`（与 `ModuleReviewer` 的固定能力相同） | `--material-root` 加 `--material`（或明确 `--all-materials`），hash 由代码计算；也可用 `write_local_resources` 写出的 `--resources` 文件；需要运行检查时 Claude 加 `--command-permit` | scratch 中的审核文件含只出现在材料里的事实；日志中有对该文件的读回 |
-| `code_change` 代码开发并运行命令 | `agent`、工具 `edit, read, search, shell`、`explicit_project_read_write`、`provider_managed` | `--project-directory`（调用者的 checkout／worktree）；Claude 用 `--command-permit` 允许检查命令 | 只改了目标文件、没有新增文件；宿主独立复跑检查通过；日志中模型对最终代码运行了检查（证据由代码从日志的命令结果中附上，不要求模型复述 hash 或 nonce）；返回的改动文件、命令与通过状态和实际一致 |
+| `code_change` 代码开发并运行命令 | `agent`、工具 `edit, read, search, shell`、`explicit_project_read_write`、`provider_managed` | `--project-directory`（调用者的 checkout／worktree）；默认 Claude 调用用 `--command-permit` 允许检查命令；原生项目调用见下节 | 只改了目标文件、没有新增文件；宿主独立复跑检查通过；日志中模型对最终代码运行了检查（证据由代码从日志的命令结果中附上，不要求模型复述 hash 或 nonce）；返回的改动文件、命令与通过状态和实际一致 |
 | `mcp_data` 已有 MCP／网关取数、落盘、读回 | `agent`、工具 `edit, read, shell` 与每个声明连接的 `mcp__<name>`、`explicit_project_read_write`、`provider_managed` | 宿主在 `root/.runtime/config.json` 的 `mcp_servers.<transport>.<name>` 配好连接；输出目录用 `--project-directory` | fixture 自己审计到参数与任务一致的真实 `tools/call`；保存的 JSON 与它返回的完整结果一致；日志中有读回；派生文件正确；返回的文件名指向项目目录中的这两个文件 |
 
 运行要求来自代码中的预设，不另抄一份配置。`module_requirements_preset(preset_id, *, mcp_connections=(), max_attempts=1)`
@@ -345,8 +371,10 @@ root 的 `.agents/skills` 和 `.claude/skills`。
 
 Codex 没有独立的 Read、Grep、Edit 工具，read、search、edit 都经由 shell，因此需要 `shell`；只声明 MCP 时
 shell 关闭，模型不能存取本地文件。Codex 不支持 `--command-permit`（`ADAPTER_CAPABILITY_UNSUPPORTED`），
-其 Shell 范围由 Codex 自己的 sandbox 与宿主 execpolicy 决定。第四种模式的“网关”指经已声明 MCP 连接访问的
+默认 configured 模式的 Shell 范围由 Codex 自己的 sandbox 与宿主 execpolicy 决定；原生项目使用后述的 host 方式。第四种模式的“网关”指经已声明 MCP 连接访问的
 既有服务；Runtime 自己的 `gateway_read`／`hybrid` 输入仍未接通。
+
+下表说明默认调用的 CLI 差异；原生项目调用的指令、skills 和命令条件见下一节。
 
 | 差异 | Claude CLI | Codex CLI | Antigravity CLI（首个绑定） |
 | --- | --- | --- | --- |
@@ -437,7 +465,7 @@ stdout 的 JSON 中 `passed` 汇总 `checks`，退出码 `0` 表示全部检查�
 `prepare` 只准备文件夹并在 `run.json` 记录等价的 `agent-runtime-test-run --selection ... --record-out ...` 命令，便于逐步观察；
 `check --run-dir DIR [--record FILE]` 对保存的记录重新检查（`--record-out` 写 UTF-8；若改用 PowerShell 5.1 重定向 stdout，
 check 也能读取 UTF-16 或带 BOM 的 UTF-8）。
-`mcp_data` 需要 `[cli_tools]`（`mcp` 包）。Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
+`mcp_data` 和 `native_project` 随包样例需要 `[cli_tools]`（`mcp` 包）。默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
 Temp 或被应用包重定向的 AppData 下；Windows 路径默认限 260 字符，根目录宜短。样例不需要生产凭据或数据。
 
 要换成宿主已有的 MCP 服务（例如团队已在用的数据 MCP），用 `agent-runtime-setup --mcp <name>` 选择这个连接：
@@ -451,8 +479,10 @@ Codex 读取 `codex mcp get <name> --json`；Claude 或已有的 Runtime 配置�
 
 ### 原生基础文件读写 / Native basic file I/O
 
-Claude 按记录的工具精确映射：read 为 Read，search 为 Grep、Glob，edit 为 Edit、Write，shell 为 Bash。
-Runtime 只为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则，从不开放裸 Bash；Claude 自带的只读命令
+本节说明默认 Module 调用的配置；原生项目模式的文件与 Shell 条件见[原生项目接入](#native-project)。
+
+默认 Claude 调用按记录的工具精确映射：read 为 Read，search 为 Grep、Glob，edit 为 Edit、Write，shell 为 Bash。
+Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；Claude 自带的只读命令
 始终可运行，未被允许规则覆盖的命令被拒绝。
 
 | workspace | 工作目录与可写范围 |
@@ -467,7 +497,7 @@ Runtime 只为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则�
 `## Runtime Invocation Locations`（[说明](docs/agent_runtime_claude_native_tools.md)）。`edit` 需要可写 workspace；没有 `edit` 的已保存定义
 不获得 Write／Edit。
 
-`--command-permit` 是普通 Shell 的逐次预批准，适用于所有宿主上的 Claude。`--resources` 中的 `commands`
+`--command-permit` 是默认 Claude 调用中普通 Shell 的逐次预批准。`--resources` 中的 `commands`
 是另一项显式扩展：按 ID 执行并记录命令，只在 macOS（sandbox-exec，需要 `cli_tools`）上可用，不限制普通 Bash，
 也不是四种常用模式的前提。
 
@@ -511,6 +541,7 @@ Runtime 只为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则�
 
 | 能力 | Windows | macOS | Linux |
 | --- | --- | --- | --- |
+| 原生项目指令、业务 skills 与宿主 Shell | Claude 与 Codex 的 `code_change`／`mcp_data` 要求；CLI 原生发现项目指令和 skills，传递选定 MCP，Shell 使用宿主权限 | `project_directory`、`native_project=True`；Codex 另选 `codex_execution_mode="host"`。项目指令指定业务 Python。完整条件见[原生项目模式](#native-project) |
 | 冻结材料与只读依赖 | 支持 | 支持 | 支持 |
 | 原生 Read／Grep／Glob／Edit／Write、按许可的 Bash | 支持（Bash 需要 Git Bash） | 支持 | 支持 |
 | 声明的 MCP 连接 | 支持 | 支持 | 支持 |
@@ -1182,7 +1213,7 @@ ModuleReviewer。实际适用项以 Module 的固定要求为准；提供资源�
 | 需要的能力 | 当前路径 | 调用者从哪里提供 |
 | --- | --- | --- |
 | 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 或 Antigravity 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合（Antigravity 另需 `native_structured_output`） | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
-| 原生读取、搜索、编辑和 Shell | Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`）。Antigravity v1 只接受 `file_review` 形状（私有草稿、恰为 read/search/edit/shell、`provider_managed`），命令只按 `command_permits` 允许 | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
+| 默认调用的文件与 Shell 工具 | 默认 Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`）。Antigravity v1 只接受 `file_review` 形状（私有草稿、恰为 read/search/edit/shell、`provider_managed`），命令只按 `command_permits` 允许 | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
 | 冻结材料与只读依赖 | 所有宿主：材料以只读副本放入 Attempt 文件夹并在运行后校验；Windows 不表示可执行位 | `--material-root` 加 `--material`／`--all-materials`（[prepare_material_files](docs/agent_runtime_reviewer_api.md#prepare_material_files) 按实际 bytes 计算），或 `--resources` 中的 `material_root`、`material_files`、`read_only_dependencies` |
 | 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v5；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
 | 使用宿主已配置的 MCP 连接 | Module 声明 `mcp__<name>`；只传递声明的连接（Claude 经私有 `mcp.json`，Codex 经 `-c mcp_servers.<name>` 并按次关闭未声明的宿主服务器）；凭据只以环境变量名引用，trace 只记录名称与配置哈希 | `root/.runtime/config.json` 的 `mcp_servers.<transport>` |
