@@ -854,6 +854,12 @@ RUNTIME_SUPPORTING_SOURCE_FILE_REGISTRATIONS = (
         owner_contract_ref="designDoc/agent_runtime_11_agent_capability_verification.md",
     ),
     RuntimeSupportingSourceFileRegistration(
+        source_path="src/agent_runtime/testing/conformance_test_run_archiving.py",
+        supporting_plane_id="conformance", source_directory_id="testing",
+        subject="test_run", nominalized_action="archiving",
+        owner_contract_ref="designDoc/agent_runtime_08_agent_execution_adapter_contract.md",
+    ),
+    RuntimeSupportingSourceFileRegistration(
         source_path="src/agent_runtime/testing/conformance_pattern_examples.py",
         supporting_plane_id="conformance", source_directory_id="testing",
         subject="pattern", nominalized_action="examples",

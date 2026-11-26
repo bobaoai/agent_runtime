@@ -607,6 +607,18 @@ UTC 时间事实与可比较时钟；不用进程内 monotonic 值、目录名�
 执行记录、独立输出存储或业务数据。清理结果分别列明实际删除、保留和失败；错误不会触发更大范围
 的补偿删除。
 
+**中央留档与本次清理。** 普通 Test Run 仍是测试证据。宿主可在运行结束后显式调用 `agent-runtime-archive`
+（`save_test_run_archive`、`read_test_run_archive`、`cleanup_test_run_archive`），把本次记录和本次 Attempt
+文件夹中的普通文件，写入 root 配置 `run_archive` 指定的中央 Runtime 留档 schema（默认 `runtime_archive`，
+只插入的 `run_archive` 与 `archive_content` 两张表；schema 由数据库 owner 用 `run_archive_ddl` 建立，保存时不建表）。
+这一层是 Runtime 运行记录，不是 Workflow Ledger，也不是 Agent 使用的业务 schema：项目目录、业务库与产出只作为
+记录中已有的引用，不复制，不清理。保存在一个事务中提交，再用新连接读回清单与全部内容，按路径集合、大小与 SHA-256
+核对；写入或读回失败报告为留档失败，现场与运行自身的结果保持不变。保存时观察的 Python、操作系统与已安装 Runtime
+版本标为 `archive_host`，不当作原运行环境；原运行事实取自记录本身。清理时再次从数据库读回核对，确认现场文件仍与
+留档索引一致，链接、reparse point 或特殊文件使该 Attempt 视为未完整留档而保留；之后只把清单列出的 Attempt 交给
+上述维护操作，`archive_complete` 只来自这次读回，`retention_hold` 由调用方给出，`retention_seconds=0` 表示封存后
+不再额外等待，`None` 仍表示不自动删除。留档行本批不设到期或删除。
+
 **事后检查。** 检查者可按权限查看保留的材料、草稿、日志与结果快照；权威执行状态和详细日志投影
 仍由 [Inspection](agent_runtime_06_standalone_package_and_lifecycle_contract.md#7-execution-inspection)
 按既有记录提供。目录存在不证明任务成功，文件内容也不能补造缺失的 Ledger 事实。已按策略删除的
@@ -996,33 +1008,22 @@ Execution 在最终提交时验证身份、必要输出条件及适用 fence。�
 
 ### 6.1 Verified preset scope
 
-下表是既有真实调用的有限验收结果，回读日期为 2026-11-18。记录来自 Windows 上随包样例的
-`record.json`、`check.json` 与保存的 Module 定义；准确 hash、逐项检查和原始文件定位收在仓库附件
-`docs/proposals/profile_configuration_20261118/evidence_readback.json`。它是验收附件，不参与配置解析。
-所有以下成功样例均为 `0.2.0.dev12`、`max_attempts=1`；模型是每次显式选择，Claude 使用
-`claude-opus-5-5/low`，Codex 使用 `gpt-6-astra/low`，不能据此推定其他模型或 effort 已测。
+四个预设在 Windows 上的有限真实验收证据收在仓库附件
+`docs/proposals/profile_configuration_20261118/evidence_readback.json`：它逐条回读随包样例保存的
+`record.json`、`check.json` 与已注册定义，给出 Runtime 版本、所选 Provider、模型与 effort、准确 hash、
+逐项检查和原始文件定位，并保留早先未通过的记录。它是验收附件，不参与配置解析。可重复的检查入口是随包
+`agent_runtime.testing.conformance_pattern_examples` 样例及源码 checkout 中
+`tests/test_agent_runtime_pattern_examples.py` 的显式真实运行用例。
 
-| Preset / saved sample | Claude CLI result | Codex CLI result | Actual scope and remaining limits |
-| --- | --- | --- | --- |
-| `structured_output` | `261115142324-b8ea`，8/8 | `261115143412-cf17`，8/8 | 输出与本次输入相符，未出现任务工具；没有验证文件、外部数据或 shell |
-| `file_review` | `261115150309-395b`，14/14 | `261115150447-6aed`，14/14 | 准确材料未变、报告写入且日志显示读回；保存定义为 provider_managed/1。没有把旧 denied/3 Reviewer 当成同一 preset 验证 |
-| `code_change` | `261115142357-f81e`，11/11 | `261115143453-4333`，11/11 | 合成项目由失败变通过，仅改 pricing.py，模型和宿主各自检查最终文件；Codex 是 configured。dev14 host 的具体业务验收由消费项目持有 |
-| `mcp_data` | `261115150333-d0ce`，10/10 | `261115150522-2592`，10/10 | 合成 stdio MCP 收到调用，完整返回值保存、读回并形成派生摘要；没有验证真实外部数据源、数据库许可或 host/MCP 组合 |
+证据只覆盖记录中的版本、Provider、模型与 effort、预设形状和合成样例，不能据此推定其他模型、effort、
+版本或组合已测；后续版本按源码核对构造值不等于全矩阵重跑。早先失败与之后的成功样例各有独立定义与记录，
+不能互相覆盖，也不能把某次接口失败泛化为整个平台不可用。Antigravity（§3.10）与 `native_project`
+（§3.4.7）不在该附件内，由各自版本的发布验收单独记录；原生 `agy` 探测只是接口证据，不等于 Adapter 验收。
+普通 native shell 与 Runtime `resources.commands` 扩展应分别判断；后者的 macOS 限制不代表 Windows 的原生
+命令执行不可用。
 
-Antigravity（`antigravity_cli_adapter@v1`，0.2.0.dev18）不在上表：本表只收录已回读的保存样例。其两种
-支持形状的实际验收由安装后的 Runtime 运行随包样例完成并单独记录；原生 `agy` 探测只是接口证据，
-不等于 Adapter 验收。§3.4.7 的 `native_project`（0.2.0.dev20）同样不在上表：其随包 `native_project`
-样例与业务项目的真实运行由该版本的发布验收单独记录。
-
-原失败记录保留：Codex file_review `261115143423-3d9f` 未通过 `review_read_back_in_log`；Codex
-mcp_data `261115143524-27ca` 未通过 `data_file_matches_fixture_response`；Claude mcp_data
-`261115142420-3724` 的 fixture 调用及后续数据检查未通过。后续成功样例各有独立定义与记录，不能
-覆盖早先结果，也不能把某次接口失败泛化为全部 Windows 不可用。
-
-本次文档回读没有重新执行任何样例或探测。dev14 的四项 preset 构造值已按源码核对，但本表没有
-宣称四项在 dev14 上完成了全矩阵重跑。普通 native shell 与 Runtime `resources.commands` 扩展应分别
-判断；后者的 macOS 限制不代表 Windows 的原生命令执行不可用。消费项目记录其选定版本、业务
-配置、成功路径及正常拒绝，不能以本表的合成样例代替业务验收。
+这些合成样例验证 Runtime 与 CLI 之间的调用合同。消费项目记录其选定版本、业务配置、成功路径及正常拒绝，
+业务验收由消费项目持有，不能以合成样例代替。
 
 <a id="15-references"></a>
 

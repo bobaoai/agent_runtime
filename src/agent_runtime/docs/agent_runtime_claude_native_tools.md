@@ -193,12 +193,10 @@ Inspection 按需生成统一日志，仅在实际返回的 local_call_id 与父
 python -B -m pytest -q -p no:cacheprovider tests/test_agent_runtime_claude_native_tools.py
 ```
 
-真实 AB 工具用例需要显式设置 `RUN_PROVIDER_INTEGRATION=1`、
-`AGENT_RUNTIME_TEST_AB_WORKSPACE` 与 `AGENT_RUNTIME_TEST_CLAUDE_BIN`。工作区必须属于测试者授权的
-AB 目录。`AGENT_RUNTIME_TEST_AB_WORKSPACE` 指向已存在的专用可写运行根目录，每批选新目录以免覆盖
-导出的报告；不设为 AB 仓库根。当前 sample 的 Python/Git 目录以测试源码中的
-`read_only_dependencies` 为准，环境需要安装在这些位置；换机器时由宿主调整测试 fixture 的依赖绑定，
-不把这两处本机路径写成 Runtime 的全局默认。
+真实工具用例需要显式设置 `RUN_PROVIDER_INTEGRATION=1`、`AGENT_RUNTIME_TEST_AB_WORKSPACE` 与
+`AGENT_RUNTIME_TEST_CLAUDE_BIN`。工作区是测试者已获授权的专用可写运行根目录，每批选新目录，不设为宿主仓库根；
+sample 的 Python/Git 目录以测试源码中的 `read_only_dependencies` 为准，换机器时由宿主调整该 fixture，
+不写成 Runtime 的全局默认。
 
 ```sh
 python -B -m pytest -q -s -p no:cacheprovider \
@@ -207,45 +205,26 @@ python -B -m pytest -q -s -p no:cacheprovider \
   tests/test_agent_runtime_claude_native_tools.py::test_live_claude_resource_boundaries_in_ab
 ```
 
-### 3.2 AB 的注册 Reviewer 与 PG sample
+### 3.2 宿主的注册 Reviewer 与 PG 用例
 
-这个用例演示宿主搭好环境之后，如何使用 Runtime 完成注册、执行和回读；它不是替所有宿主自动
-安装环境的工具，也不会迁移 AB 的默认 Reviewer 配置。
-
-| 已有配置/环境变量 | 该用例实际读取或要求的内容 |
-| --- | --- |
-| `RUN_PROVIDER_INTEGRATION=1`、`RUN_AB_REVIEWER_PG=1` | 明确开启真实模型和 AB 持久测试；缺少任一个时用例 skipped，不算已执行 |
-| `AGENT_RUNTIME_TEST_AB_ROOT` | AB 项目根，含 `.claude/skills/the-design-authoring/runtime_modules/design_contract_reviewer/` 的完整 source，以及所属 Portable validator |
-| `AGENT_RUNTIME_TEST_AB_WORKSPACE` | §3.1 的专用运行根目录；Runtime 工作区和该用例导出的报告位于这里 |
-| `AGENT_RUNTIME_TEST_CLAUDE_BIN` | §1.1 已检查登录和版本的实际 Claude executable |
-| `AGENT_RUNTIME_TEST_REVIEW_INPUT` | 已由所属 DDM builder 生成的完整输入 JSON；可直接是 payload，也可由已有记录的 `semantic_input` 字段提供，module_id 必须是 design_contract_reviewer |
-| `governance_bindings/ddm_runtime.json` | 用例读取 `database_url_env`、`registry_schema`、`execution_schema`、`module_release_ref`、`module_release_sha256`；原 Module 和它的 Policy 依赖必须已能从目标 Registry 解析 |
-| `database_url_env` 指名的环境变量 | 宿主在调用进程中注入连接；变量名和连接值均由宿主选择，不由 Runtime 猜测 |
-
-AB 的注册和执行可以共用一个 PG 接口，同时分别使用 AB 自己的 Runtime control 与 execution schema。
-其他项目选择自己的 schema；schema 内的表名和安装结构仍由 Runtime 管理，宿主不手写另一套表结构。
-环境准备和注册方法见 [Registration Runbook](agent_runtime_registration_runbook.md) §3 至 §8。
-
-已注册 Reviewer 与 PostgreSQL 回读用例另外要求 `RUN_AB_REVIEWER_PG=1`、
-`AGENT_RUNTIME_TEST_AB_ROOT`、`AGENT_RUNTIME_TEST_REVIEW_INPUT` 及 AB 配置所指的数据库环境变量。
-它复用已注册 Design Reviewer 的指令与 schema，按当前定义与执行准备接口形成测试 Module/Workflow 和独立 CLI 选择，
-消费真实原始审核输入，使用测试授权 ports，写入样例 Profile/Variant 及执行记录，不修改现有 active pointer。该用例不是生产宿主授权实现。
+下面的用例演示宿主（这里是 AB）准备好环境后，用 Runtime 完成注册、执行和 PG 回读；它不替宿主安装环境，
+不迁移宿主的默认 Reviewer 配置，也不修改现有 active pointer。除 `RUN_PROVIDER_INTEGRATION=1` 与
+`RUN_AB_REVIEWER_PG=1` 外，它使用 §3.1 的工作区与 Claude 程序、`AGENT_RUNTIME_TEST_AB_ROOT` 下的 Reviewer
+source 与 `governance_bindings/ddm_runtime.json` 数据库绑定，以及 `AGENT_RUNTIME_TEST_REVIEW_INPUT` 指向的完整
+审核输入；缺少开关时显示 skipped，不算已执行，具体读取内容以测试源码为准。注册与 schema 准备见
+[Registration Runbook](agent_runtime_registration_runbook.md)。
 
 ```sh
 python -B -m pytest -q -s -p no:cacheprovider \
   tests/test_agent_runtime_claude_native_tools.py::test_live_ab_registered_design_reviewer_and_postgres
 ```
 
-工具与 schema 测试通过只说明对应能力成立。是否完成某份实际审核，仍由该 Reviewer 的完整 schema
-和语义 validator 判断；sample 不改变审核要求。
+### 3.3 Runtime 能力检查与业务验收
 
-### 3.3 结果与缺口归属
-
-用例会导出 `registered_review_execution.json`、`registered_review_trace.json` 和
-`registered_review_result.json`。核对同一 execution_id 的 Module/Profile、执行状态、真实工具事件、
-完整输出校验，以及 PG 新连接回读，而不是只看 CLI 退出零或 Reviewer 写了 passed。
-这里的 `_Host` 来自 `tests/test_agent_runtime_registered_module_execution.py`，只用于验证 Runtime 的
-调用与记录边界。真实宿主授权仍需项目自己实现并验证；本 sample 通过不代表它已经完成。
+这些用例验证 Runtime 的调用与记录边界：同一 execution_id 的执行、真实工具事件、完整输出校验与 PG 新连接回读
+（导出文件写入工作区），而不是只看 CLI 退出零或 Reviewer 写了 passed。其中的 `_Host` 是测试授权替身，
+通过不代表宿主授权已经实现。工具与 schema 测试通过只说明对应能力成立；实际审核是否完成，由该 Reviewer 的完整
+schema 和语义 validator 判断，sample 不改变审核要求。
 
 缺少 CLI/登录/运行库/PG/schema/source/input 时，补宿主对应的环境或注册输入；Runtime 公共入口、
 Adapter、记录或查询实现有缺陷时，回到 Runtime 修复并随包交付。审核内容本身的缺陷交给所属
@@ -253,37 +232,27 @@ Reviewer/文稿负责人，不通过改启动参数或替换 schema 让它通过
 
 ### 3.4 四种常用模式的随包样例
 
-`structured_output`、`file_review`、`code_change`、`mcp_data` 四个样例由已安装的包直接运行，各在 `--root` 下新建
-运行文件夹，用公开注册接口登记一个普通 Module，经 `run_local_workflow_test` 调用所选 CLI，再按实际文件、
-执行日志和 MCP fixture 审计检查结果（命令与产物见 README 的“可运行样例”）。`mcp_data` 的 fixture 是随包的
-无凭据 stdio MCP 服务器（标准 `mcp` 包，即 `cli_tools`），经普通 `mcp_servers` 连接配置交给 CLI，不是 Runtime
-callback。PowerShell 示例：
+运行命令、产物与检查依据见 [README 的可运行样例](../README.md#runnable-examples)，真实 CLI 用例的开关见
+[真实 CLI 用例开关](../README.md#live-run-gates)。以下是与 Provider 相关、样例依赖的事实：
 
-```powershell
-$Root = "$HOME\Documents\Agent Runtime Examples"
-python -m agent_runtime.testing.conformance_pattern_examples run --pattern code_change --transport claude_cli --root $Root --cli-path "C:\path\to\claude.exe"
-python -m agent_runtime.testing.conformance_pattern_examples run --pattern mcp_data --transport codex_cli --root $Root --cli-path "C:\path\to\codex.exe" --model MODEL --effort EFFORT
-```
-
-Claude 的 `code_change` 样例以固定命令 `sh run_check.sh`（在 Git Bash 中运行项目内的检查脚本）配合同名
-`--command-permit`；Codex 不接受逐条许可，直接在 PowerShell 中以调用运算符运行检查。
-
-Windows 上 Codex 的 PowerShell 可能处于受限语言模式：`[pscustomobject]` 之类的构造会让整条命令失败，失败的命令
-不算读回。样例指令因此要求用单独、简单的读命令（例如 `Get-Content review.md`）完成读回，失败时重新做一次干净的读取；
-最终答案是任务的结构化输出，不需要在 shell 里拼对象。`mcp_data` 保存的是工具返回的数据对象（有 structured content
-时即它，否则是文本内容中的 JSON），不是 MCP 协议外层（`content`、`structuredContent`、`isError`）。源码 checkout 中的真实用例：
-
-```powershell
-$env:AGENT_RUNTIME_REAL_RUN = "1"
-$env:AGENT_RUNTIME_CODEX_BIN = "C:\path\to\codex.exe"
-python -B -m pytest -q -rs -p no:cacheprovider tests/test_agent_runtime_pattern_examples.py -k "real_cli and codex_cli"
-```
+- `mcp_data` 的 fixture 是随包的无凭据 stdio MCP 服务器（标准 `mcp` 包，即 `cli_tools`），经普通 `mcp_servers`
+  连接配置交给 CLI，不是 Runtime callback。样例保存的是工具返回的数据对象（有 structured content 时即它，否则是
+  文本内容中的 JSON），不是 MCP 协议外层（`content`、`structuredContent`、`isError`）。
+- Claude 的 `code_change` 样例以固定命令 `sh run_check.sh`（在 Git Bash 中运行项目内的检查脚本）配合同名
+  `--command-permit`；Codex 不接受逐条许可，直接在 PowerShell 中以调用运算符运行检查。
+- Windows 上 Codex 的 PowerShell 可能处于受限语言模式：`[pscustomobject]` 之类的构造会让整条命令失败，失败的命令
+  不算读回。样例指令因此要求用单独、简单的读命令（例如 `Get-Content review.md`）完成读回，失败时重新做一次干净的
+  读取；最终答案是任务的结构化输出，不需要在 shell 里拼对象。
 
 ## 4. Codex workspace 执行（Reviewer 默认环境）
 
 agent Module 可以选择 `codex_cli` 执行：本次调用、Workflow 或 workspace 参数文件给出
 `transport_kind=codex_cli`、模型与 effort，Runtime 绑定 `codex_cli_agent_workspace_executor@v5`。
 无工具 Module 使用 `codex_cli_agent_executor@v5`。
+这两个 v5 绑定是当前绑定（workspace v5 保留 configured 默认行为，另增加显式 host 选择）。历史 Profile
+（包括较早的 workspace 候选 `codex_cli_agent_workspace_executor@v2`）与已提交结果仍可读取，准确的已提交请求
+无需已退役的 Adapter 即按原记录重放；新执行需要明确准备的当前 Profile，旧绑定在绑定检查时被拒绝，已保存记录
+不被改写。Module 要求的工具不会为适配任一路径而被删去。
 执行器参数与错误见 [CodexCliAgentWorkspaceModuleExecutor API](agent_runtime_reviewer_api.md#codexcliagentworkspacemoduleexecutor)。
 省略 `codex_execution_mode` 时使用 `configured`；下表描述这一默认模式，包括 Reviewer 的默认调用。
 

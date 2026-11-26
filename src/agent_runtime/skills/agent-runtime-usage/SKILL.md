@@ -66,7 +66,7 @@ metadata:
 | 任务含义、prompt、输入输出 schema | 任务 owner | 为了套用某个 preset 改写任务指令或 schema |
 | Module 运行要求 | 任务 owner 在注册前选定 preset；保存后不可变 | 运行时改工具、改网络策略，或手改 `.runtime` JSON |
 | 模型、effort、transport、时限 | 每次调用或执行参数文件 | 把模型写进 preset 或 source；Codex 未给模型时自动改用 Claude |
-| Shell 命令范围 | 宿主每次给 Claude 的 `--command-permit`（Bash 规则）；Antigravity 同样逐次给出，为 agy 规则体，用 `antigravity_command_permit` 由任务输入中的同一命令字符串生成；Codex 由其 sandbox 与 execpolicy 决定 | 给 Claude 开放裸 Bash；给 Codex 传逐条许可；Antigravity 的任务命令与许可来自不同字符串，或任务允许改写路径、串联命令 |
+| Shell 命令范围 | 默认 Claude 调用由宿主每次给出 `--command-permit`（Bash 规则）；原生项目模式下 Claude 的 Bash 与 PowerShell 整项允许，`--command-permit` 被拒绝。Antigravity 同样逐次给出许可，为 agy 规则体，用 `antigravity_command_permit` 由任务输入中的同一命令字符串生成；Codex 默认 configured 模式由其 sandbox 与 execpolicy 决定，host／原生项目以本人宿主权限运行、execpolicy 照常生效 | 默认 Claude 调用开放裸 Bash；给 Codex 传逐条许可；Antigravity 的任务命令与许可来自不同字符串，或任务允许改写路径、串联命令 |
 | MCP 连接与后端授权 | 宿主（连接配置）与服务 owner（授权） | 读取、复制或改写服务凭据；用 Runtime callback 代替 MCP |
 | 宿主配置与项目文件 | 宿主 | 样例或任务覆盖已有 `config.json`、项目文件或用户设置 |
 | 机器字段 | Runtime 代码（注册、选择文件、材料准备、记录保存） | 从目录名推断后手输 ID，从输出中抄写 ref/hash 到下一条命令，手算材料 sha256，或编辑选择文件 |
@@ -111,7 +111,8 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 - 按类别需要的本次资源：`file_review` 的材料文件夹与要交给模型的文件（sha256 由代码计算）；`code_change` 的项目目录和
   要允许的检查命令；`mcp_data` 的输出目录，以及宿主已有 MCP 服务器在所选 CLI 中的原生连接配置（命令或 URL、凭据所在
   环境变量名）。
-- 运行 `mcp_data` 样例需要该 Python 中的 `mcp` 包（安装 `agent-runtime-core[cli_tools]`）。
+- 运行 `mcp_data` 或 `native_project` 样例需要该 Python 中的 `mcp` 包（安装 `agent-runtime-core[cli_tools]`），
+  用于样例自带的本地 MCP fixture；运行后的中央留档需要 `agent-runtime-core[postgres]`。
 
 准确参数、默认值和错误以同版本 `agent-runtime-test-run --help`、随包 README 与
 `agent_runtime/docs/agent_runtime_reviewer_api.md` 为准。缺少登录、CLI、材料或 MCP 配置时，说明缺什么、由宿主或
@@ -275,28 +276,38 @@ MCP fixture；Codex 自动以 host 运行。
 5. 读取结果：`agent-runtime-inspect --test-run-record <记录文件> --view summary`（`output`、`log`、`files` 视图分别给出
    输出、执行日志与 Attempt 文件）。先确认 `executed_matches_selection`，再看 `outcome`（技术完成）、`output`（任务结论）
    和 Attempt 文件夹，文件效果到磁盘核对。查看不注册、不重跑。
+6. 需要中央留档并删除本次现场时（root 配置已有 `run_archive`）：`agent-runtime-archive save --root <root> --record
+   <记录文件> --receipt-out <新收据文件>`，再 `agent-runtime-archive cleanup --root <root> --receipt <收据>`；之后用
+   `agent-runtime-archive read ... --view output|log [--extract-to <新文件夹>]` 从数据库读回。记录文件是 `--record-out`
+   写出的完整 Test Run 记录，不是 inspect 摘要或样例的 `check.json`；命令所在的 Python 环境需安装
+   `agent-runtime-core[postgres]`。收据的 `run_status` 与 `archive_status` 分开报告；cleanup 只删本次 Attempt 文件夹，保留原因见
+   `retained_reasons`；项目目录中的产出不在 Attempt 内，不进入留档。这是对四种预设、`native_project` 样例或自己任务的
+   运行后处理，不是新的预设。说明见 `agent_runtime/docs/agent_runtime_registration_runbook.md`（anchor
+   `archive-test-run`），可运行样例 anchor `archive-test-run-example`。
 
 ### 5.5 Provider 差异
 
+下表只列选择 Provider 时的差异；工具映射、启动参数、权限配置与绑定细节见随包
+`agent_runtime/docs/agent_runtime_claude_native_tools.md`（Claude §2、Codex §4、Antigravity §5、原生项目 §6）。
+
 | 项 | Claude CLI | Codex CLI | Antigravity CLI（首个绑定） |
 | --- | --- | --- | --- |
-| 支持的模式 | 四种 | 四种 | 仅 `structured_output`、`file_review` |
+| 支持的模式 | 四种；可加原生项目模式 | 四种；可加原生项目模式 | 仅 `structured_output`、`file_review` |
 | 模型与 effort | 可省略，使用 Runtime 默认 | 必须显式给出 | 必须显式给出 |
-| 文件读写 | Read、Grep/Glob、Edit/Write 原生工具 | 经 shell；read/search/edit 都需要 `shell` | `view_file`、`write_to_file`、`replace_file_content`；搜索经 Shell |
-| 命令 | Bash 只运行自带只读命令与 `--command-permit` 允许的命令 | 不接受逐条许可；范围由 Codex sandbox 与宿主 execpolicy 决定 | 只运行 `--command-permit` 允许的命令；已实测写法 `regex:` 加完整命令的 `re.escape` |
-| Windows Shell | Git Bash（`sh`/`bash` 语法） | PowerShell | PowerShell |
-| 可写位置 | 私有草稿的 `scratch/` 或项目目录 | 私有草稿 scratch 或项目目录；根目录不能在受保护的 Temp 或被重定向的 AppData 下 | 私有草稿 scratch |
-| MCP | 私有 `mcp.json` 加 `--strict-mcp-config` | `-c mcp_servers.<name>`，未声明的宿主服务器本次关闭 | 不支持 |
-| 日志 | 工具请求与结果 | 命令输出；补丁正文缺失记为限制 | 读取只有摘要、写入不含内容，均记为限制；用量只有 output 已知 |
-| 原生项目模式 | `--native-project`：CLAUDE.md、`.claude/skills`、`Skill`、Bash 与 PowerShell | `--native-project --codex-execution-mode host`：AGENTS.md、`.agents/skills` | 不支持 |
+| 文件工具 | 原生 Read、Grep/Glob、Edit/Write | read/search/edit 都经 shell，因此需要 `shell` | 原生文件工具；搜索经 Shell |
+| 默认调用的命令 | Git Bash；只运行自带只读命令与 `--command-permit` 允许的命令 | PowerShell；不接受逐条许可。默认 configured 模式由 Codex sandbox 与宿主 execpolicy 决定范围，运行根不能在受保护的 Temp 或被重定向的 AppData 下 | PowerShell；只运行 `--command-permit` 允许的命令（用 `antigravity_command_permit` 生成） |
+| 原生项目模式 | `--native-project`：CLAUDE.md、`.claude/skills`、`Skill`，Bash 与 PowerShell 以本人宿主权限运行 | `--native-project --codex-execution-mode host`：AGENTS.md、`.agents/skills`；host 不使用 configured 的 sandbox profile，以本人宿主权限运行，execpolicy 照常生效 | 不支持 |
+| MCP | 只传 Module 声明的连接 | 只传声明的连接，未声明的宿主服务器本次关闭 | 不支持 |
+| 日志限制 | 工具请求与结果 | 命令输出；补丁正文缺失记为限制 | 读取只有摘要、写入不含内容，均记为限制；用量只有 output 已知 |
 
 ### 5.6 已知陷阱
 
-- Codex 在 Windows 上用自己的 sandbox 身份运行命令；运行根在 `%TEMP%` 或被应用包重定向的 AppData 下时，
-  shell 进不了工作目录，失败按 CLI 原样记录。改用 Documents 下的根目录。
+- 默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令；运行根在 `%TEMP%` 或被应用包重定向的
+  AppData 下时，shell 进不了工作目录，失败按 CLI 原样记录。改用 Documents 下的根目录。
 - 路径过长会让 Runtime 或 CLI 在 Attempt 文件夹内建文件失败（`WinError 206`）。根目录保持短路径。
 - `.cmd`、`.bat`、`.ps1` 启动器不会被启动；PATH 里只有这些时用 `--cli-path` 指向原生程序。
 - 记录用 `--record-out` 保存为 UTF-8，不经 PowerShell 重定向；若仍重定向 stdout，含非 ASCII 输出时先设
   `[Console]::OutputEncoding = [Text.Encoding]::UTF8` 与 `$env:PYTHONIOENCODING = 'utf-8'`。
 - Attempt 文件夹不会自动删除。宿主用 `maintain_attempt_workspaces` 的 `intent="query"`/`"cleanup"` 管理已封存且过期的
-  文件夹；调用者的项目目录从不进入清理集合。旧 `--example` 多 Agent 样例则使用临时目录，结束后删除。
+  文件夹，或用 `agent-runtime-archive` 先留档、从数据库读回后只清理本次现场；调用者的项目目录从不进入清理集合。
+  旧 `--example` 多 Agent 样例则使用临时目录，结束后删除。

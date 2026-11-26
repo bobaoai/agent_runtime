@@ -43,7 +43,8 @@ Runtime 维护任务外层的定义、配置、生命周期和交接。业务结
 已有 MCP 连接由 Module 选择，业务 Python 的解释器和依赖由项目准备。
 
 已有原生项目可直接从[原生项目接入说明与调用示例](#native-project)开始；首次确认宿主能否运行该模式，使用
-[随包 `native_project` 样例](#runnable-examples)。该样例带本地 MCP fixture，需要安装 `[cli_tools]` 可选依赖。
+[随包 `native_project` 样例](#runnable-examples)。该样例使用随包的本地 MCP fixture，不连接宿主的业务 MCP 或数据库，
+需要安装 `[cli_tools]` 可选依赖。
 
 <a id="four-common-patterns"></a>
 
@@ -123,14 +124,15 @@ MCP 环境可以使用所选服务提供的工具；具体工具操作由 prompt
 4. **上层按统一方式取回结果。** Runtime 交回执行状态、审核结果和记录。项目判断业务结论、决定下一步；后续也能查询这次实际运行了什么。
 
 同一个审核定义可以独立测试、重复调用，也可以成为更大业务流程中的一个步骤。Runtime 提供共同的执行环境，
-项目维护自己的审核标准和流程。设计目的见[产品总纲](designDoc/the_charter.md#1-product-result)，
-职责边界见[Runtime 总章](designDoc/agent_runtime_00_execution_charter.md#2-user-intent)。
+项目维护自己的审核标准和流程。产品总纲与 Runtime 总章的位置见[随包设计文档入口](#source-and-design-contract-map)。
 
 ## 第一次使用，从这里开始
 
 1. **安装 Runtime 和操作 Skills：** 按[Clone 后安装 Runtime 和 Skills](#clone-and-install-skills)准备你的业务项目。
 2. **按接入方式跑样例：** 已有原生项目时选 `native_project`，检查项目指令、skill、MCP 和 Python 的实际使用；默认 Module 调用按任务需要选择四种预设对应的[样例](#runnable-examples)，只需确认模型调用时可选 `structured_output`。
 3. **换成自己的任务或项目：** 使用随包的 `agent-runtime-usage` Skill 选择要求，再按[注册与运行 Runbook](docs/agent_runtime_registration_runbook.md)注册任务、准备输入，并按所选接入方式调用。
+
+查看、留档、升级或查接口等其他操作，见[按任务开始](#start-by-task)。
 
 Runtime 对外提供 Python API 和命令行工具。随包三份 Runtime 操作 Skills 指导 Claude／Codex 选择模式、
 注册和运行任务；项目已有的业务 skills 则在原生项目模式中由 CLI 发现和使用。安装后可以直接让项目里的 Agent：
@@ -141,7 +143,7 @@ Runtime 对外提供 Python API 和命令行工具。随包三份 Runtime 操作
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev20`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev22`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -172,12 +174,12 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev20-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev22-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev20-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev22-py3-none-any.whl
 ```
 
 安装后，用一条命令准备要使用 Runtime 的业务项目（`--provider` 取 `claude`、`codex` 或 `both`）：
@@ -194,12 +196,13 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 程序化宿主仍可直接调用 `from agent_runtime import setup_runtime` 只安装 Skills。仅安装 wheel 不会自动修改项目目录。
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data`／`native_project` 样例的 MCP fixture）、
-`[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev20`）和命令：
+`[postgres]`（PostgreSQL 定义与执行存储，以及 `agent-runtime-archive` 的中央留档）、`[temporal]`（Temporal 协调）。
+普通 Test Run 不需要它们。安装后核对实际版本（本说明对应 `0.2.0.dev22`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
 agent-runtime-test-run --help
+agent-runtime-archive --help
 ```
 
 Windows 上只启动原生 `claude.exe`、`codex.exe`（PATH 查找也只找原生程序）；`.cmd`、`.bat`、`.ps1` 启动器
@@ -276,8 +279,9 @@ CLI 版本与登录状态；配置中的其他内容保持不变。找不到程�
 退出码 `0` 表示没有缺项，`1` 表示报告的 `missing` 中还有需要处理的项（例如尚未登录）。其他共享服务的 Skills（如
 `credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这三份 Runtime Skills。
 
-如需运行随包的 `mcp_data` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
-安装样例数据服务所需的 MCP Python 库。任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
+如需运行随包的 `mcp_data` 或 `native_project` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
+安装样例本地 MCP fixture 所需的 MCP Python 库；使用中央留档 `agent-runtime-archive` 时再安装 `"${RuntimeRepo}[postgres]"`。
+任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
 这与把 Runtime 自身作为 MCP 服务提供给外部 Agent 是两回事。
 
 **3. 验证安装。** 核对实际版本，再运行一次同样的 setup：
@@ -465,8 +469,13 @@ stdout 的 JSON 中 `passed` 汇总 `checks`，退出码 `0` 表示全部检查�
 `prepare` 只准备文件夹并在 `run.json` 记录等价的 `agent-runtime-test-run --selection ... --record-out ...` 命令，便于逐步观察；
 `check --run-dir DIR [--record FILE]` 对保存的记录重新检查（`--record-out` 写 UTF-8；若改用 PowerShell 5.1 重定向 stdout，
 check 也能读取 UTF-16 或带 BOM 的 UTF-8）。
-`mcp_data` 和 `native_project` 随包样例需要 `[cli_tools]`（`mcp` 包）。默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
+`mcp_data` 和 `native_project` 随包样例需要 `[cli_tools]`（`mcp` 包）；它们的 MCP 连接是样例自带的本地 fixture，
+不是宿主的业务 MCP 或数据库。默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
 Temp 或被应用包重定向的 AppData 下；Windows 路径默认限 260 字符，根目录宜短。样例不需要生产凭据或数据。
+
+运行结束后，可以把任一样例或自己任务的完整记录与 Attempt 文件存入中央留档、读回还原，并只清理本次 Attempt。
+这是对已有运行的后续处理，不是新的运行环境预设；完整流程见
+[运行留档与本次清理样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example)。
 
 要换成宿主已有的 MCP 服务（例如团队已在用的数据 MCP），用 `agent-runtime-setup --mcp <name>` 选择这个连接：
 Codex 读取 `codex mcp get <name> --json`；Claude 或已有的 Runtime 配置用 `--mcp-config FILE` 作为来源。连接写入自己 root 的
@@ -512,9 +521,37 @@ Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；C
   否则保持原样并给出 `seal_skipped_reason`。Test Run 结果的 `attempt_workspaces` 列出每个文件夹。
 - Runtime 不自动启动清理日程。宿主用 [maintain_attempt_workspaces](docs/agent_runtime_reviewer_api.md#maintain_attempt_workspaces)
   以 `intent="query"` 或 `"cleanup"` 查询或删除自己留档集合中已封存且过期的文件夹；`retention_seconds=None`
-  不删除。调用者的 `project_directory`、Provider 登录状态与服务数据从不进入清理集合。
+  不删除，`0` 表示封存后不再额外等待。调用者的 `project_directory`、Provider 登录状态与服务数据从不进入清理集合。
 - 宿主受限的 `--example` 多 Agent callback 样例不同：它的工作目录是临时目录，结束并取得记录后删除，不留 Attempt 文件夹。
-- 本地留档不是 PostgreSQL 持久化，也不承诺跨进程恢复。
+- 本地留档不是 PostgreSQL 持久化，也不承诺跨进程恢复。需要中央留档时，用下一节的 `agent-runtime-archive`。
+
+<a id="central-run-archive"></a>
+
+### 中央留档与本次清理 / Central run archive and owned cleanup
+
+一次 Test Run 结束后，宿主可以显式把这次的记录和它自己的 Attempt 文件夹存进中央数据库，读回核对后再删除本次现场。
+默认的 Test Run 不变，不会自动存入中央留档或清理。命令需要 `[postgres]` 可选依赖；保存对象是 `--record-out`
+写出的完整记录文件。
+
+- root 的 `.runtime/config.json` 里配置一个 `run_archive`（与定义仓库 `release_stores` 分开）：
+  `{"host": "localhost", "port": 5432, "database": "the_workspace", "user": "comms_app", "schema": "runtime_archive",
+  "password_credential": "project001.postgresql.comms_app"}`。配置里只写凭据名，密码由代码在每次连接时通过本机
+  已安装的中央凭据客户端 `wscred.exe` 私下取得，不进参数、环境变量、记录或输出。表结构由数据库 owner 用
+  `run_archive_ddl(grant_role=...)` 建一次（只授予 SELECT 与 INSERT）；保存时不建表。
+- `agent-runtime-archive save --root ROOT --record RECORD --receipt-out RECEIPT [--cleanup]`：保存 `--record-out`
+  记录和本次 Attempt 文件夹中的普通文件（保留结构与字节；Runtime 的 marker、seal 不存，链接与特殊文件不跟随并记为
+  未留档），一次事务提交后用新连接读回，逐项核对路径、大小与 SHA-256，再由代码写出收据。`run_status` 是运行自身的结果，
+  `archive_status`（`verified`、`write_failed`、`readback_failed`）是留档结果，两者分开；留档失败时现场不动。
+- `agent-runtime-archive read --root ROOT --receipt RECEIPT [--view summary|output|log] [--extract-to NEW_DIR]`：
+  从数据库重新读回并核对，返回存档的记录（输出、失败、完整执行日志）与文件索引，`--extract-to` 还原全部文件。
+  现场删除后同样可读。
+- `agent-runtime-archive cleanup --root ROOT --receipt RECEIPT [--query] [--hold]`：再次从数据库读回核对（收据里的
+  状态不作为依据），确认现场文件仍与留档一致，然后只把本次列出的 Attempt 交给 `maintain_attempt_workspaces`
+  （`retention_seconds=0`，即封存后不再等待；仍要求执行结束、进程停止已确认、已封存、无活跃租约）。`--hold` 表示下游
+  仍在使用而保留；现场有链接、留档后有新文件或读回失败时都保留并说明原因。项目目录、业务数据与留档行从不删除。
+- 项目目录中的业务产出不在 Attempt 内，不被复制进留档，也不被清理；需要保存时由项目自己处理。
+- 完整步骤见[运行留档与本次清理](docs/agent_runtime_registration_runbook.md#archive-test-run)，可运行样例见
+  [同节样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example)。
 
 <a id="token-usage"></a>
 
@@ -583,25 +620,7 @@ python -B -m pytest -q -rs -p no:cacheprovider tests/test_agent_runtime_pattern_
 
 Provider 调用可能计费。同一宿主上不要并行启动多批真实用例。
 
-## 第一次使用：先看运行配置与职责
-
-Runtime 把任务定义、运行环境、执行配置和执行记录分开管理。外部调用者不需要从生产代码里
-拼装这些部分，也不需要为每个 Reviewer 另配一套底座。
-
-| 组成 | 负责方 | 外部调用者需要知道什么 |
-| --- | --- | --- |
-| Module / ModuleReviewer / Workflow | Registry；任务 owner 提供 prompt、schema 与业务含义 | Module 是通用任务定义；ModuleReviewer 继承固定默认能力；单节点 Workflow 默认与 Module 同名 |
-| root、Python、程序、材料及依赖 | Foundation 做 setup；Invocation 使用运行资源；宿主提供资源与授权 | Python 默认固定为启动 Runtime 的当前环境；root 不自动授权读取整个项目，也不绑定模型 |
-| Execution Profile / Variant | Execution.prepare 生成，Registry 承载准确定义 | Module 决定能力要求；transport、模型、effort 与同步运行时限逐项取本次调用、该 Workflow 的参数文件、workspace 参数文件，最后是 Runtime 默认；无需调用者手拼 Profile |
-| CLI 与工具、Attempt 和结果 | Invocation 负责实际调用及原始记录；Execution 负责执行生命周期 | 工具错误与整次执行失败分开；业务是否通过由任务 owner 校验 |
-| 记录、恢复与查询 | Ledger / Durability / Inspection | 普通自测不依赖 PG；未请求持久化时返回本次记录并在本地留档 Attempt 文件夹，不承诺跨进程恢复 |
-
-**完整运行配置、默认值、接口字段与责任边界**见[由代码导出的 Runtime run profile](docs/agent_runtime_reviewer_api.md#runtime-run-profile)。
-该页先给整体组成，再列真实的 Module、ModuleReviewer 默认、ExecutionProfileRelease、Variant、
-执行入口和 CLI 参数。完整值来自代码与 docstring，不是另一份手工 Profile 配置。
-
-`agent-runtime-test-run --help` 同时显示职责摘要和当前 Python 路径。Runtime CLI 管注册、执行和查询；
-Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开。宿主不复制模型启动或日志解析逻辑。
+<a id="start-by-task"></a>
 
 ## 按任务开始 / Start by task
 
@@ -621,9 +640,10 @@ Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开�
 | 选择纯输出、文件审核、代码开发或 MCP 取数的配置 | [四种常用模式](#four-common-patterns)、`module_requirements_preset` 与随包 Skill `agent-runtime-usage` |
 | 在新宿主上先跑通四种模式 | [可运行样例](#runnable-examples)：`python -m agent_runtime.testing.conformance_pattern_examples run ...` |
 | 清理已留档的 Attempt 文件夹 | [任务材料、留档与宿主清理](#retention-and-cleanup) |
-| 查完整运行配置、接口参数、返回值和错误 | [自动生成的 Module 与执行 API reference](docs/agent_runtime_reviewer_api.md) |
+| 运行后存入中央留档、读回还原，并只清理本次 Attempt | [中央留档与本次清理](#central-run-archive)：`agent-runtime-archive save\|read\|cleanup`；[可运行样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example) |
+| 查一次运行的组成与职责、默认值、接口参数、返回值和错误 | [由代码导出的 Runtime run profile](docs/agent_runtime_reviewer_api.md#runtime-run-profile)，再按该页链接查 Module 与执行 API；`agent-runtime-test-run --help` 显示职责摘要与当前 Python 路径 |
 | 开发 Runtime，运行回归测试 | [开发者能力与测试样例](docs/agent_runtime_capabilities.md) |
-| 运行多 Agent callback 示例或独立评价（仅 macOS/Linux） | [宿主受限的高级 callback 样例](docs/agent_runtime_capability_runbook.md#宿主受限的高级callback样例)；同一个 `agent-runtime-test-run` 命令提供 `--example` |
+| 运行多 Agent callback 示例或独立评价（仅 macOS/Linux，需要 `cli_tools`；Windows 不支持） | [宿主受限的高级 callback 样例](docs/agent_runtime_capability_runbook.md#宿主受限的高级callback样例)；同一个 `agent-runtime-test-run` 命令提供 `--example` |
 
 注册保存 Module/Workflow 定义；执行时由 Runtime 固定准确版本并准备本次配置，不要求先给宿主
 root 绑定模型或 Profile。宿主提供资源、授权和薄操作入口，不能把测试 fixture 当作正式配置。
@@ -633,13 +653,6 @@ root 绑定模型或 Profile。宿主提供资源、授权和薄操作入口，�
 API reference 给出准确参数、默认值、返回值与错误；runbook 和操作 Skill 连接这些接口；同版本
 源码中的测试说明如何验证相应能力。工作记录和历史交付报告不承担必需的接口说明。调用者仍需
 提供自己的任务定义、输入、程序与资源，不能把缺少这些输入理解成需要寻找作者的历史聊天。
-
-随包样例分两类。四种常用模式样例（[可运行样例](#runnable-examples)）各用一个普通 Module 与普通 Test Run，
-在所有宿主上运行，检查真实的文件效果、执行日志与 MCP fixture 审计。`--example` 多 Agent 样例使用显式选择的
-callback 工具，是宿主受限的高级扩展（macOS/Linux，需要 `cli_tools`；Windows 不支持）：
-`agent_capability_example` 包含查询、写作、并行审核、修订及同进程等待事件；`agent_evaluation_example`
-让被测 Agent 自行请求任务内审核，再由独立 Agent 依据 Runtime 记录评价。工具读取的 fixture 与生产 Gateway 分开，
-样例不取得生产数据权限。源代码中的替身测试和显式开启的真实 Provider 测试分别报告。
 
 Agent Runtime is a reusable management and execution layer for stateful AI
 agents. It is the part of an agent framework that answers operational
@@ -1202,224 +1215,6 @@ Workflow API；反过来，接口支持 Workflow-bound 请求也不证明宿主�
 `standalone` purpose 当前不由这两个内核入口接纳；定义的 `standalone_allowed` entry policy
 与执行 purpose 是不同字段。具体请求仍须通过定义、资源和 Adapter 的实际校验。
 
-<a id="current-module-execution-admission-matrix"></a>
-
-### 随包执行路径的工具与资源支持
-
-以下按外部调用者实际提供的资源区分能力，适用于普通 Module，也适用于继承默认要求的
-ModuleReviewer。实际适用项以 Module 的固定要求为准；提供资源或更换模型不隐含扩展能力，
-不支持的要求不会被静默删掉。
-
-| 需要的能力 | 当前路径 | 调用者从哪里提供 |
-| --- | --- | --- |
-| 无任务工具的内联模型调用 | Claude CLI；或显式选择 Codex 或 Antigravity 的 `tool_free`、`inline`、空工具、workspace `none`、network `denied` 组合（Antigravity 另需 `native_structured_output`） | 已注册 Module 的要求；模型、effort 和程序路径使用 [执行参数](docs/agent_runtime_reviewer_api.md#run_local_workflow_test) |
-| 默认调用的文件与 Shell 工具 | 默认 Claude 的 `agent`、`inline`、network `denied` 或 `provider_managed` 路径按记录的工具精确映射（read：Read；search：Grep、Glob；edit：Edit、Write；shell：Bash），不另加工具；workspace 为 `none`、私有草稿或调用者显式提供的 `project_directory`（`explicit_project_read_write`）。Shell 命令只由宿主 `command_permits` 预批准（`Bash(<permit>)`），Claude 自身的只读命令按其文档始终可运行，不默认开放完整 Shell。Codex workspace v5：read、search、edit 由 shell 承担，故须含 `shell`；只声明 MCP 时 shell 关闭；Codex 不支持逐次命令许可（`ADAPTER_CAPABILITY_UNSUPPORTED`）。Antigravity v1 只接受 `file_review` 形状（私有草稿、恰为 read/search/edit/shell、`provider_managed`），命令只按 `command_permits` 允许 | 固定 Module 要求；本次材料与依赖通过 `--resources` / Python 参数提供，项目目录与命令许可通过 `--project-directory` / `--command-permit` 提供，见 [ClaudeAdapter](docs/agent_runtime_reviewer_api.md#claudeadapter) 与 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
-| 冻结材料与只读依赖 | 所有宿主：材料以只读副本放入 Attempt 文件夹并在运行后校验；Windows 不表示可执行位 | `--material-root` 加 `--material`／`--all-materials`（[prepare_material_files](docs/agent_runtime_reviewer_api.md#prepare_material_files) 按实际 bytes 计算），或 `--resources` 中的 `material_root`、`material_files`、`read_only_dependencies` |
-| 按 ID 执行并记录本地工程命令 | 仅 macOS（sandbox-exec）上的 Claude 路径与 Codex workspace v5；需要 `shell`、私有草稿和 `cli_tools` 依赖；普通 Shell 不被限制成该命令列表 | `--resources` 中的 `commands` 或 Python `commands` 参数；[原生命令说明](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
-| 使用宿主已配置的 MCP 连接 | Module 声明 `mcp__<name>`；只传递声明的连接（Claude 经私有 `mcp.json`，Codex 经 `-c mcp_servers.<name>` 并按次关闭未声明的宿主服务器）；凭据只以环境变量名引用，trace 只记录名称与配置哈希 | `root/.runtime/config.json` 的 `mcp_servers.<transport>` |
-| 调用宿主明确提供的本地函数（callback） | macOS／Linux 上的 Claude 自测路径，通过受控进程桥（Windows 没有 Unix-domain socket，打开会话前报告不支持）；工具名匹配 Module/Profile 的非原生工具，工具 schema 随 factory 定义固定；使用 `cli_tools` | Python `tool_session_factory`（或图入口的 `tool_session_factory_for_node`）；[函数及参数合同](docs/agent_runtime_reviewer_api.md#run_local_workflow_test)与[图调用合同](docs/agent_runtime_reviewer_api.md#localworkflowmodulebridge) |
-| 生产领域 Gateway、`gateway_read` / `hybrid` 输入、`direct_sandboxed` 工具联网，或 Codex 只有 read/search/edit 而无 shell 的工具组合 | 随包 CLI 尚未接通这些路径；通用协议或候选实现的存在不代表可直接调用 | 返回所选入口/Adapter 的具体不支持结果，交对应集成维护者，不改 Module 要求或换 transport 来掩盖缺口 |
-
-Callback 是可信宿主程序提供的实际函数会话，不是从任务 JSON 加载代码或服务。普通 CLI 的
-资源 JSON 不接收 factory，`--example` 只使用样例自己的固定 factory；自定义 callback 使用上表的
-Python 接口。生产领域 Gateway 另有外部授权和数据访问合同，本地 callback 不提供这种授权。
-
-workspace `none` 只表示没有模型可写任务草稿，Runtime 仍可创建隔离的进程目录。network `denied`
-限制任务工具联网，不禁止 Provider 完成模型调用所需的连接；`provider_managed` 表示 Runtime 不另加
-工具联网限制，由 CLI 自身与宿主配置决定。已保存的 `denied`、`gateway_only`、`direct_sandboxed`
-保持原意。宿主的 Claude 用户/项目设置与 Codex `config.toml`、execpolicy 规则正常加载，其限制照常生效。
-原生工具、本地命令和 callback 都不能
-自动获得领域操作许可；真实授权拒绝保留其来源。资源失效、关闭的 fence 或必要记录失败仍按各自
-合同处理，不能靠捕获一个工具异常取得继续执行的权限。
-
-Claude permission events and ordinary tool failures are recorded independently
-of the invocation outcome. Codex completion requires a successful process, an
-unambiguous successful Provider terminal and valid output. Both CLI paths retain
-captured stdout/stderr and public tool events in the existing private trace,
-including failure and cancellation prefixes. `read_execution_log` returns these
-facts with explicit capture or content limitations. A valid business `non_pass`
-or `blocked` response remains a completed technical execution, not a reason to
-retry the model. Tool, Provider, Attempt and business outcomes stay distinct.
-
-Ordinary execution extracts basic metadata and the final result, and archives
-raw logs; it does not parse tool behavior to decide success or retry. Inspection's
-`read_execution_log` parses detailed tool events only when private content is
-requested. Historical traces that already contain `tool_log` retain their saved
-interpretation. A log gap affects the view's completeness, not the recorded
-Attempt status. The Test Run API and CLI request this detailed view
-before their temporary resources close; a behavioral assessment remains separate.
-
-Claude's current binding is `claude_cli_adapter@v4`. It runs with
-`--permission-mode dontAsk`, the user's own Claude settings loaded, the recorded
-tools mapped exactly and only Runtime's allow rules (Read/Grep/Glob, `Edit(<declared
-folder>/**)`, `Bash(<permit>)`) added. Its complete stdin prompt,
-including relative resource locations, is frozen before the Prompt Envelope is
-stored. Old Claude v1/v2/v3 and `claude_cli_native_tools_executor@v2` records remain
-readable, and committed requests replay without an Adapter; new executions use
-an explicitly prepared current Profile. Hosts must migrate their current entry
-points before adopting this package rather than reinterpret saved bindings.
-
-The Test Run CLI accepts `--material-root DIR` with repeatable `--material FILE`
-(or an explicit `--all-materials`) for task files whose relative paths, SHA-256
-and executable flags code computes from the actual bytes, and `--resources FILE`
-for an explicitly frozen
-file tree, read-only dependency directories and task-supplied command IDs,
-`--project-directory DIR` for an `explicit_project_read_write` Module and
-`--command-permit RULE` (repeatable) for host-prepared Shell permits. Frozen
-files and dependencies work on every host; declared commands need macOS, where
-Claude can use, when commands are
-supplied, an additional Runtime-owned local MCP tool. The `cli_tools` extra is
-required for the local command or task-callback bridge. Each selected command runs in its own
-actual OS sandbox under the same live resource guard; it supplies real argv,
-cwd, returncode and captured bytes. Ordinary Bash is not restricted to this
-command list, and the list does not define a business verdict or domain grant.
-The original CLI observations remain available alongside parent-process facts;
-only uniquely proven correlations become one unified call.
-
-Optional `root/.runtime/config.json` (written for the selected fields by
-`agent-runtime-setup`, or by the host) stores executable and read-only dependency
-locators, the Attempt folder root (`attempt_workspace_root`), the host's
-selectable MCP connections (`mcp_servers`) and named PostgreSQL release stores
-(`release_stores`: `{"name": {"database_url_env": VAR, "schema": SCHEMA}}`, the
-DSN staying in the named environment variable), not models, Profiles, task
-material, DSNs or database permissions. Explicit
-arguments override the selected resource defaults, including an empty dependency
-tuple. Unused defaults do not expose resources to tool-free Modules. See
-`load_runtime_config` and `run_local_workflow_test` in the generated API
-for the exact fields, relative-path rules and error boundaries. This ordinary
-self-test writes no definition store; it reads PostgreSQL only when the caller
-selects an exact PostgreSQL definition, and never writes it. Each Attempt folder
-is retained under `attempt_workspace_root` (default `root/.runtime/attempt_workspaces`)
-with `archive/execution_record.json`, and sealed when the run ended with a
-confirmed process stop; `record["attempt_workspaces"]` reports each folder.
-`maintain_attempt_workspaces` queries or removes sealed, expired folders under
-host retention policy. A caller `project_directory` is never archived, sealed
-or cleaned.
-
-Transport, model, effort and synchronous run_timeout_seconds are resolved per parameter from four layers: this
-call's arguments, then `root/.runtime/execution_parameters/workflows/<workflow_id>.json`,
-then `root/.runtime/execution_parameters/workspace.json`, then the Runtime
-default (`claude_cli`, `claude-opus-5[1m]`, `xhigh`). Both files are optional
-JSON objects. Format `runtime_execution_parameters_v1` retains the three model
-fields. Format `runtime_execution_parameters_v2` also accepts run_timeout_seconds,
-an integer from 1 to 86400 (default 1200). Null, bool, fractional, out-of-range
-and unknown values fail instead of being ignored:
-
-```json
-{"schema_version": "runtime_execution_parameters_v2", "model_id": "claude-fable-5-1[1m]", "reasoning_profile": "xhigh", "run_timeout_seconds": 3600}
-```
-
-Parameter files never select a definition version; pass `--version` or an exact
-ref/hash per call, otherwise the latest registered local version is used. A
-present file that is invalid, or contains any other key, fails preparation
-instead of falling through. A model or effort written in a layer whose transport
-differs from the resolved transport is rejected, so a Claude model is never sent
-to Codex. The Test Run record lists each parameter's source layer and file hash
-in `execution_parameter_sources`.
-
-Use `--run-timeout-seconds 3600` for a one-call override. The work deadline starts
-at the synchronous entry, includes preparation, managed same-process children
-and any retries actually scheduled, and never extends a parent deadline. The
-nominal Profile timeout stays immutable; Invocation also enforces the remaining
-live allowance. `execution_budget` reports requested/effective durations, elapsed
-time and parent lineage. Bounded cleanup may finish after the work deadline.
-Cross-process children and persisted Workflow lifetimes are not covered.
-Process control is outer-only: Runtime stops the process it started (POSIX: its
-session group with killpg; Windows: TerminateProcess) and confirms its exit within
-a bound, otherwise it reports `cleanup_error` and retains its private folders.
-Processes the CLI starts itself are the CLI's own; a pipe one of them keeps open
-is reported as `output_streams_closed=false`, a log-completeness fact rather than
-a stop failure. psutil is only a test dependency.
-
-New executions require `module_execution_requirements_v2`, which keeps fixed
-capabilities separate from per-call time. Follow the [existing Reviewer upgrade procedure](docs/agent_runtime_registration_runbook.md#upgrade-existing-reviewer)
-to register the unchanged approved source once under a new definition version, then reuse it across time choices. Historical
-definitions and completed records retain their bytes and hashes; they are not
-silently upgraded. Reading or replaying old completed results starts no Provider.
-
-Opt-in live smoke tests cover the remaining CLI implementations. The Codex
-test below covers the tool-free path; the Codex workspace cases are in
-`tests/test_agent_runtime_codex_workspace.py`. Claude CLI's native-tool cases,
-the Codex workspace environment and their prerequisites are documented in
-`docs/agent_runtime_claude_native_tools.md`; none invokes Claude Agent SDK.
-The four common patterns have opt-in real CLI cases in
-`tests/test_agent_runtime_pattern_examples.py` (the packaged examples) and
-`tests/test_agent_runtime_cli_boundary_acceptance.py`, enabled by
-`AGENT_RUNTIME_REAL_RUN=1` with `AGENT_RUNTIME_CLAUDE_BIN` or
-`AGENT_RUNTIME_CODEX_BIN` naming the native program; without them the cases are
-skipped, not passed. See [Live-run gates](#live-run-gates) for the separate
-`RUN_PROVIDER_INTEGRATION=1` smoke tests.
-
-Antigravity (`--transport antigravity_cli --model MODEL --effort EFFORT`, adapter
-`antigravity_cli_adapter@v1`) runs only the `structured_output` and `file_review`
-requirement shapes and refuses every other shape before a model starts. It has
-no default model or effort. The packaged examples for those two patterns accept
-it; there are no opt-in real-run cases for it in this checkout, so live evidence
-comes from running the packaged examples through an installed Runtime.
-
-For a registered Module, the `agent-runtime-test-run` command also accepts
-`--transport codex_cli --model MODEL --effort EFFORT`. Codex has no default
-model or effort; they come from this call or the same parameter-file layer as
-the transport. Omitting every layer keeps the Claude defaults. A workspace
-parameter file that sends every Test Run to Codex:
-
-```json
-{"schema_version": "runtime_execution_parameters_v1", "transport_kind": "codex_cli", "model_id": "gpt-6-astra", "reasoning_profile": "xhigh"}
-```
-
-A tool-free Module binds `codex_cli_agent_executor@v5`. An agent Module (tools
-including shell with a private draft or an explicit project directory, or only
-declared MCP connections with shell off; denied or provider-managed tool network;
-inline input) binds `codex_cli_agent_workspace_executor@v5`. By default (`codex_execution_mode="configured"`), Codex's permission
-profile extends its own read-only base, declares the Attempt's materials folder
-as readable (the intended input, not claimed as enforcement) and grants writes
-only to the declared folder; tool network is switched off only for a recorded
-`denied`. On Windows the Codex sandbox runs commands under its own identity and
-Codex adds access only for write folders, so Attempt task folders are created to
-inherit the host's access (POSIX keeps 0o700); roots under a protected temp folder
-or redirected application data are not reachable by that sandbox.
-Codex uses the host's own login and configuration (CODEX_HOME passes through;
-config.toml and execpolicy rules load), with project docs, Skills, plugins,
-agents and web search suppressed and `approval_policy="never"`. Before each
-exec the same binary lists its configured MCP servers and every server the call
-does not declare is disabled for that call (`host_mcp_disabled` in the trace);
-the call is refused before exec (`ADAPTER_BINDING_UNAVAILABLE`) if Codex would
-enable a different set. The listing's content is never recorded, including
-when the listing process itself fails.
-For an explicitly authorized `code_change` task, pass `codex_execution_mode="host"`
-(or `--codex-execution-mode host`) with the project directory. This native host
-choice uses `-s danger-full-access` and the host user permissions. The directory
-is task scope, not an OS-enforced boundary. It requires Codex agent, inline input,
-`explicit_project_read_write`, `provider_managed`, and exactly read/search/edit/shell;
-material packages, extra dependencies, command extensions and MCP are refused.
-The option is per-call only, with no parameter-file or raw-flag override. Actual
-mode, argv, cwd and tool configuration are recorded in the existing provider trace.
-Adding `native_project=True` (`--native-project`) to a host call runs the caller's
-project natively: AGENTS.md and skills are no longer suppressed, the declared MCP
-connections are passed (undeclared host servers stay disabled), and the
-`code_change` or `mcp_data` shape is accepted. Claude takes the same option
-without a host choice. Each call stays one fresh session that is never resumed.
-The task owner can include non-secret concrete tool and application entry points
-in the ordinary input before Runtime freezes the complete prompt.
-
-The real process launch is ordered against temporary-resource closure; no
-Product Authorization decision is fabricated for this path.
-
-The tool-free v5 and workspace v5 bindings are current. Workspace v5 adds the explicit host choice while preserving configured-mode defaults. Historical
-Profiles and committed results remain readable; exact committed requests can replay
-without the retired Adapter. New execution requires an explicitly prepared current
-Profile rather than rewriting a saved record. The earlier workspace candidate
-(`codex_cli_agent_workspace_executor@v2`) stays readable and is refused by
-binding. A Module's required tools are never dropped to fit either path. See
-the generated Codex API and registration runbook for the actual resource
-parameters, errors and supported combinations.
-
-```bash
-RUN_PROVIDER_INTEGRATION=1 python -m pytest \
-  tests/test_agent_runtime_native_structured_output.py \
-  -k 'live_codex'
-```
-
 The development version remains appropriate because a Product host must still
 supply and validate its authentication, authorization, governed-data, and
 deployment assembly. The shadow `ModuleExecutor` compatibility seam is retired:
@@ -1436,3 +1231,27 @@ contract. PostgreSQL execution authorities pin the resolved profile in Variant
 and Attempt facts rather than creating a second control-plane selection
 authority. A production host must close and test that registered selection
 handoff for its own start path.
+
+<a id="current-module-execution-admission-matrix"></a>
+
+### 随包执行路径的工具与资源支持
+
+能力以 Module 注册时固定的要求为准，适用于普通 Module 与继承默认要求的 ModuleReviewer。提供资源或更换模型
+不隐含扩展能力；所选入口或 Adapter 不支持的要求在调用前报告，不会被静默删掉。本地自测不编造产品授权决定。
+各项说明的位置：
+
+| 需要了解 | 说明所在 |
+| --- | --- |
+| 四种预设的固定要求、本次调用提供的资源与各 CLI 差异 | [预设参数与 CLI 差异](#preset-reference)、[原生基础文件读写](#native-file-io) |
+| 原生项目指令、业务 skills 与宿主 Shell | [原生项目模式](#native-project)、[原生项目执行](docs/agent_runtime_claude_native_tools.md#6-native-project-execution) |
+| 材料、只读依赖、Attempt 留档与清理 | [任务材料、留档与宿主清理](#retention-and-cleanup)、[中央留档与本次清理](#central-run-archive) |
+| 平台差异、记录型 `commands`、callback，以及尚未接通的生产 Gateway、`gateway_read`／`hybrid` 输入、`direct_sandboxed` 与 Codex 无 shell 的文件工具组合 | [平台与显式扩展限制](#platform-and-extension-limits)、[本地命令与 callback](docs/agent_runtime_claude_native_tools.md#21-明确的本地工程资源与命令记录) |
+| Claude 的工具映射、`dontAsk` 与允许规则、日志及失败结果 | [Claude 参数与材料](docs/agent_runtime_claude_native_tools.md#2-参数与材料) |
+| Codex configured／host 模式、权限 profile、MCP 选择与 Windows sandbox 条件 | [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境) |
+| Antigravity 首个绑定 | [Antigravity 执行](docs/agent_runtime_claude_native_tools.md#5-antigravity-执行首个绑定) |
+| 当前绑定；旧 Profile 与已提交结果仍可读取、已提交请求按原记录重放，新调用只用明确准备的当前 Profile | Claude 见[使用 Runtime 准备结果](docs/agent_runtime_claude_native_tools.md#12-使用-runtime-准备结果)，Codex 见 [Codex workspace 执行](docs/agent_runtime_claude_native_tools.md#4-codex-workspace-执行reviewer-默认环境)；规则见随包 Design 08 §3.11.3 与 §5.3 |
+| `root/.runtime/config.json` 的字段、相对路径与显式参数优先 | [load_runtime_config](docs/agent_runtime_reviewer_api.md#load_runtime_config) |
+| transport、模型、effort 与运行时限的四层来源，参数文件格式与示例 | [run_local_workflow_test](docs/agent_runtime_reviewer_api.md#run_local_workflow_test)、[首次测试与再次调用](docs/agent_runtime_registration_runbook.md#test-reviewer) |
+| 工作期限、进程停止与清理 | [run_local_workflow_test](docs/agent_runtime_reviewer_api.md#run_local_workflow_test)；随包 Design 08 §3.4.3 |
+| 已有定义采用 `module_execution_requirements_v2` | [升级已有 Reviewer](docs/agent_runtime_registration_runbook.md#upgrade-existing-reviewer) |
+| 真实 CLI 用例 | [真实 CLI 用例开关](#live-run-gates) |

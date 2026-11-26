@@ -118,8 +118,8 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   `root/.runtime/execution_parameters/workspace.json`，最后是 Runtime 默认。参数文件是 JSON 对象：
   `runtime_execution_parameters_v1` 保留 `transport_kind`、`model_id`、`reasoning_profile` 三字段；
   `runtime_execution_parameters_v2` 另外允许 `run_timeout_seconds`，其值为整数秒。未知键或非法值
-  均拒绝，文件不选择定义版本；格式说明见随包 `agent_runtime/README.md` 的执行
-  参数段。文件无效时准备失败，不跳到下一层。model 或 effort 可以来自任一层，但该层及其以下各层得到的
+  均拒绝，文件不选择定义版本；格式说明与示例见随包 `agent_runtime/docs/agent_runtime_registration_runbook.md`
+  （anchor `test-reviewer`）。文件无效时准备失败，不跳到下一层。model 或 effort 可以来自任一层，但该层及其以下各层得到的
   transport 必须等于最终 transport，否则 Runtime 拒绝；Codex 与 Antigravity 没有默认模型和 effort，不会从
   Claude 默认补齐。不能从模型名或环境名推断 Provider。模型默认值和支持语法由 Runtime 与同版本 CLI 说明，不在
   Skill 保存另一份表。
@@ -152,9 +152,18 @@ setup、注册定义和参数文件，不向模型开放整个项目，也不授
 普通路径的 `attempt_workspaces` 列出每个 Attempt 文件夹（默认在 `root/.runtime/attempt_workspaces`），其中保存
 材料副本、scratch 和 `archive/execution_record.json`；执行结束、所启动的 CLI 进程确认停止且留档保存后才封存，
 否则给出 `seal_skipped_reason`。这些文件夹不会自动删除，由宿主用 `maintain_attempt_workspaces` 查询或清理已封存且
-过期的文件夹；调用者的项目目录从不进入清理集合。样例路径的工作目录是临时目录，结束后删除。
+过期的文件夹；调用者的项目目录从不进入清理集合。只有 `--example` 样例路径的工作目录是临时目录，结束后删除；
+`agent-runtime-usage` 的四种预设与 `native_project` 样例的 Attempt 文件夹保留在其运行文件夹的 `attempts` 下。
+root 配置了中央 `run_archive` 且调用者要求留档时，在运行结束后用 `agent-runtime-archive save --root ROOT --record
+RECORD --receipt-out RECEIPT` 保存本次记录与 Attempt 文件并从数据库读回核对，`cleanup --receipt RECEIPT` 只删本次
+Attempt 现场，`read --receipt RECEIPT` 从数据库取回记录、日志与文件。`RECORD` 是 `--record-out` 写出的完整记录文件，
+不是 inspect 摘要；留档命令所在的 Python 环境需安装 `agent-runtime-core[postgres]`。分别报告
+收据的 `run_status`（运行结果）与 `archive_status`（留档结果）；留档失败或保留原因照实交回，不自行删除现场。
+项目目录中的业务产出不在 Attempt 内，不进入留档。说明与可运行样例见随包 registration runbook 的 `archive-test-run`
+节（样例 anchor `archive-test-run-example`）。
 
-本命令返回 `persistence=not_requested`，指执行事实不写持久存储，不排除前置 setup 补齐环境文件。
+本命令返回 `persistence=not_requested`，指执行事实不写持久存储，不排除前置 setup 补齐环境文件，也不妨碍运行结束后
+用上述 `agent-runtime-archive` 显式留档这份记录。
 已注册定义仍留在 `.runtime`。execution ID 不能用于之后查询持久历史。`--record-out` 把同一 JSON（运行未返回记录时
 为错误文档）存为新文件，用 `agent-runtime-inspect --test-run-record FILE --view summary|output|log|files` 查看结果、
 执行日志与 Attempt 文件；查看不注册、不重跑、不连 PG，`durable_history=not_available` 表示它是测试证据，不构成
