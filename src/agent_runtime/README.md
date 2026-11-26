@@ -141,7 +141,7 @@ Runtime 对外提供 Python API 和命令行工具。随包三份 Runtime 操作
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev20`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev21`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -172,12 +172,12 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev20-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev21-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev20-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev21-py3-none-any.whl
 ```
 
 安装后，用一条命令准备要使用 Runtime 的业务项目（`--provider` 取 `claude`、`codex` 或 `both`）：
@@ -195,7 +195,7 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data`／`native_project` 样例的 MCP fixture）、
 `[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev20`）和命令：
+安装后核对实际版本（本说明对应 `0.2.0.dev21`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
@@ -512,9 +512,34 @@ Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；C
   否则保持原样并给出 `seal_skipped_reason`。Test Run 结果的 `attempt_workspaces` 列出每个文件夹。
 - Runtime 不自动启动清理日程。宿主用 [maintain_attempt_workspaces](docs/agent_runtime_reviewer_api.md#maintain_attempt_workspaces)
   以 `intent="query"` 或 `"cleanup"` 查询或删除自己留档集合中已封存且过期的文件夹；`retention_seconds=None`
-  不删除。调用者的 `project_directory`、Provider 登录状态与服务数据从不进入清理集合。
+  不删除，`0` 表示封存后不再额外等待。调用者的 `project_directory`、Provider 登录状态与服务数据从不进入清理集合。
 - 宿主受限的 `--example` 多 Agent callback 样例不同：它的工作目录是临时目录，结束并取得记录后删除，不留 Attempt 文件夹。
-- 本地留档不是 PostgreSQL 持久化，也不承诺跨进程恢复。
+- 本地留档不是 PostgreSQL 持久化，也不承诺跨进程恢复。需要中央留档时，用下一节的 `agent-runtime-archive`。
+
+<a id="central-run-archive"></a>
+
+### 中央留档与本次清理 / Central run archive and owned cleanup
+
+一次 Test Run 结束后，宿主可以显式把这次的记录和它自己的 Attempt 文件夹存进中央数据库，读回核对后再删除本次现场。
+默认的 Test Run 不变，不会自动留档或清理。
+
+- root 的 `.runtime/config.json` 里配置一个 `run_archive`（与定义仓库 `release_stores` 分开）：
+  `{"host": "localhost", "port": 5432, "database": "the_workspace", "user": "comms_app", "schema": "runtime_archive",
+  "password_credential": "project001.postgresql.comms_app"}`。配置里只写凭据名，密码由代码在每次连接时通过本机
+  已安装的中央凭据客户端 `wscred.exe` 私下取得，不进参数、环境变量、记录或输出。表结构由数据库 owner 用
+  `run_archive_ddl(grant_role=...)` 建一次（只授予 SELECT 与 INSERT）；保存时不建表。
+- `agent-runtime-archive save --root ROOT --record RECORD --receipt-out RECEIPT [--cleanup]`：保存 `--record-out`
+  记录和本次 Attempt 文件夹中的普通文件（保留结构与字节；Runtime 的 marker、seal 不存，链接与特殊文件不跟随并记为
+  未留档），一次事务提交后用新连接读回，逐项核对路径、大小与 SHA-256，再由代码写出收据。`run_status` 是运行自身的结果，
+  `archive_status`（`verified`、`write_failed`、`readback_failed`）是留档结果，两者分开；留档失败时现场不动。
+- `agent-runtime-archive read --root ROOT --receipt RECEIPT [--view summary|output|log] [--extract-to NEW_DIR]`：
+  从数据库重新读回并核对，返回存档的记录（输出、失败、完整执行日志）与文件索引，`--extract-to` 还原全部文件。
+  现场删除后同样可读。
+- `agent-runtime-archive cleanup --root ROOT --receipt RECEIPT [--query] [--hold]`：再次从数据库读回核对（收据里的
+  状态不作为依据），确认现场文件仍与留档一致，然后只把本次列出的 Attempt 交给 `maintain_attempt_workspaces`
+  （`retention_seconds=0`，即封存后不再等待；仍要求执行结束、进程停止已确认、已封存、无活跃租约）。`--hold` 表示下游
+  仍在使用而保留；现场有链接、留档后有新文件或读回失败时都保留并说明原因。项目目录、业务数据与留档行从不删除。
+- 完整步骤与可运行样例见[运行留档与本次清理](docs/agent_runtime_registration_runbook.md#archive-test-run)。
 
 <a id="token-usage"></a>
 

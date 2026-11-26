@@ -581,6 +581,13 @@ def write_test_run_record(path: Path, document: dict) -> Path:
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
+def _process_stop_confirmed(attempt: dict) -> bool:
+    """True when this execution_log Attempt reports no cleanup_error and no *_cleanup_failed failure."""
+    provider_log = attempt.get("provider_log") or {}
+    return not (bool(provider_log.get("cleanup_error")) or "_cleanup_failed" in json.dumps(
+        attempt.get("failure_detail"), ensure_ascii=False, default=str))
+
+
 def _archive_and_seal(record: dict, *, workspace_root: Path, project_directory) -> list[dict]:
     """Test-host step: archive the returned record in each Attempt folder, then seal it.
 
@@ -605,9 +612,7 @@ def _archive_and_seal(record: dict, *, workspace_root: Path, project_directory) 
     for attempt in (record.get("execution_log") or {}).get("attempts", ()):
         attempt_id = attempt.get("attempt_id")
         folder = Path(workspace_root) / str(attempt_id)
-        provider_log = attempt.get("provider_log") or {}
-        unconfirmed = bool(provider_log.get("cleanup_error")) or "_cleanup_failed" in json.dumps(
-            attempt.get("failure_detail"), ensure_ascii=False, default=str)
+        unconfirmed = not _process_stop_confirmed(attempt)
         archive_path, archive_error = None, None
         try:
             # Only inside this Attempt's own ordinary archive folder; a link or

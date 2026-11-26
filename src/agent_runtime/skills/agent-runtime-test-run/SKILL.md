@@ -153,6 +153,11 @@ setup、注册定义和参数文件，不向模型开放整个项目，也不授
 材料副本、scratch 和 `archive/execution_record.json`；执行结束、所启动的 CLI 进程确认停止且留档保存后才封存，
 否则给出 `seal_skipped_reason`。这些文件夹不会自动删除，由宿主用 `maintain_attempt_workspaces` 查询或清理已封存且
 过期的文件夹；调用者的项目目录从不进入清理集合。样例路径的工作目录是临时目录，结束后删除。
+root 配置了中央 `run_archive` 且调用者要求留档时，在运行结束后用 `agent-runtime-archive save --root ROOT --record
+RECORD --receipt-out RECEIPT` 保存本次记录与 Attempt 文件并从数据库读回核对，`cleanup --receipt RECEIPT` 只删本次
+Attempt 现场，`read --receipt RECEIPT` 从数据库取回记录、日志与文件。分别报告收据的 `run_status`（运行结果）与
+`archive_status`（留档结果）；留档失败或保留原因照实交回，不自行删除现场。说明见随包 registration runbook 的
+`archive-test-run` 节。
 
 本命令返回 `persistence=not_requested`，指执行事实不写持久存储，不排除前置 setup 补齐环境文件。
 已注册定义仍留在 `.runtime`。execution ID 不能用于之后查询持久历史。`--record-out` 把同一 JSON（运行未返回记录时

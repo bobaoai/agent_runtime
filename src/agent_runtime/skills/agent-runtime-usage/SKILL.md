@@ -275,6 +275,11 @@ MCP fixture；Codex 自动以 host 运行。
 5. 读取结果：`agent-runtime-inspect --test-run-record <记录文件> --view summary`（`output`、`log`、`files` 视图分别给出
    输出、执行日志与 Attempt 文件）。先确认 `executed_matches_selection`，再看 `outcome`（技术完成）、`output`（任务结论）
    和 Attempt 文件夹，文件效果到磁盘核对。查看不注册、不重跑。
+6. 需要中央留档并删除本次现场时（root 配置已有 `run_archive`）：`agent-runtime-archive save --root <root> --record
+   <记录文件> --receipt-out <新收据文件>`，再 `agent-runtime-archive cleanup --root <root> --receipt <收据>`；之后用
+   `agent-runtime-archive read ... --view output|log [--extract-to <新文件夹>]` 从数据库读回。收据的 `run_status` 与
+   `archive_status` 分开报告；cleanup 只删本次 Attempt 文件夹，保留原因见 `retained_reasons`。说明见
+   `agent_runtime/docs/agent_runtime_registration_runbook.md`（anchor `archive-test-run`）。
 
 ### 5.5 Provider 差异
 
@@ -299,4 +304,5 @@ MCP fixture；Codex 自动以 host 运行。
 - 记录用 `--record-out` 保存为 UTF-8，不经 PowerShell 重定向；若仍重定向 stdout，含非 ASCII 输出时先设
   `[Console]::OutputEncoding = [Text.Encoding]::UTF8` 与 `$env:PYTHONIOENCODING = 'utf-8'`。
 - Attempt 文件夹不会自动删除。宿主用 `maintain_attempt_workspaces` 的 `intent="query"`/`"cleanup"` 管理已封存且过期的
-  文件夹；调用者的项目目录从不进入清理集合。旧 `--example` 多 Agent 样例则使用临时目录，结束后删除。
+  文件夹，或用 `agent-runtime-archive` 先留档、从数据库读回后只清理本次现场；调用者的项目目录从不进入清理集合。
+  旧 `--example` 多 Agent 样例则使用临时目录，结束后删除。

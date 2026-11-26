@@ -59,6 +59,10 @@ API_SOURCES = {
     ),
     "src/agent_runtime/testing/execution_local_test_run.py": (),
     "src/agent_runtime/testing/conformance_local_test_run.py": ("run_local_workflow_test", "write_test_run_record"),
+    "src/agent_runtime/testing/conformance_test_run_archiving.py": (
+        "save_test_run_archive", "read_test_run_archive", "cleanup_test_run_archive", "run_archive_ddl",
+        "PostgresTestRunArchiveStore",
+    ),
     "src/agent_runtime/foundation/foundation_environment_setup.py": ("setup_runtime", "load_runtime_config"),
     "src/agent_runtime/testing/conformance_host_setup.py": (),
     "src/agent_runtime/inspection/inspection_execution_logging.py": ("read_execution_log", "parse_cli_log"),

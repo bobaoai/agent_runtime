@@ -607,6 +607,18 @@ UTC 时间事实与可比较时钟；不用进程内 monotonic 值、目录名�
 执行记录、独立输出存储或业务数据。清理结果分别列明实际删除、保留和失败；错误不会触发更大范围
 的补偿删除。
 
+**中央留档与本次清理。** 普通 Test Run 仍是测试证据。宿主可在运行结束后显式调用 `agent-runtime-archive`
+（`save_test_run_archive`、`read_test_run_archive`、`cleanup_test_run_archive`），把本次记录和本次 Attempt
+文件夹中的普通文件，写入 root 配置 `run_archive` 指定的中央 Runtime 留档 schema（默认 `runtime_archive`，
+只插入的 `run_archive` 与 `archive_content` 两张表；schema 由数据库 owner 用 `run_archive_ddl` 建立，保存时不建表）。
+这一层是 Runtime 运行记录，不是 Workflow Ledger，也不是 Agent 使用的业务 schema：项目目录、业务库与产出只作为
+记录中已有的引用，不复制，不清理。保存在一个事务中提交，再用新连接读回清单与全部内容，按路径集合、大小与 SHA-256
+核对；写入或读回失败报告为留档失败，现场与运行自身的结果保持不变。保存时观察的 Python、操作系统与已安装 Runtime
+版本标为 `archive_host`，不当作原运行环境；原运行事实取自记录本身。清理时再次从数据库读回核对，确认现场文件仍与
+留档索引一致，链接、reparse point 或特殊文件使该 Attempt 视为未完整留档而保留；之后只把清单列出的 Attempt 交给
+上述维护操作，`archive_complete` 只来自这次读回，`retention_hold` 由调用方给出，`retention_seconds=0` 表示封存后
+不再额外等待，`None` 仍表示不自动删除。留档行本批不设到期或删除。
+
 **事后检查。** 检查者可按权限查看保留的材料、草稿、日志与结果快照；权威执行状态和详细日志投影
 仍由 [Inspection](agent_runtime_06_standalone_package_and_lifecycle_contract.md#7-execution-inspection)
 按既有记录提供。目录存在不证明任务成功，文件内容也不能补造缺失的 Ledger 事实。已按策略删除的
