@@ -409,12 +409,15 @@ def test_binding_and_ddl_shapes(tmp_path):
 
 # --- Real PostgreSQL --------------------------------------------------------------------------
 
+# Read at import: the shared `environment` fixture removes this variable before the test body runs.
+_TEST_DATABASE_URL = os.environ.get("AGENT_RUNTIME_TEST_DATABASE_URL")
+
+
 @pytest.mark.real_run
-@pytest.mark.skipif(not os.environ.get("AGENT_RUNTIME_TEST_DATABASE_URL"),
-                    reason="requires AGENT_RUNTIME_TEST_DATABASE_URL")
+@pytest.mark.skipif(not _TEST_DATABASE_URL, reason="requires AGENT_RUNTIME_TEST_DATABASE_URL")
 def test_postgres_archive_round_trip_and_cleanup(environment, tmp_path):
     import psycopg
-    database_url = os.environ["AGENT_RUNTIME_TEST_DATABASE_URL"]
+    database_url = _TEST_DATABASE_URL
     schema = f"runtime_archive_test_{uuid.uuid4().hex[:16]}"
     record = invoke(environment)
     folder = Path(record["attempt_workspaces"][0]["workspace_path"])
