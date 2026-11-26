@@ -352,6 +352,18 @@ agent-runtime-inspect --test-run-record /path/to/record.json --view output
 [Test Run CLI](agent_runtime_reviewer_api.md#test-run-cli) 与
 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)。
 
+参数文件存在但无效（含其他键、null、布尔、小数或越界值）时准备失败，不跳到下一层；某层写的模型或 effort
+与最终 transport 不符时被拒绝，Claude 模型不会发给 Codex。例如让 workspace 的每次 Test Run 使用 Codex（v1），
+或同时选择模型、effort 与一小时时限（v2）：
+
+```json
+{"schema_version": "runtime_execution_parameters_v1", "transport_kind": "codex_cli", "model_id": "gpt-6-astra", "reasoning_profile": "xhigh"}
+```
+
+```json
+{"schema_version": "runtime_execution_parameters_v2", "model_id": "claude-opus-5-5", "reasoning_profile": "xhigh", "run_timeout_seconds": 3600}
+```
+
 运行时间默认1200秒，单次增加 `--run-timeout-seconds 3600` 可选择一小时，不写回参数文件。
 同一同步调用的准备、受管理同进程子调用及实际重试共享期限，子请求不能延长父剩余时间；清理
 可能在工作期限之后完成。结果的 execution_budget 记录请求、有效预算与观测耗时。
@@ -709,6 +721,162 @@ package version。Adapter revision 表示参数转换与能力合同；本次结
 也不等于 Reviewer 对文稿给出 blocked。具体失败保留原生错误和所属负责人：源或 schema 问题找
 source owner，Profile/Adapter/入口不相容找宿主集成维护者，Registry/Ledger 不可用找存储维护者。
 
+<a id="archive-test-run"></a>
+
+### 0.4.1 运行留档与本次清理 / Archive a run and clean its own scene
+
+普通 Test Run 结束后，宿主可以显式把本次记录和本次 Attempt 文件夹存进中央 Runtime 留档库，从数据库读回核对，再只删除
+本次的 Attempt 现场。这是运行记录层：不写 Workflow Ledger，不把 Test Run 变成生产历史；项目目录、业务库和产出只是
+记录中已有的引用，不复制、不清理。默认 Test Run 不变。
+
+**一次性准备。** 数据库 owner 用自己的管理连接执行 `run_archive_ddl` 返回的语句（只建 `runtime_archive` schema 与
+`run_archive`、`archive_content` 两张表，普通应用角色只获 SELECT 与 INSERT）：
+
+```python
+from agent_runtime import run_archive_ddl
+
+for statement in run_archive_ddl("runtime_archive", grant_role="comms_app"):
+    print(statement + ";")
+```
+
+宿主 root 的 `.runtime/config.json` 加一项 `run_archive`（与 `release_stores` 分开；只写凭据名，不写密码）：
+
+```json
+{"run_archive": {"host": "localhost", "port": 5432, "database": "the_workspace", "user": "comms_app",
+                 "schema": "runtime_archive", "password_credential": "project001.postgresql.comms_app"}}
+```
+
+每次新连接时，代码运行 `%LOCALAPPDATA%\the_workspace\credentials\app\venv\Scripts\wscred.exe get <password_credential>`，
+在内存中取得密码并只交给数据库连接；密码不进命令参数、环境变量、配置、记录、收据或输出。凭据客户端失败时只报告
+它的错误码（例如 `LOGIN_REQUIRED`），本次留档失败、现场保留。保留失败收据；`write_failed` 在恢复连接或登录后重新
+执行 `save` 时使用新的 `--receipt-out`。`readback_failed` 可先对原收据执行 `read`，重新核对成功后再执行 `cleanup`。
+
+**日常命令。** 使用安装了 `agent-runtime-core[postgres]` 的 Python 环境中的命令；`--record` 是 `--record-out`
+写出的完整 Test Run 记录文件。标识、hash 与收据都由代码生成，后续命令只读取收据文件：
+
+```powershell
+agent-runtime-test-run --root C:\rt\demo --selection C:\rt\demo\my_task.selection.json `
+  --input C:\rt\demo\input.json --record-out C:\rt\demo\run_001.record.json
+agent-runtime-archive save --root C:\rt\demo --record C:\rt\demo\run_001.record.json `
+  --receipt-out C:\rt\demo\run_001.archive.json
+agent-runtime-archive read --root C:\rt\demo --receipt C:\rt\demo\run_001.archive.json --view output
+agent-runtime-archive cleanup --root C:\rt\demo --receipt C:\rt\demo\run_001.archive.json
+agent-runtime-archive read --root C:\rt\demo --receipt C:\rt\demo\run_001.archive.json --view log `
+  --extract-to C:\rt\demo\run_001_restored
+```
+
+- `save` 保存记录文件和本次每个 Attempt 文件夹中的普通文件（保留相对结构与字节）。Runtime 的 marker 与 seal 是控制
+  元数据，不存；租约在旁边的租约目录，不读。链接、reparse point 与特殊文件不跟随，记为 `unarchived_entries`，该 Attempt
+  的 `scene` 为 `incomplete`。一次事务提交后用新连接读回，按路径集合、大小与 SHA-256 核对。收据的 `run_status` 是运行
+  自身结果，`archive_status` 是 `verified`、`write_failed` 或 `readback_failed`；失败运行也能 `verified` 留档，但仍是失败
+  运行。退出码 0 只表示已核对留档。加 `--cleanup` 时，核对成功后接着执行下面的清理。
+- 清单的 `run` 来自记录本身（状态、失败码、定义身份、模型、effort、记录中的 Runtime 版本）；`archive_host` 是保存时
+  在本机观察到的 Python、操作系统与已安装 Runtime 版本，不代表原运行环境。不读取环境变量全集、登录文件或 MCP 服务端授权。
+- `read` 每次从数据库重新读回并核对；`--view summary|output|log` 按 `inspect_test_run_record` 展示存档记录，
+  `archive.files` 是文件索引，`--extract-to` 把全部存档文件还原到新文件夹（`record/` 与 `attempts/<attempt_id>/`）。
+- `cleanup` 不信收据里的状态，重新读回并核对；只处理存档清单列出的 Attempt，路径固定为
+  `<attempt_workspace_root>/<attempt_id>`。现场与留档索引不一致（例如留档后新增文件）、现场不完整、与记录的项目目录
+  重叠时保留并说明原因；其余交给 `maintain_attempt_workspaces`（`retention_seconds=0`），它照常要求执行结束、进程停止已确认、
+  已封存、无活跃租约，`--hold` 给出 `retention_hold`。`--query` 只报告 `cleanable`。全部 `deleted`（或已 `absent`）时退出 0，
+  否则退出 1 并列出 `retained_reasons`。记录文件、项目目录、业务数据与留档行都不删除；本批没有留档到期清除。
+
+<a id="archive-test-run-example"></a>
+
+**可运行样例。** 用随包 `native_project` 样例跑一次新的 Claude 任务，再保存、读回、只清理本次 Attempt，并在清理后
+读回还原。运行前需要：
+
+- 一个选定的 Python 环境，已安装 `agent-runtime-core[postgres,cli_tools]`：`[postgres]` 用于留档连接，`[cli_tools]`
+  用于样例的本地 MCP fixture。样例运行、项目脚本与留档都使用这个解释器。
+- 一个已配置的 donor root，其 `.runtime\config.json` 已有 `provider_cli_paths.claude_cli`（`agent-runtime-setup` 写入）
+  与 `run_archive`。样例只读取它。
+- 数据库 owner 已按上文建好留档 schema 并授权该应用角色；本机已安装 `wscred.exe` 并已登录，能取得 `password_credential`。
+- 原生 Claude CLI 已登录；Claude 的 Bash 需要 Git for Windows。
+
+```powershell
+$Python = "C:\work\runtime-env\Scripts\python.exe"   # 上述 Python 环境
+$DonorRoot = "C:\work\my_project"                    # 已配置 claude_cli 与 run_archive 的 root
+$ExampleRoot = "$HOME\rt-archive-example"            # 短英文路径；每次运行新建子文件夹
+$Model = "claude-opus-5-5"
+$Effort = "xhigh"
+@'
+import json, sys
+from pathlib import Path
+from agent_runtime import (cleanup_test_run_archive, load_runtime_config, read_test_run_archive,
+                           save_test_run_archive)
+from agent_runtime.testing.conformance_pattern_examples import run_pattern_example
+
+donor, example_root, model, effort = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+donor_config = load_runtime_config(donor)
+archive_binding = donor_config["run_archive"]
+if archive_binding is None:
+    sys.exit(f"{donor} has no run_archive in .runtime/config.json")
+cli_path = donor_config["provider_cli_paths"]["claude_cli"]
+
+
+def show(step, value):
+    print(f"== {step}\n" + json.dumps(value, ensure_ascii=False, indent=2, default=str), flush=True)
+
+
+# 1. A new native_project Test Run; record.json is its complete record.
+result = run_pattern_example(example_root, "native_project", "claude_cli", cli_path=cli_path,
+                             model_id=model, reasoning_profile=effort)
+run, record = Path(result["run_directory"]), Path(result["record"])
+show("run", {key: result[key] for key in ("run_directory", "status", "passed", "record")})
+if not result["passed"]:
+    sys.exit("example checks failed; nothing archived or cleaned (see check.json)")
+
+# 2. Add only the donor's run_archive to the generated host config.
+host = run / "host"
+config_path = host / ".runtime" / "config.json"
+config = json.loads(config_path.read_text(encoding="utf-8"))
+config["run_archive"] = archive_binding
+config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+# 3. Save, verified on a new connection, then read back.
+receipt_path = run / "archive_receipt.json"
+receipt = save_test_run_archive(host, record, receipt_out=receipt_path)
+show("save", receipt)
+if receipt["archive_status"] != "verified":
+    sys.exit("archive not verified; the Attempt folder is kept")
+reading = read_test_run_archive(host, receipt_path, view="output")
+show("read", {"verified": reading["verified"], "run_status": reading["run_status"],
+              "output": reading["record_inspection"].get("output")})
+
+# 4. Query, then remove only this run's own Attempt folders.
+for query in (True, False):
+    cleanup = cleanup_test_run_archive(host, receipt_path, query=query)
+    show("cleanup query" if query else "cleanup", cleanup["attempts"])
+    if not cleanup["complete"]:
+        sys.exit("cleanup not complete; see retained_reasons")
+
+# 5. After deletion: read again, restore, and compare with what stays on disk.
+restored = run / "restored"
+reading = read_test_run_archive(host, receipt_path, view="log", extract_to=restored)
+facts = {
+    "attempt_folders_removed": not any(Path(row["workspace_path"]).exists() for row in cleanup["attempts"]),
+    "record_bytes_restored": (restored / "record" / "execution_record.json").read_bytes() == record.read_bytes(),
+    "attempts_restored": all((restored / "attempts" / attempt).is_dir() for attempt in receipt["attempt_ids"]),
+    "project_kept": (run / "project" / "reports" / "stock_report.md").is_file(),
+}
+show("after cleanup", {**facts, "restored_to": reading["extracted_to"]})
+if not all(facts.values()):
+    sys.exit("restored files differ from the run")
+'@ | & $Python - $DonorRoot $ExampleRoot $Model $Effort
+if ($LASTEXITCODE -ne 0) { throw "archive example stopped at the step printed above (exit $LASTEXITCODE)" }
+```
+
+脚本逐步打印结果，任一步失败即停止，不会继续清理；在中央保存之前停止时，本地的 `record.json` 与 Attempt 文件夹
+（含 `archive\execution_record.json`）照常保留。留档的是完整 `record.json`（不是 `check.json` 或查看摘要）；完成后本次
+Attempt 文件夹已删除，`restored\record\execution_record.json` 与 `record.json` 字节相同，`restored\attempts\<attempt_id>\`
+是还原的 Attempt 文件。原生项目的业务产出（本例 `project\reports`、`project\data`）在 Attempt 之外，不进入留档也不被清理。
+模型任务使用随包的本地 MCP fixture，不是业务 MCP；留档步骤连接 donor 配置的 Runtime 留档数据库。同样的保存、读回与
+清理适用于任何普通 Test Run：用该次运行的 root 和 `--record-out` 文件替换第 1 步。
+
+Python 宿主用同名 API：
+`save_test_run_archive(root, record, receipt_out=...)`、`read_test_run_archive(root, receipt, view=..., extract_to=...)`、
+`cleanup_test_run_archive(root, receipt, query=..., retention_hold=...)`；隔离测试库可传
+`store=PostgresTestRunArchiveStore.from_dsn(dsn, schema=...)`。
+
 <a id="upgrade-existing-reviewer"></a>
 
 ### 0.5 升级已有 Reviewer / Upgrade an existing reviewer
@@ -741,7 +909,7 @@ Reviewer source、准确的 Skill/Module ID、一个获准且未使用的新定�
 **安装已批准的软件包。** 例如已取得 wheel 时：
 
 ```sh
-python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev9-py3-none-any.whl
+python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev22-py3-none-any.whl
 python -c 'import agent_runtime; from importlib.metadata import version; print(version("agent-runtime-core")); print(agent_runtime.__file__)'
 agent-runtime-registry register-reviewer --help
 agent-runtime-test-run --help

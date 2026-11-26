@@ -1072,7 +1072,15 @@ class ClaudeAdapter:
             if result.get("api_error_status") == 429:
                 fail("rate_limit", "claude_cli_rate_limited", "Claude reported a rate limit", retry="retry_allowed")
         if "initialization" not in trace or event_error or not result:
-            fail("provider", "claude_cli_result_missing_or_invalid", event_error or "CLI initialization or terminal result is missing")
+            message = event_error or "CLI initialization or terminal result is missing"
+            reason = result.get("startup_failure_reason") if result and not event_error else None
+            if isinstance(reason, str) and reason:
+                # Claude's own structured startup failure explains the missing init event.
+                errors = result.get("errors")
+                native = "; ".join(map(str, errors)) if isinstance(errors, list) else ""
+                message = f"CLI initialization is missing: Claude reported startup failure {reason}" + (
+                    f": {native}" if native else "")
+            fail("provider", "claude_cli_result_missing_or_invalid", message)
         if trace["exit_code"] != 0 or result.get("is_error") is not False or result.get("subtype") != "success":
             fail("provider", "claude_cli_error_result", "Claude CLI did not complete successfully", retry="retry_allowed")
         usage, invalid_usage = usage_fields()
