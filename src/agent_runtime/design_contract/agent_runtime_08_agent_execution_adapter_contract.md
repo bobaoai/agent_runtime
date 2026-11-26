@@ -1008,33 +1008,22 @@ Execution 在最终提交时验证身份、必要输出条件及适用 fence。�
 
 ### 6.1 Verified preset scope
 
-下表是既有真实调用的有限验收结果，回读日期为 2026-11-18。记录来自 Windows 上随包样例的
-`record.json`、`check.json` 与保存的 Module 定义；准确 hash、逐项检查和原始文件定位收在仓库附件
-`docs/proposals/profile_configuration_20261118/evidence_readback.json`。它是验收附件，不参与配置解析。
-所有以下成功样例均为 `0.2.0.dev12`、`max_attempts=1`；模型是每次显式选择，Claude 使用
-`claude-opus-5-5/low`，Codex 使用 `gpt-6-astra/low`，不能据此推定其他模型或 effort 已测。
+四个预设在 Windows 上的有限真实验收证据收在仓库附件
+`docs/proposals/profile_configuration_20261118/evidence_readback.json`：它逐条回读随包样例保存的
+`record.json`、`check.json` 与已注册定义，给出 Runtime 版本、所选 Provider、模型与 effort、准确 hash、
+逐项检查和原始文件定位，并保留早先未通过的记录。它是验收附件，不参与配置解析。可重复的检查入口是随包
+`agent_runtime.testing.conformance_pattern_examples` 样例及源码 checkout 中
+`tests/test_agent_runtime_pattern_examples.py` 的显式真实运行用例。
 
-| Preset / saved sample | Claude CLI result | Codex CLI result | Actual scope and remaining limits |
-| --- | --- | --- | --- |
-| `structured_output` | `261115142324-b8ea`，8/8 | `261115143412-cf17`，8/8 | 输出与本次输入相符，未出现任务工具；没有验证文件、外部数据或 shell |
-| `file_review` | `261115150309-395b`，14/14 | `261115150447-6aed`，14/14 | 准确材料未变、报告写入且日志显示读回；保存定义为 provider_managed/1。没有把旧 denied/3 Reviewer 当成同一 preset 验证 |
-| `code_change` | `261115142357-f81e`，11/11 | `261115143453-4333`，11/11 | 合成项目由失败变通过，仅改 pricing.py，模型和宿主各自检查最终文件；Codex 是 configured。dev14 host 的具体业务验收由消费项目持有 |
-| `mcp_data` | `261115150333-d0ce`，10/10 | `261115150522-2592`，10/10 | 合成 stdio MCP 收到调用，完整返回值保存、读回并形成派生摘要；没有验证真实外部数据源、数据库许可或 host/MCP 组合 |
+证据只覆盖记录中的版本、Provider、模型与 effort、预设形状和合成样例，不能据此推定其他模型、effort、
+版本或组合已测；后续版本按源码核对构造值不等于全矩阵重跑。早先失败与之后的成功样例各有独立定义与记录，
+不能互相覆盖，也不能把某次接口失败泛化为整个平台不可用。Antigravity（§3.10）与 `native_project`
+（§3.4.7）不在该附件内，由各自版本的发布验收单独记录；原生 `agy` 探测只是接口证据，不等于 Adapter 验收。
+普通 native shell 与 Runtime `resources.commands` 扩展应分别判断；后者的 macOS 限制不代表 Windows 的原生
+命令执行不可用。
 
-Antigravity（`antigravity_cli_adapter@v1`，0.2.0.dev18）不在上表：本表只收录已回读的保存样例。其两种
-支持形状的实际验收由安装后的 Runtime 运行随包样例完成并单独记录；原生 `agy` 探测只是接口证据，
-不等于 Adapter 验收。§3.4.7 的 `native_project`（0.2.0.dev20）同样不在上表：其随包 `native_project`
-样例与业务项目的真实运行由该版本的发布验收单独记录。
-
-原失败记录保留：Codex file_review `261115143423-3d9f` 未通过 `review_read_back_in_log`；Codex
-mcp_data `261115143524-27ca` 未通过 `data_file_matches_fixture_response`；Claude mcp_data
-`261115142420-3724` 的 fixture 调用及后续数据检查未通过。后续成功样例各有独立定义与记录，不能
-覆盖早先结果，也不能把某次接口失败泛化为全部 Windows 不可用。
-
-本次文档回读没有重新执行任何样例或探测。dev14 的四项 preset 构造值已按源码核对，但本表没有
-宣称四项在 dev14 上完成了全矩阵重跑。普通 native shell 与 Runtime `resources.commands` 扩展应分别
-判断；后者的 macOS 限制不代表 Windows 的原生命令执行不可用。消费项目记录其选定版本、业务
-配置、成功路径及正常拒绝，不能以本表的合成样例代替业务验收。
+这些合成样例验证 Runtime 与 CLI 之间的调用合同。消费项目记录其选定版本、业务配置、成功路径及正常拒绝，
+业务验收由消费项目持有，不能以合成样例代替。
 
 <a id="15-references"></a>
 

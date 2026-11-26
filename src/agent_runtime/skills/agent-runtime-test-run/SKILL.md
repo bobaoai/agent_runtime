@@ -118,8 +118,8 @@ Windows 在打开会话前报告不支持，Runtime 不为此增加 Windows IPC�
   `root/.runtime/execution_parameters/workspace.json`，最后是 Runtime 默认。参数文件是 JSON 对象：
   `runtime_execution_parameters_v1` 保留 `transport_kind`、`model_id`、`reasoning_profile` 三字段；
   `runtime_execution_parameters_v2` 另外允许 `run_timeout_seconds`，其值为整数秒。未知键或非法值
-  均拒绝，文件不选择定义版本；格式说明见随包 `agent_runtime/README.md` 的执行
-  参数段。文件无效时准备失败，不跳到下一层。model 或 effort 可以来自任一层，但该层及其以下各层得到的
+  均拒绝，文件不选择定义版本；格式说明与示例见随包 `agent_runtime/docs/agent_runtime_registration_runbook.md`
+  （anchor `test-reviewer`）。文件无效时准备失败，不跳到下一层。model 或 effort 可以来自任一层，但该层及其以下各层得到的
   transport 必须等于最终 transport，否则 Runtime 拒绝；Codex 与 Antigravity 没有默认模型和 effort，不会从
   Claude 默认补齐。不能从模型名或环境名推断 Provider。模型默认值和支持语法由 Runtime 与同版本 CLI 说明，不在
   Skill 保存另一份表。

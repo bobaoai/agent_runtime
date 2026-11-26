@@ -352,6 +352,18 @@ agent-runtime-inspect --test-run-record /path/to/record.json --view output
 [Test Run CLI](agent_runtime_reviewer_api.md#test-run-cli) 与
 [run_local_workflow_test](agent_runtime_reviewer_api.md#run_local_workflow_test)。
 
+参数文件存在但无效（含其他键、null、布尔、小数或越界值）时准备失败，不跳到下一层；某层写的模型或 effort
+与最终 transport 不符时被拒绝，Claude 模型不会发给 Codex。例如让 workspace 的每次 Test Run 使用 Codex（v1），
+或同时选择模型、effort 与一小时时限（v2）：
+
+```json
+{"schema_version": "runtime_execution_parameters_v1", "transport_kind": "codex_cli", "model_id": "gpt-6-astra", "reasoning_profile": "xhigh"}
+```
+
+```json
+{"schema_version": "runtime_execution_parameters_v2", "model_id": "claude-opus-5-5", "reasoning_profile": "xhigh", "run_timeout_seconds": 3600}
+```
+
 运行时间默认1200秒，单次增加 `--run-timeout-seconds 3600` 可选择一小时，不写回参数文件。
 同一同步调用的准备、受管理同进程子调用及实际重试共享期限，子请求不能延长父剩余时间；清理
 可能在工作期限之后完成。结果的 execution_budget 记录请求、有效预算与观测耗时。
