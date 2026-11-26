@@ -124,8 +124,7 @@ MCP 环境可以使用所选服务提供的工具；具体工具操作由 prompt
 4. **上层按统一方式取回结果。** Runtime 交回执行状态、审核结果和记录。项目判断业务结论、决定下一步；后续也能查询这次实际运行了什么。
 
 同一个审核定义可以独立测试、重复调用，也可以成为更大业务流程中的一个步骤。Runtime 提供共同的执行环境，
-项目维护自己的审核标准和流程。设计目的见[产品总纲](designDoc/the_charter.md#1-product-result)，
-职责边界见[Runtime 总章](designDoc/agent_runtime_00_execution_charter.md#2-user-intent)。
+项目维护自己的审核标准和流程。产品总纲与 Runtime 总章的位置见[随包设计文档入口](#source-and-design-contract-map)。
 
 ## 第一次使用，从这里开始
 
