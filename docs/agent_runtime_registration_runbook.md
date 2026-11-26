@@ -897,7 +897,7 @@ Reviewer source、准确的 Skill/Module ID、一个获准且未使用的新定�
 **安装已批准的软件包。** 例如已取得 wheel 时：
 
 ```sh
-python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev21-py3-none-any.whl
+python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev22-py3-none-any.whl
 python -c 'import agent_runtime; from importlib.metadata import version; print(version("agent-runtime-core")); print(agent_runtime.__file__)'
 agent-runtime-registry register-reviewer --help
 agent-runtime-test-run --help

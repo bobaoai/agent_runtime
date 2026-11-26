@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0.dev22
+
+- Claude: when the CLI writes only an error result with a structured `startup_failure_reason` and no init event, the failure message now names that reason and the result's `errors`, for example `CLI initialization is missing: Claude reported startup failure sandbox_required_unavailable: Sandbox required but unavailable: ...`. The failure class (`provider`), code (`claude_cli_result_missing_or_invalid`), retry disposition (`retry_denied`), exit code, usage and raw streams are unchanged. A stream without a startup failure reason keeps the generic message; multiple terminal results and the authentication, authorization, quota and rate-limit categories keep their precedence. Stderr text is not parsed. Saved definitions, CLI arguments and settings are unchanged.
+
 ## 0.2.0.dev21
 
 - New explicit post-run step `agent-runtime-archive` (API `save_test_run_archive`, `read_test_run_archive`, `cleanup_test_run_archive`). `save` copies one finished Test Run's record and the ordinary files of its own Attempt folders into the central Runtime archive, commits, then reads the manifest and every body back on a new connection and checks the path set, sizes and SHA-256. The code-written receipt keeps `run_status` (the run's own outcome, never changed) apart from `archive_status` (`verified`, `write_failed`, `readback_failed`). A failed save leaves the scene as it was. `read` verifies again from the database and returns the archived record (output, failure, full execution log), the file index and, with `--extract-to`, the restored files. `cleanup` verifies again (the receipt's status is not trusted), checks the folder still equals the archived index, and passes only the run's own Attempt folders to `maintain_attempt_workspaces`. Default Test Run behavior and records are unchanged.
