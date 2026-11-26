@@ -43,7 +43,8 @@ Runtime 维护任务外层的定义、配置、生命周期和交接。业务结
 已有 MCP 连接由 Module 选择，业务 Python 的解释器和依赖由项目准备。
 
 已有原生项目可直接从[原生项目接入说明与调用示例](#native-project)开始；首次确认宿主能否运行该模式，使用
-[随包 `native_project` 样例](#runnable-examples)。该样例带本地 MCP fixture，需要安装 `[cli_tools]` 可选依赖。
+[随包 `native_project` 样例](#runnable-examples)。该样例使用随包的本地 MCP fixture，不连接宿主的业务 MCP 或数据库，
+需要安装 `[cli_tools]` 可选依赖。
 
 <a id="four-common-patterns"></a>
 
@@ -194,12 +195,13 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 程序化宿主仍可直接调用 `from agent_runtime import setup_runtime` 只安装 Skills。仅安装 wheel 不会自动修改项目目录。
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data`／`native_project` 样例的 MCP fixture）、
-`[postgres]`（PostgreSQL 定义与执行存储）、`[temporal]`（Temporal 协调）。普通 Test Run 不需要它们。
-安装后核对实际版本（本说明对应 `0.2.0.dev21`）和命令：
+`[postgres]`（PostgreSQL 定义与执行存储，以及 `agent-runtime-archive` 的中央留档）、`[temporal]`（Temporal 协调）。
+普通 Test Run 不需要它们。安装后核对实际版本（本说明对应 `0.2.0.dev21`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
 agent-runtime-test-run --help
+agent-runtime-archive --help
 ```
 
 Windows 上只启动原生 `claude.exe`、`codex.exe`（PATH 查找也只找原生程序）；`.cmd`、`.bat`、`.ps1` 启动器
@@ -276,8 +278,9 @@ CLI 版本与登录状态；配置中的其他内容保持不变。找不到程�
 退出码 `0` 表示没有缺项，`1` 表示报告的 `missing` 中还有需要处理的项（例如尚未登录）。其他共享服务的 Skills（如
 `credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这三份 Runtime Skills。
 
-如需运行随包的 `mcp_data` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
-安装样例数据服务所需的 MCP Python 库。任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
+如需运行随包的 `mcp_data` 或 `native_project` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
+安装样例本地 MCP fixture 所需的 MCP Python 库；使用中央留档 `agent-runtime-archive` 时再安装 `"${RuntimeRepo}[postgres]"`。
+任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
 这与把 Runtime 自身作为 MCP 服务提供给外部 Agent 是两回事。
 
 **3. 验证安装。** 核对实际版本，再运行一次同样的 setup：
@@ -465,8 +468,13 @@ stdout 的 JSON 中 `passed` 汇总 `checks`，退出码 `0` 表示全部检查�
 `prepare` 只准备文件夹并在 `run.json` 记录等价的 `agent-runtime-test-run --selection ... --record-out ...` 命令，便于逐步观察；
 `check --run-dir DIR [--record FILE]` 对保存的记录重新检查（`--record-out` 写 UTF-8；若改用 PowerShell 5.1 重定向 stdout，
 check 也能读取 UTF-16 或带 BOM 的 UTF-8）。
-`mcp_data` 和 `native_project` 随包样例需要 `[cli_tools]`（`mcp` 包）。默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
+`mcp_data` 和 `native_project` 随包样例需要 `[cli_tools]`（`mcp` 包）；它们的 MCP 连接是样例自带的本地 fixture，
+不是宿主的业务 MCP 或数据库。默认 configured 模式的 Codex 在 Windows 上用自己的 sandbox 身份运行命令，根目录不能放在受保护的
 Temp 或被应用包重定向的 AppData 下；Windows 路径默认限 260 字符，根目录宜短。样例不需要生产凭据或数据。
+
+运行结束后，可以把任一样例或自己任务的完整记录与 Attempt 文件存入中央留档、读回还原，并只清理本次 Attempt。
+这是对已有运行的后续处理，不是新的运行环境预设；完整流程见
+[运行留档与本次清理样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example)。
 
 要换成宿主已有的 MCP 服务（例如团队已在用的数据 MCP），用 `agent-runtime-setup --mcp <name>` 选择这个连接：
 Codex 读取 `codex mcp get <name> --json`；Claude 或已有的 Runtime 配置用 `--mcp-config FILE` 作为来源。连接写入自己 root 的
@@ -521,7 +529,8 @@ Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；C
 ### 中央留档与本次清理 / Central run archive and owned cleanup
 
 一次 Test Run 结束后，宿主可以显式把这次的记录和它自己的 Attempt 文件夹存进中央数据库，读回核对后再删除本次现场。
-默认的 Test Run 不变，不会自动留档或清理。
+默认的 Test Run 不变，不会自动存入中央留档或清理。命令需要 `[postgres]` 可选依赖；保存对象是 `--record-out`
+写出的完整记录文件。
 
 - root 的 `.runtime/config.json` 里配置一个 `run_archive`（与定义仓库 `release_stores` 分开）：
   `{"host": "localhost", "port": 5432, "database": "the_workspace", "user": "comms_app", "schema": "runtime_archive",
@@ -539,7 +548,9 @@ Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；C
   状态不作为依据），确认现场文件仍与留档一致，然后只把本次列出的 Attempt 交给 `maintain_attempt_workspaces`
   （`retention_seconds=0`，即封存后不再等待；仍要求执行结束、进程停止已确认、已封存、无活跃租约）。`--hold` 表示下游
   仍在使用而保留；现场有链接、留档后有新文件或读回失败时都保留并说明原因。项目目录、业务数据与留档行从不删除。
-- 完整步骤与可运行样例见[运行留档与本次清理](docs/agent_runtime_registration_runbook.md#archive-test-run)。
+- 项目目录中的业务产出不在 Attempt 内，不被复制进留档，也不被清理；需要保存时由项目自己处理。
+- 完整步骤见[运行留档与本次清理](docs/agent_runtime_registration_runbook.md#archive-test-run)，可运行样例见
+  [同节样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example)。
 
 <a id="token-usage"></a>
 
@@ -625,7 +636,8 @@ Runtime 把任务定义、运行环境、执行配置和执行记录分开管理
 该页先给整体组成，再列真实的 Module、ModuleReviewer 默认、ExecutionProfileRelease、Variant、
 执行入口和 CLI 参数。完整值来自代码与 docstring，不是另一份手工 Profile 配置。
 
-`agent-runtime-test-run --help` 同时显示职责摘要和当前 Python 路径。Runtime CLI 管注册、执行和查询；
+`agent-runtime-test-run --help` 同时显示职责摘要和当前 Python 路径。Runtime CLI 管注册、执行、查询和留档
+（`agent-runtime-archive save|read|cleanup`）；
 Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开。宿主不复制模型启动或日志解析逻辑。
 
 ## 按任务开始 / Start by task
@@ -646,6 +658,7 @@ Portable CLI 管审核对象的准备与结果校验，两套 CLI 保持分开�
 | 选择纯输出、文件审核、代码开发或 MCP 取数的配置 | [四种常用模式](#four-common-patterns)、`module_requirements_preset` 与随包 Skill `agent-runtime-usage` |
 | 在新宿主上先跑通四种模式 | [可运行样例](#runnable-examples)：`python -m agent_runtime.testing.conformance_pattern_examples run ...` |
 | 清理已留档的 Attempt 文件夹 | [任务材料、留档与宿主清理](#retention-and-cleanup) |
+| 运行后存入中央留档、读回还原，并只清理本次 Attempt | [中央留档与本次清理](#central-run-archive)：`agent-runtime-archive save\|read\|cleanup`；[可运行样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example) |
 | 查完整运行配置、接口参数、返回值和错误 | [自动生成的 Module 与执行 API reference](docs/agent_runtime_reviewer_api.md) |
 | 开发 Runtime，运行回归测试 | [开发者能力与测试样例](docs/agent_runtime_capabilities.md) |
 | 运行多 Agent callback 示例或独立评价（仅 macOS/Linux） | [宿主受限的高级 callback 样例](docs/agent_runtime_capability_runbook.md#宿主受限的高级callback样例)；同一个 `agent-runtime-test-run` 命令提供 `--example` |

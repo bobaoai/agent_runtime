@@ -111,7 +111,8 @@ MCP、网关和后端服务按各自授权批准或拒绝。本 Skill 不新增�
 - 按类别需要的本次资源：`file_review` 的材料文件夹与要交给模型的文件（sha256 由代码计算）；`code_change` 的项目目录和
   要允许的检查命令；`mcp_data` 的输出目录，以及宿主已有 MCP 服务器在所选 CLI 中的原生连接配置（命令或 URL、凭据所在
   环境变量名）。
-- 运行 `mcp_data` 样例需要该 Python 中的 `mcp` 包（安装 `agent-runtime-core[cli_tools]`）。
+- 运行 `mcp_data` 或 `native_project` 样例需要该 Python 中的 `mcp` 包（安装 `agent-runtime-core[cli_tools]`），
+  用于样例自带的本地 MCP fixture；运行后的中央留档需要 `agent-runtime-core[postgres]`。
 
 准确参数、默认值和错误以同版本 `agent-runtime-test-run --help`、随包 README 与
 `agent_runtime/docs/agent_runtime_reviewer_api.md` 为准。缺少登录、CLI、材料或 MCP 配置时，说明缺什么、由宿主或
@@ -277,9 +278,12 @@ MCP fixture；Codex 自动以 host 运行。
    和 Attempt 文件夹，文件效果到磁盘核对。查看不注册、不重跑。
 6. 需要中央留档并删除本次现场时（root 配置已有 `run_archive`）：`agent-runtime-archive save --root <root> --record
    <记录文件> --receipt-out <新收据文件>`，再 `agent-runtime-archive cleanup --root <root> --receipt <收据>`；之后用
-   `agent-runtime-archive read ... --view output|log [--extract-to <新文件夹>]` 从数据库读回。收据的 `run_status` 与
-   `archive_status` 分开报告；cleanup 只删本次 Attempt 文件夹，保留原因见 `retained_reasons`。说明见
-   `agent_runtime/docs/agent_runtime_registration_runbook.md`（anchor `archive-test-run`）。
+   `agent-runtime-archive read ... --view output|log [--extract-to <新文件夹>]` 从数据库读回。记录文件是 `--record-out`
+   写出的完整 Test Run 记录，不是 inspect 摘要或样例的 `check.json`；命令所在的 Python 环境需安装
+   `agent-runtime-core[postgres]`。收据的 `run_status` 与 `archive_status` 分开报告；cleanup 只删本次 Attempt 文件夹，保留原因见
+   `retained_reasons`；项目目录中的产出不在 Attempt 内，不进入留档。这是对四种预设、`native_project` 样例或自己任务的
+   运行后处理，不是新的预设。说明见 `agent_runtime/docs/agent_runtime_registration_runbook.md`（anchor
+   `archive-test-run`），可运行样例 anchor `archive-test-run-example`。
 
 ### 5.5 Provider 差异
 
