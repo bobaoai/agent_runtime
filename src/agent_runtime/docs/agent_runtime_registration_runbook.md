@@ -736,7 +736,8 @@ for statement in run_archive_ddl("runtime_archive", grant_role="comms_app"):
 
 每次新连接时，代码运行 `%LOCALAPPDATA%\the_workspace\credentials\app\venv\Scripts\wscred.exe get <password_credential>`，
 在内存中取得密码并只交给数据库连接；密码不进命令参数、环境变量、配置、记录、收据或输出。凭据客户端失败时只报告
-它的错误码（例如 `LOGIN_REQUIRED`），本次留档失败、现场保留；登录后重新执行即可。
+它的错误码（例如 `LOGIN_REQUIRED`），本次留档失败、现场保留。保留失败收据；`write_failed` 在恢复连接或登录后重新
+执行 `save` 时使用新的 `--receipt-out`。`readback_failed` 可先对原收据执行 `read`，重新核对成功后再执行 `cleanup`。
 
 **日常命令。** 标识、hash 与收据都由代码生成，后续命令只读取收据文件：
 
