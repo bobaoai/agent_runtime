@@ -270,7 +270,9 @@ MCP fixture；Codex 自动以 host 运行。
    MCP 连接；使用 CLI 原生登录（如 OAuth）的连接，`<name>` 与 URL 须与 CLI 自己的连接一致。项目要用自己的
    Python 环境时，在项目指令或 Skill 中写明解释器的绝对路径。Shell 以本人宿主权限运行，项目目录不是操作系统
    边界；材料包、`--resources` 的 commands 与额外依赖、`--command-permit` 和 Antigravity 会被拒绝。实际发现与
-   调用的 Skills、命令和 MCP 以 `--view log` 的原始事件为准。说明见
+   调用的 Skills、命令和 MCP 以 `--view log` 的原始事件为准。任务要读写业务数据时，用项目自己已有的数据访问方法
+   （项目指令或 Skill 写明的 MCP、CLI 或客户端），数据库权限与凭据属于该方法；Runtime 不另配数据库，见
+   `agent_runtime/docs/agent_runtime_registration_runbook.md`（anchor `task-data-access`）。说明见
    `agent_runtime/docs/agent_runtime_claude_native_tools.md`（anchor `6-native-project-execution`）；可运行样例为
    `--pattern native_project`。
 5. 读取结果：`agent-runtime-inspect --test-run-record <记录文件> --view summary`（`output`、`log`、`files` 视图分别给出

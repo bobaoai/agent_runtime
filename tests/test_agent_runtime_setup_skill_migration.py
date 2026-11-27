@@ -1,4 +1,5 @@
-"""Setup replaces the retired agent-runtime-evaluation Skill with agent-runtime-test-run."""
+"""Setup replaces the retired agent-runtime-evaluation Skill with agent-runtime-test-run and retires
+the 0.2.0.dev23 agent-runtime-task-data Skill, keeping locally changed content."""
 import hashlib
 import json
 from importlib.resources import files
@@ -14,7 +15,6 @@ OLD = "agent-runtime-evaluation"
 NEW = "agent-runtime-test-run"
 REGISTRATION = "agent-runtime-registration"
 USAGE = "agent-runtime-usage"  # Added in 0.2.0.dev12; a dev7 root receives it with the migration.
-TASK_DATA = "agent-runtime-task-data"  # Added in 0.2.0.dev23; received the same way.
 HOSTS = (".agents", ".claude")
 
 
@@ -52,10 +52,9 @@ def _assert_migrated(root):
         assert (root / host / "skills" / NEW / "SKILL.md").read_bytes() == _packaged(NEW)
         assert (root / host / "skills" / REGISTRATION / "SKILL.md").read_bytes() == _packaged(REGISTRATION)
         assert (root / host / "skills" / USAGE / "SKILL.md").read_bytes() == _packaged(USAGE)
-        assert (root / host / "skills" / TASK_DATA / "SKILL.md").read_bytes() == _packaged(TASK_DATA)
         assert not (root / host / "skills" / OLD).exists()
     state = json.loads((root / ".runtime/setup.json").read_text())
-    assert state["skill_sha256"] == {name: _digest(_packaged(name)) for name in (NEW, REGISTRATION, USAGE, TASK_DATA)}
+    assert state["skill_sha256"] == {name: _digest(_packaged(name)) for name in (NEW, REGISTRATION, USAGE)}
 
 
 @pytest.mark.deterministic
@@ -129,7 +128,7 @@ def test_new_skills_are_written_before_retired_files_are_removed_and_metadata_is
 
 
 @pytest.mark.deterministic
-@pytest.mark.parametrize("fail_at", range(11))  # Each of the 8 Skill writes, 2 removals and the metadata.
+@pytest.mark.parametrize("fail_at", range(9))
 def test_an_interrupted_migration_converges_when_setup_is_repeated(tmp_path, monkeypatch, fail_at):
     root = _dev7_root(tmp_path)
     with monkeypatch.context() as patch:
@@ -161,3 +160,57 @@ def test_an_emptied_retired_folder_is_removed_on_the_next_setup(tmp_path):
     setup.setup_runtime(root)
     assert not folder.exists()
     assert setup.setup_runtime(root) == ()
+
+
+# --- 0.2.0.dev23 agent-runtime-task-data: retired, the three operator Skills stay -------------------
+
+TASK_DATA = "agent-runtime-task-data"
+DEV23_TASK_DATA = (Path(__file__).parent / "fixtures/operator_skills_dev23" / f"{TASK_DATA}.SKILL.md").read_bytes()
+
+
+def _dev23_root(root, *, task_data=DEV23_TASK_DATA, recorded=True):
+    """A root as 0.2.0.dev23 setup left it: the three current operator Skills plus its task-data Skill."""
+    setup.setup_runtime(root)
+    state_path = root / ".runtime/setup.json"
+    state = json.loads(state_path.read_text())
+    for host in HOSTS:
+        path = root / host / "skills" / TASK_DATA / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(task_data)
+    if recorded:
+        state["skill_sha256"][TASK_DATA] = _digest(task_data)
+    state_path.write_text(json.dumps(state, sort_keys=True, indent=2) + "\n")
+    return root
+
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("recorded", [True, False])
+def test_the_dev23_task_data_skill_is_retired_and_the_operator_skills_stay(tmp_path, recorded):
+    root = _dev23_root(tmp_path, recorded=recorded)
+    operators = {path: body for path, body in _files(root).items() if TASK_DATA not in path and "setup.json" not in path}
+    written = setup.setup_runtime(root)
+    assert {Path(path).relative_to(root).as_posix() for path in written} == {
+        *(f"{host}/skills/{TASK_DATA}/SKILL.md" for host in HOSTS), ".runtime/setup.json"}
+    assert not any((root / host / "skills" / TASK_DATA).exists() for host in HOSTS)
+    assert {path: body for path, body in _files(root).items() if "setup.json" not in path} == operators
+    state = json.loads((root / ".runtime/setup.json").read_text())
+    assert state["skill_sha256"] == {name: _digest(_packaged(name)) for name in (NEW, REGISTRATION, USAGE)}
+    assert setup.setup_runtime(root) == ()
+
+
+@pytest.mark.deterministic
+def test_a_task_data_skill_with_its_recorded_hash_is_removed(tmp_path):
+    body = b"---\nname: agent-runtime-task-data\n---\ninstalled and recorded by an earlier setup\n"
+    root = _dev23_root(tmp_path, task_data=body)
+    setup.setup_runtime(root)
+    assert not any((root / host / "skills" / TASK_DATA).exists() for host in HOSTS)
+
+
+@pytest.mark.deterministic
+def test_a_locally_changed_task_data_skill_is_kept_and_blocks_every_write(tmp_path):
+    root = _dev23_root(tmp_path)
+    (root / ".agents/skills" / TASK_DATA / "SKILL.md").write_bytes(DEV23_TASK_DATA + b"\nlocal project notes\n")
+    before = _files(root)
+    with pytest.raises(ValueError, match="local content in a retired Skill"):
+        setup.setup_runtime(root)
+    assert _files(root) == before

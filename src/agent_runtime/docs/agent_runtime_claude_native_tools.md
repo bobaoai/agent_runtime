@@ -107,7 +107,8 @@ Claude 文档中的内置只读命令（含只读 git 形式）始终可运行�
 用户与项目的 Claude 设置正常加载，其允许/拒绝规则照常生效。未声明 MCP 连接、记录型命令或任务 callback 时
 使用 safe-mode；声明 MCP 时以 strict MCP 只加载私有 `mcp.json` 中声明的连接，并以 settings 排除 CLAUDE.md、
 自动记忆、hooks 与 plugins。原生工具会话的临时目录由 Runtime 独立创建；进程停止已确认时退出后清理，
-未确认时保留并报告其位置。原始任务、工具记录、实际配置与
+其中 CLI 工具留下的只读文件（例如测试在临时目录中建立的 Git 对象）一并删除，链接、重解析点、多重硬链接
+与仍被占用的条目不删除；停止未确认或删除未完成时保留并报告其位置。原始任务、工具记录、实际配置与
 结果通过现有私有 trace 和 Ledger 返回；已授权存储才持久保存，无 PG 自测不承诺跨进程恢复。执行失败与 Reviewer 的 non_pass 分开解释。
 
 当前 CLI 支持 Runtime 本地命令与明确自测 callback 的进程桥；callback 的定义和资源由可信
@@ -115,7 +116,7 @@ tool-session factory 提供，不从任务 JSON 加载服务。该能力不等�
 当前生产 Gateway/hybrid 输入请求仍在调用前报告不支持。Runtime 不提供 Claude SDK 执行路径或
 fallback，也不直接透传任务中的 mcp-config。准确边界见 ClaudeAdapter 的 docstring。
 
-输出方式来自准确 Profile：prompt_only_json 不传 --json-schema，native_structured_output 使用现有 schema projection；返回都按完整 canonical schema 校验，失败不自动切换方式。timeout 控制进程期限；max_attempts 留在 Runtime Policy，不被翻译成 CLI turn 或费用预算。
+输出方式来自准确 Profile：prompt_only_json 不传 --json-schema，native_structured_output 使用现有 schema projection；返回都按完整 canonical schema 校验，失败不自动切换方式。timeout 控制进程期限：预检与主调用在 Attempt 开始时间加 Profile timeout（有活跃预算时取较早者）停止，没有活跃预算时也一样；max_attempts 留在 Runtime Policy，不被翻译成 CLI turn 或费用预算。
 
 私有 trace 中的 exit_code 保留操作系统实际返回值；无法取得时为 null。Runtime 中止读取时，
 stop_reason 单独说明进程中止、输出超限、超时或清理失败；cleanup_error 保留附加清理诊断。
@@ -154,6 +155,13 @@ killpg 停止其会话进程组，Windows 以 TerminateProcess 停止该进程�
 时报告 cleanup_error 并保留私有目录。CLI 自己启动的进程归 CLI 管理，不被枚举；停止后仍被它们占用的
 输出管道记为 `output_streams_closed=false`（日志不完整），不是停止失败。需要长期后台工作的任务应使用
 明确的宿主作业入口，不把一次同步 Test Run 当作 daemon 管理器。
+
+Windows 上 Claude 主调用另有一层：Runtime 默认进程执行在启动 `claude.exe` 后、写入任务 stdin 之前，把它
+放入本次调用自己的 Job Object，之后它启动的 Shell 与前台命令（例如 pytest）都在其中。Runtime 结束调用时
+（超时、期限、取消、事件流或输出失败等）终止整个 Job，并确认所启动进程退出、Job 不再有活动进程；不能确认
+时报告 cleanup_error、保留私有目录且不重试。Claude 自己结束时只释放 Job，不停止其他进程。加入 Job 之前
+启动的进程不在其中；Job 无法建立或加入时停止已启动的进程并报告启动失败。预检、自定义 process_runner、
+Codex 与 Antigravity 不使用这一层。
 IPC 代理和控制目录不进入模型或命令可读范围。这是本地资源工具，不是领域 Gateway 或生产 grant。
 
 命令与 callback 进程桥需要 `cli_tools` 可选依赖，保持原有 settings 与允许列表，使用 strict MCP
@@ -387,11 +395,10 @@ Skills，以按次生成的权限 profile 运行。原生项目模式下 Shell �
 使用看原始日志：Claude 的 init 事件列出工具、Skills、plugins 与连接状态；`Skill`、命令、文件与 MCP 调用由
 `agent-runtime-inspect --view log` 返回。Shell 里发起的 HTTP 请求是命令，不计为 MCP 调用。
 
-**任务数据库。** root 配置了 `task_database` 时，原生项目调用的 stdin 在位置段之后多一段 “Runtime Task Database”：
-运行 `agent-runtime-task-db` 的准确命令前缀、库名、schema 名与随包 `agent-runtime-task-data` Skill 的路径（不含连接
-细节或凭据），并记为 `effective_configuration.task_database`。Agent 经原生 Shell 运行该命令；每次一个事务，结果以
-JSON 返回。未配置时与非原生调用不变。说明与样例见
-[任务数据库](agent_runtime_registration_runbook.md#task-database)。
+**任务数据。** 任务要读写业务数据时，使用项目自己已有的数据访问方法（项目的 MCP、CLI 或 Python 客户端，
+以及说明其用法的项目指令或 Skill）；原生项目调用按 CLI 规则发现这些项目上下文，Agent 经所选原生工具使用。
+数据库地址、权限与凭据属于该项目的客户端；Runtime 不提供数据库配置、入口或 Skill，stdin 中也没有数据库描述。
+说明与样例见[任务自带的数据访问](agent_runtime_registration_runbook.md#task-data-access)。
 
 ```powershell
 # Claude：项目指令与 Skills 原生加载

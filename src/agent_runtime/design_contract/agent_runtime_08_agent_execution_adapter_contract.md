@@ -189,7 +189,10 @@ Runtime 命令代执行、回调或逐步审批接口。
 
 工程改动是任务交付内容。调用者已有的代码目录、交付的 worktree 和修改结果不能被当作 Runtime
 自有临时目录，在取消、退出或到期清理时一并删除。Runtime 只按 §3.5.6 维护自己明确拥有的工作材料
-与留档；对外部可写项目仅记录准确交付位置及实际调用事实。
+与留档；对外部可写项目仅记录准确交付位置及实际调用事实。Claude 每次调用的私有临时目录（TMPDIR、
+TEMP、TMP 与 CLAUDE_CODE_TMPDIR 所指）在停止确认后删除；其中由 CLI 工具留下的只读文件（例如测试
+在临时目录中建立的 Git 对象）随该目录一并删除，链接、重解析点、多重硬链接与仍被占用的条目照旧不删除
+并报告。
 
 输出说明改了什么、改动所在位置、实际运行的测试与结果，以及未完成项；需要机器消费时使用
 任务声明的 schema。验收包括真实 CLI 修改指定目标并执行所需检查、退出或停止事实及可检查日志。
@@ -296,6 +299,14 @@ Profile 的 `timeout_seconds` 保留单 Attempt 名义上限的含义。新定�
 填充该上限；Invocation 同时遵守 Execution 的活跃 deadline，不得通过重新启动进程、预检或向上
 取整剩余秒数延长期限。工具服务自己的时限由相应服务执行。Execution 在提交前拒绝预算已耗尽后的
 迟到结果；运行中不修改冻结 Profile，也不另建一套日志或超时状态机。
+
+Runtime 自己的进程执行（Claude 与 Antigravity 的预检和主调用、声明命令、Codex 默认调用及其版本与
+MCP 预检）在同一个 Attempt 期限停止：Attempt 记录的开始时间加 Profile `timeout_seconds`，有活跃预算时
+取两者中较早者；没有活跃预算的调用也受此约束。重放的 durable Attempt 以已记录的开始时间计算，期限
+不重新开始。在 Attempt 期限停止属于普通的 Provider 超时，可按重试策略重试；活跃总预算耗尽则仍按
+预算超时处理，不再重试。宿主注入的 Codex invoker 仍只在有活跃预算时收到 `deadline_monotonic`，旧的
+无预算签名继续可用。Execution 对完成时间晚于 Attempt 期限的结果照旧记为
+`provider_completed_after_deadline`。
 
 受管理子调用通过可信 Python 接口取得 Runtime 签发的活跃父上下文。父上下文必须属于当前进程与
 准确父 Attempt；关闭、跨进程或不匹配的上下文被拒绝。子调用仍独立解析自己的配置，其实际 deadline
@@ -426,18 +437,11 @@ Antigravity 在启动 Provider 前返回 `ADAPTER_CAPABILITY_UNSUPPORTED`，不�
 日志为准：Claude 的 init 事件列出工具、Skills、plugins 与连接状态，两种 CLI 的工具、命令与 MCP 事件由
 Inspection 返回。Shell 发起的 HTTP 请求是命令，不记为 MCP 调用。
 
-**任务数据库。** 宿主可在 root 配置中另设可选的 `task_database`（与 `run_archive` 相同的 host、port、database、
-user、schema、`password_credential` 字段），指定原生项目 Agent 存取本次任务业务数据的已有 PostgreSQL 库与
-schema。它与 `run_archive`（Runtime 运行记录）和 `release_stores`（注册定义）分开，互不回退；schema、角色与
-权限由宿主准备，Runtime 不建库、不建角色、不授权，也不做 SQL 解析、表登记或查询服务。配置后，只有
-`native_project` 调用在启动 stdin 中多一段独立的 “Runtime Task Database” 描述，位于位置段与未改动的
-Prompt Envelope 之间：当前 Runtime Python 运行 `agent-runtime-task-db --root <root>` 的准确 argv 前缀、
-库名与 schema 名、随包 `agent-runtime-task-data` Skill 的实际路径；不含 host、user、凭据名、密码或 DSN。
-`invocation_locations` 及其不含连接配置的约定不变；描述另记为 `effective_configuration.task_database`，
-实际 stdin 仍是 trace 的 `actual_prompt`。Agent 经原生 Shell 运行该命令，每次一个新连接、一个事务：
-全部语句成功才提交，否则回滚；参数由数据库驱动绑定，结果以 JSON 返回。密码在每次连接时经已安装的中央
-凭据客户端私下读取，只交给该连接。未配置时、非 `native_project` 调用（tool-free、configured、Codex host
-普通调用）都不增加描述、命令或权限。提交的业务数据留在该 schema，运行留档与清理从不读写它。
+**任务数据。** 任务要读写业务数据时，使用任务项目自己已有的方法：项目的 MCP 连接、CLI 或 Python
+客户端，以及说明其用法的项目指令或 Skill。原生项目调用按 CLI 自己的规则发现这些项目上下文，Agent 经
+所选原生工具使用它们；数据库地址、权限与凭据属于该项目的客户端。Runtime 不提供数据库配置项、数据库
+入口或数据访问 Skill，也不在启动 stdin 中加入数据库描述。Runtime 的 `run_archive` 只保存运行记录，与
+业务数据分开。
 
 **Adapter revision。** 这个选择不新增 Adapter revision：Claude 仍为 `claude_cli_adapter@v4`，Codex workspace
 仍为 `codex_cli_agent_workspace_executor@v5`，Profile／Variant 准备不变。每个既有请求（Profile 加既有的本次
@@ -594,6 +598,15 @@ flowchart LR
 宿主原生进程控制并记录可观察的退出或停止结果。不能按程序名杀掉其他任务的进程。Runtime 不
 追踪或重建 CLI 内部的进程树，也不宣称已核验每个内部进程；CLI 内部的收尾由 CLI 自身负责。
 Runtime 的取消结果、所启动进程的退出情况和日志是否接收完整分别记录，未确认的事实保持未知。
+
+Windows 上 Claude 主调用经 Runtime 默认进程执行时，进程启动后、交给它任务之前加入本次调用自己的
+Job Object（不设限制、不允许脱离、关闭句柄不终止进程）；此后它启动的进程都在这个 Job 中，包括 Shell
+前台运行的测试。Runtime 结束这次调用时（超时、Attempt 或预算期限、取消、事件流或输出失败、资源关闭、
+启动后守卫失败），终止整个 Job，并要求所启动进程退出、Job 在既有时限内不再有活动进程；不能确认时按
+停止未确认处理，保留现场并报告，不重试。Claude 自己结束时只释放 Job，不额外停止任何进程，与以前相同。
+无法建立或加入 Job 时停止已启动的进程并报告启动失败，不退回为只停止根进程。加入 Job 之前启动的进程
+不在其中。Claude 预检、注入的进程执行器、Codex 与 Antigravity 保持原有停止方式（Windows 终止所启动
+进程，POSIX 停止其会话进程组）。
 
 **保存与封存。** 已确认停止后，Invocation 完成有界日志收尾并交接已取得的结果；Execution 按原
 合同记录终态，宿主保存本次工作材料和所需证据，最后使留档目录退出可写执行用途。成功、失败、

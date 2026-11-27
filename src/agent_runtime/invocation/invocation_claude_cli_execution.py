@@ -51,7 +51,7 @@ from ..foundation.foundation_environment_setup import validate_mcp_connection_en
 from .invocation_provider_tool_execution import ProviderToolSessionBridge
 from .invocation_local_resource_preparation import (
     parse_local_resources, assert_local_materials_unchanged, LocalResourceError, stage_attempt_materials,
-    compose_invocation_prompt, invocation_locations, validate_task_database_descriptor,
+    compose_invocation_prompt, invocation_locations,
 )
 from .invocation_local_command_execution import (
     LocalCommandSession, LOCAL_COMMAND_CLI_TOOL_NAME, provider_private_locations,
@@ -384,8 +384,7 @@ class ClaudeAdapter:
                  adapter_binding: tuple[str, str] = _CURRENT_BINDING,
                  progress_observer: Callable[[CliProcessProgress], None] | None = None,
                  mcp_servers: dict | None = None, project_directory: Path | None = None,
-                 command_permits: tuple[str, ...] = (), native_project: bool = False,
-                 task_database: dict | None = None) -> None:
+                 command_permits: tuple[str, ...] = (), native_project: bool = False) -> None:
         """Bind trusted resources and the current executable Adapter identity.
 
         adapter_binding is claude_cli_adapter@v4. Old Profile records remain
@@ -420,6 +419,12 @@ class ClaudeAdapter:
             cli_path: Existing installed Claude executable.
             read_only_dependencies: Explicit trusted read roots; no task discovery.
             process_runner: Runtime process executor or a test-owned double.
+                With the default run_cli_process, the preflight and main call
+                stop at the Attempt's deadline, and the main call is contained
+                (on Windows a Job joined before Claude reads its task): a call
+                the runner ends stops every process it holds, while a call
+                that ends by itself stops nothing more. A test-owned double
+                receives the original arguments.
             adapter_binding: Exact currently implemented pair.
             progress_observer: Optional callable receiving volatile
                 CliProcessProgress snapshots while each CLI process runs: process
@@ -460,20 +465,11 @@ class ClaudeAdapter:
                 validate_native_project; refuses command_permits and additional
                 read_only_dependencies. Recorded as native_project in the trace
                 and effective_configuration.
-            task_database: Optional native_project resource, None by default
-                (no section, no change). The descriptor {command, database,
-                schema, skill} built from the root's task_database binding:
-                compose_invocation_prompt adds its separate Runtime Task
-                Database section between the locations and the unchanged
-                envelope, and effective_configuration.task_database records it.
-                It names no host, user, credential or password; the command
-                runs through the native Shell like any other command.
         Raises:
             TypeError: progress_observer is not callable.
             ValueError: Unknown adapter identity or invalid descriptor, a
-                non-bool native_project, native_project with command_permits
-                or additional read_only_dependencies, or task_database without
-                native_project or with an invalid shape.
+                non-bool native_project, or native_project with command_permits
+                or additional read_only_dependencies.
             OSError: Executable or a dependency path cannot be resolved.
         Effects:
             Resolves paths only; no provider invocation, registration or login.
@@ -503,9 +499,6 @@ class ClaudeAdapter:
             raise ValueError("native_project runs Shell with host permissions and takes no command_permits "
                              "or additional read_only_dependencies")
         self._native_project = native_project
-        if task_database is not None and not native_project:
-            raise ValueError("task_database is given only to a native_project call")
-        self._task_database = None if task_database is None else validate_task_database_descriptor(task_database)
         self.descriptor = AgentExecutionAdapterDescriptor(
             adapter_contract_version="v1",
             adapter_id=self.executor_adapter_id, adapter_revision=self.executor_adapter_revision,
@@ -919,7 +912,7 @@ class ClaudeAdapter:
                 locations = None if profile.execution_mode == "tool_free" else invocation_locations(
                     working_directory=cwd, writable_directories=write_directories, materials_directory=materials,
                     read_only_dependencies=self._dependencies, runtime_python=python)
-                prompt = compose_invocation_prompt(locations, prepared.prompt, task_database=self._task_database)
+                prompt = compose_invocation_prompt(locations, prepared.prompt)
                 # Recorded without URL credentials: a proxy variable may hold user:password@host.
                 recorded_environment = {key: ("<redacted>" if key in forwarded else _URL_USERINFO.sub("://<redacted>@", value))
                                         for key, value in environment.items()}
@@ -959,9 +952,6 @@ class ClaudeAdapter:
                         native_project=True, context_enabled=["claude_md", "skills"],
                         context_suppressed=["auto_memory", "hooks"], command_scope="host",
                         filesystem_scope="task_directed")
-                    if self._task_database is not None:
-                        trace["effective_configuration"]["task_database"] = validate_task_database_descriptor(
-                            self._task_database)
                 stage = "provider_invocation"
                 command_cleanup_error = None
                 try:

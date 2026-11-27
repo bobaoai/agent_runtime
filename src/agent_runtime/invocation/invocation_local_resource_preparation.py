@@ -555,31 +555,7 @@ def invocation_locations(*, working_directory, writable_directories=(), material
     return values
 
 
-TASK_DATABASE_HEADING = "## Runtime Task Database"
-_TASK_DATABASE_KEYS = frozenset({"command", "database", "schema", "skill"})
-
-
-def validate_task_database_descriptor(descriptor) -> dict:
-    """Check a native project call's task database descriptor and return a private copy.
-
-    The descriptor is {"command", "database", "schema", "skill"}: the exact
-    argv prefix of agent-runtime-task-db for this root, the configured database
-    and schema names, and the path of the packaged agent-runtime-task-data
-    Skill. It carries no host, port, user, credential name, password or DSN;
-    any other key is refused. Pure; no IO.
-    """
-    if type(descriptor) is not dict or set(descriptor) != _TASK_DATABASE_KEYS:
-        raise ValueError("task_database must be exactly command, database, schema and skill")
-    command = descriptor["command"]
-    if type(command) is not list or not command or any(type(part) is not str or not part for part in command):
-        raise ValueError("task_database command must be a non-empty list of argv strings")
-    if any(type(descriptor[key]) is not str or not descriptor[key] for key in ("database", "schema", "skill")):
-        raise ValueError("task_database database, schema and skill must be non-empty strings")
-    return {"command": list(command), "database": descriptor["database"], "schema": descriptor["schema"],
-            "skill": descriptor["skill"]}
-
-
-def compose_invocation_prompt(locations: dict | None, envelope: str, *, task_database: dict | None = None) -> str:
+def compose_invocation_prompt(locations: dict | None, envelope: str) -> str:
     """Return the exact CLI stdin: the location section, a blank line, then the unchanged envelope.
 
     locations None (a tool-free call) returns the envelope itself. The envelope
@@ -589,33 +565,13 @@ def compose_invocation_prompt(locations: dict | None, envelope: str, *, task_dat
     same text and a recorded locations dictionary reproduces the stdin exactly.
     Adapters record the returned text as the Attempt trace's actual_prompt, which
     Inspection reads back. Pure; no IO.
-
-    task_database (default None: the text above, unchanged) is the descriptor a
-    native project call receives when its root configures task_database (see
-    validate_task_database_descriptor). It adds a separate "Runtime Task
-    Database" section, the descriptor rendered the same sorted way, between the
-    location section and the envelope; the recorded descriptor reproduces it.
-    It needs locations, since a tool-free call cannot run the command.
     """
-    if task_database is not None and locations is None:
-        raise ValueError("task_database needs an agent call's invocation locations")
     if locations is None:
         return envelope
-    database = ""
-    if task_database is not None:
-        database = (TASK_DATABASE_HEADING + "\n\n"
-                    "This call may read and write task data in the PostgreSQL database and schema below, the place "
-                    "the host assigned for this task's business data (not Runtime logs). From your shell, run "
-                    "command followed by --sql-file FILE and, for a statement with placeholders, --params-file FILE. "
-                    "Each run is one transaction that commits on success, rolls back on error and prints its result "
-                    "as JSON. Read the Skill file named by skill before the first use. Committed data stays after "
-                    "this call.\n\n"
-                    + json.dumps(validate_task_database_descriptor(task_database), ensure_ascii=False, indent=2,
-                                 sort_keys=True) + "\n\n")
     return (INVOCATION_LOCATIONS_HEADING + "\n\n"
             "Runtime prepared these exact locations for this call. The materials directory is read-only and "
             "holds task_input and, when the task lists frozen source files, their source folder.\n\n"
-            + json.dumps(locations, ensure_ascii=False, indent=2, sort_keys=True) + "\n\n" + database + envelope)
+            + json.dumps(locations, ensure_ascii=False, indent=2, sort_keys=True) + "\n\n" + envelope)
 
 
 def describe_local_resources(*, profile, body: bytes | None) -> str:
@@ -720,5 +676,4 @@ __all__ = ["LOCAL_RESOURCES_SCHEMA_REF", "LOCAL_RESOURCES_SCHEMA_SHA256", "LOCAL
            "prepare_material_files", "write_local_resources",
            "validate_local_resources", "materialize_local_resources", "assert_local_materials_unchanged",
            "describe_local_resources", "stage_attempt_materials", "LocalResourceError",
-           "INVOCATION_LOCATIONS_HEADING", "invocation_locations", "compose_invocation_prompt",
-           "TASK_DATABASE_HEADING", "validate_task_database_descriptor"]
+           "INVOCATION_LOCATIONS_HEADING", "invocation_locations", "compose_invocation_prompt"]

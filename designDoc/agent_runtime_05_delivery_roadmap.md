@@ -134,9 +134,7 @@ local credential、database files、provider sessions 和 temporary workspaces �
 Runtime 自有的注册与 Test Run 操作 Skill 属于随包资源。它们说明如何使用 Runtime 的公开能力，
 与同一发行包的 CLI 和使用文档共同交付；宿主业务 Skill 与业务 Reviewer source 仍在包边界之外。
 操作 Skill 的来源在 Runtime 产品中维护，宿主安装内容取自该发行包，不成为另一份通用操作方法的
-独立来源。它们作为数据资源交付，不作为 Runtime 执行 Module 注册。随包另有供原生项目任务 Agent 使用
-已配置任务数据库的 `agent-runtime-task-data` Skill（Design 08 §3.4.7），按同一 setup 与归属规则安装；
-因为 root 不是任务的项目目录，启动描述直接指向发行包内的该文件，不依赖项目中的 Skill 发现。
+独立来源。它们作为数据资源交付，不作为 Runtime 执行 Module 注册。
 
 Runtime core import graph不得依赖 host product namespace、business domain namespace、editable
 `.claude/skills`、absolute user path、repository-relative sibling import 或 undeclared optional dependency。

@@ -143,7 +143,7 @@ Runtime 对外提供 Python API 和命令行工具。随包三份 Runtime 操作
 
 ## 当前版本与运行条件
 
-当前发布为 **`agent-runtime-core 0.2.0.dev23`，Windows 开发版（Pre-Alpha）**。
+当前发布为 **`agent-runtime-core 0.2.0.dev24`，Windows 开发版（Pre-Alpha）**。
 
 - [GitLab 源码](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows)
 - [下载安装包（Releases）](https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows/-/releases)
@@ -174,12 +174,12 @@ python -m pip install ./agent-runtime-windows
 ```
 
 `main` 是本 GitLab 项目的 Windows 发布分支；需要固定版本时，把 `@main` 换成发布 tag
-（例如 `@v0.2.0.dev23-windows`）或该版本的完整 commit。
+（例如 `@v0.2.0.dev24-windows`）或该版本的完整 commit。
 
 也可以从上方 Releases 或 Package Registry 下载 wheel，再在 PowerShell 安装本地文件：
 
 ```powershell
-python -m pip install .\agent_runtime_core-0.2.0.dev23-py3-none-any.whl
+python -m pip install .\agent_runtime_core-0.2.0.dev24-py3-none-any.whl
 ```
 
 安装后，用一条命令准备要使用 Runtime 的业务项目（`--provider` 取 `claude`、`codex` 或 `both`）：
@@ -188,7 +188,7 @@ python -m pip install .\agent_runtime_core-0.2.0.dev23-py3-none-any.whl
 agent-runtime-setup --root "C:\work\my_project" --provider both
 ```
 
-它在项目中安装四份 Runtime Skills（三份操作 Skill 与原生项目 Agent 使用任务数据库的 `agent-runtime-task-data`），并找到所选 CLI 的原生程序：依次查看已有配置、PATH 上的原生程序，
+它在项目中安装三份 Runtime Skills，并找到所选 CLI 的原生程序：依次查看已有配置、PATH 上的原生程序，
 最后查看 npm 安装包里的固定位置，然后把程序位置写入 `.runtime\config.json`。它还会读取 CLI 自己的版本与
 登录状态，最后打印一份 JSON 报告，列出已准备的内容、还缺什么和下一步命令。它不会登录、不调用模型，也不批准任何
 工具权限。报告中缺少的 Provider 登录或 MCP 登录／授权由本人在原生 CLI 中完成，之后再运行报告给出的
@@ -196,15 +196,13 @@ agent-runtime-setup --root "C:\work\my_project" --provider both
 程序化宿主仍可直接调用 `from agent_runtime import setup_runtime` 只安装 Skills。仅安装 wheel 不会自动修改项目目录。
 可选依赖写在包名之后，例如 `"agent-runtime-core[cli_tools] @ git+https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai-pack/agent-runtime-windows.git@main"`：
 `[cli_tools]`（`mcp` 包：记录型命令、任务 callback 进程桥，以及 `mcp_data`／`native_project` 样例的 MCP fixture）、
-`[postgres]`（PostgreSQL 定义与执行存储、`agent-runtime-archive` 的中央留档，以及原生项目 Agent 的任务数据库命令
-`agent-runtime-task-db`）、`[temporal]`（Temporal 协调）。
-普通 Test Run 不需要它们。安装后核对实际版本（本说明对应 `0.2.0.dev23`）和命令：
+`[postgres]`（PostgreSQL 定义与执行存储，以及 `agent-runtime-archive` 的中央留档）、`[temporal]`（Temporal 协调）。
+普通 Test Run 不需要它们。安装后核对实际版本（本说明对应 `0.2.0.dev24`）和命令：
 
 ```sh
 python -c "from importlib.metadata import version; print(version('agent-runtime-core'))"
 agent-runtime-test-run --help
 agent-runtime-archive --help
-agent-runtime-task-db --help
 ```
 
 Windows 上只启动原生 `claude.exe`、`codex.exe`（PATH 查找也只找原生程序）；`.cmd`、`.bat`、`.ps1` 启动器
@@ -260,17 +258,16 @@ $RuntimeSetup = Join-Path (Split-Path -Parent $Python) "agent-runtime-setup.exe"
 & $RuntimeSetup --root "$ProjectRoot" --provider both
 ```
 
-Runtime 对外提供 Python API 和 CLI，随包 Skills 指导 Agent 使用这些入口；当前不对外提供
+Runtime 对外提供 Python API 和 CLI，三份随包 Skills 指导 Agent 使用这些入口；当前不对外提供
 Runtime MCP 服务。单独 `git clone` 或 `pip install` 不会把 Skills 安装到业务项目；
 上面的 `agent-runtime-setup` 才会完成项目准备。
-它在 `$ProjectRoot` 下创建 `.runtime/setup.json`，并向两个原生 Skill 目录安装相同的四份随包内容：
+它在 `$ProjectRoot` 下创建 `.runtime/setup.json`，并向两个原生 Skill 目录安装相同的三份随包内容：
 
 | Skill | 作用 | 安装位置（相对于项目目录） |
 | --- | --- | --- |
 | `agent-runtime-usage` | 按任务选择四种常用模式、推荐 preset、查找配置与可运行样例 | `.agents/skills/agent-runtime-usage/SKILL.md` 与 `.claude/skills/agent-runtime-usage/SKILL.md` |
 | `agent-runtime-registration` | 注册已批准的 Module／Workflow 定义并准确回读 | `.agents/skills/agent-runtime-registration/SKILL.md` 与 `.claude/skills/agent-runtime-registration/SKILL.md` |
 | `agent-runtime-test-run` | 运行已注册任务，查看结果、执行日志与留档 | `.agents/skills/agent-runtime-test-run/SKILL.md` 与 `.claude/skills/agent-runtime-test-run/SKILL.md` |
-| `agent-runtime-task-data` | 原生项目 Agent 在宿主配置的任务数据库中读写本次业务数据（不是运行日志留档）；启动描述直接指向包内文件 | `.agents/skills/agent-runtime-task-data/SKILL.md` 与 `.claude/skills/agent-runtime-task-data/SKILL.md` |
 
 同一命令还把找到的原生 `claude.exe`／`codex.exe` 写入 `.runtime\config.json` 的 `provider_cli_paths`，并报告
 CLI 版本与登录状态；配置中的其他内容保持不变。找不到程序时用 `--claude-path`／`--codex-path` 指定原生程序；
@@ -280,10 +277,10 @@ CLI 版本与登录状态；配置中的其他内容保持不变。找不到程�
 `agy --version`。agy 没有公开的登录状态命令，setup 不读取认证文件，也不以模型列表代替登录证据，因此报告
 `login: not_verified`；登录由本人在原生 CLI 中完成，首个真实调用（报告给出的样例命令）才确认可用。
 退出码 `0` 表示没有缺项，`1` 表示报告的 `missing` 中还有需要处理的项（例如尚未登录）。其他共享服务的 Skills（如
-`credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这四份 Runtime Skills。
+`credential-access`、`dagster-access`）由各自的服务安装流程维护，不属于这三份 Runtime Skills。
 
 如需运行随包的 `mcp_data` 或 `native_project` 样例，再执行 `& $Python -m pip install "${RuntimeRepo}[cli_tools]"`，
-安装样例本地 MCP fixture 所需的 MCP Python 库；使用中央留档 `agent-runtime-archive` 或任务数据库 `agent-runtime-task-db` 时再安装 `"${RuntimeRepo}[postgres]"`。
+安装样例本地 MCP fixture 所需的 MCP Python 库；使用中央留档 `agent-runtime-archive` 时再安装 `"${RuntimeRepo}[postgres]"`。
 任务使用宿主已有 MCP 的连接能力见[四种常用模式](#four-common-patterns)；
 这与把 Runtime 自身作为 MCP 服务提供给外部 Agent 是两回事。
 
@@ -294,7 +291,9 @@ CLI 版本与登录状态；配置中的其他内容保持不变。找不到程�
 & $RuntimeSetup --root "$ProjectRoot" --provider both
 ```
 
-第二次报告中 `changed_paths` 为空，表示八份 Skill 文件与当前包一致、配置无需再改；`status` 为 `prepared` 表示没有缺项。
+第二次报告中 `changed_paths` 为空，表示六份 Skill 与当前包一致、配置无需再改；`status` 为 `prepared` 表示没有缺项。
+从 0.2.0.dev23 升级的项目中，setup 移除该版本安装且未改动的 `agent-runtime-task-data`；内容改动过时报告冲突并停止，
+不写任何文件，由内容的维护者处理。
 有缺项时按 `missing` 与 `next_steps` 处理：登录由本人在 CLI 中完成，然后运行报告给出的样例命令做一次真实调用验证。
 随后在这个项目中使用 `agent-runtime-usage`，
 例如让 Agent「按 Runtime 的四种常用模式，推荐适合我的文件审核任务的 preset，并指出对应样例」。
@@ -428,10 +427,14 @@ agent-runtime-test-run --root $Root --selection $Selection --input $Input --tran
 ```
 
 Python API 对应 `run_local_workflow_test(..., project_directory=project, native_project=True)`，Codex 另加
-`codex_execution_mode="host"`。root 配置了 `task_database` 时，原生项目 Agent 还会在启动时得到任务数据库的入口，见
-[原生项目 Agent 的任务数据库](#task-database)。完整说明、两种 CLI 的原生表面、连接名与登录的关系见
+`codex_execution_mode="host"`。完整说明、两种 CLI 的原生表面、连接名与登录的关系见
 [原生项目执行](docs/agent_runtime_claude_native_tools.md#6-native-project-execution)；随包可运行样例为
 `--pattern native_project`（见下节）。
+
+任务要读写业务数据（例如把 MCP 取回的行情存入数据库并读回）时，使用项目自己已有的数据访问方法：项目的 MCP、
+CLI 或 Python 客户端，以及说明其用法的项目指令或 Skill。数据库地址、权限与凭据属于该项目的客户端；Runtime 的
+root 配置没有数据库项，也不向 Agent 另给数据库入口。说明与可运行样例见
+[任务自带的数据访问](docs/agent_runtime_registration_runbook.md#task-data-access)。
 
 <a id="runnable-examples"></a>
 
@@ -557,25 +560,6 @@ Runtime 为宿主的 `--command-permit` 渲染 `Bash(<permit>)` 允许规则；C
 - 完整步骤见[运行留档与本次清理](docs/agent_runtime_registration_runbook.md#archive-test-run)，可运行样例见
   [同节样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example)。
 
-<a id="task-database"></a>
-
-### 原生项目 Agent 的任务数据库 / Task database for native project Agents
-
-运行中的原生项目 Agent 要把本次任务的业务数据（例如 MCP 取回的行情）写进数据库并读回时，宿主在 root 的
-`.runtime/config.json` 另配一项 `task_database`，字段与 `run_archive` 相同（host、port、database、user、schema、
-`password_credential`，只写凭据名）。它与运行留档 `run_archive`、定义仓库 `release_stores` 分开，互不回退；schema、
-角色与授权由宿主准备，Runtime 不建库、不建角色、不授权。
-
-- 只有 `--native-project` 调用（Claude，或 Codex 加 `--codex-execution-mode host`）的启动 stdin 多一段
-  “Runtime Task Database”：当前 Runtime Python 运行 `agent-runtime-task-db --root ROOT` 的准确命令前缀、库名与 schema 名，
-  以及随包 Skill `agent-runtime-task-data` 的文件路径；不含 host、user、凭据名或密码。任务 prompt 不必写这些。记录的
-  `effective_configuration.task_database` 保存这段描述。未配置时，以及 tool-free、普通 configured 与非原生调用，都不变。
-- `agent-runtime-task-db --root ROOT --sql-file FILE [--params-file FILE]` 每次一个新连接、一个事务：全部成功才提交，
-  否则回滚；参数由 psycopg 绑定，结果以 JSON 返回（numeric 为精确文本，`bytea` 为 base64）。密码在每次连接时经
-  `wscred.exe` 私下取得；需要 `[postgres]`。提交的业务数据留在该 schema，`agent-runtime-archive` 从不读写它。
-- 完整说明与可运行的 MCP 行情样例见[任务数据库](docs/agent_runtime_registration_runbook.md#task-database)与
-  [同节样例](docs/agent_runtime_registration_runbook.md#task-database-example)。
-
 <a id="token-usage"></a>
 
 ### 用量与 token 含义 / Token usage
@@ -651,7 +635,7 @@ Provider 调用可能计费。同一宿主上不要并行启动多批真实用�
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
-| 刚 clone 仓库，安装 Runtime 与配套 Skills | [Clone 后安装 Runtime 和 Skills](#clone-and-install-skills)：选定项目与 Python 环境，安装包、setup、验证随包 Skills |
+| 刚 clone 仓库，安装 Runtime 与配套 Skills | [Clone 后安装 Runtime 和 Skills](#clone-and-install-skills)：选定项目与 Python 环境，安装包、setup、验证三份 Skills |
 | 准备新项目或补齐 CLI／MCP 配置 | `agent-runtime-setup --root DIR --provider claude\|codex\|both`，见[项目 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup) |
 | 在指定 root 使用 Runtime 工具 | [轻量运行前 setup](docs/agent_runtime_registration_runbook.md#local-runtime-setup)；现有命令自动完成，无需另装 Skill |
 | 注册新的 Reviewer / register a new reviewer | [准备资料与注册](docs/agent_runtime_registration_runbook.md#new-reviewer) |
@@ -664,7 +648,7 @@ Provider 调用可能计费。同一宿主上不要并行启动多批真实用�
 | 在新宿主上先跑通四种模式 | [可运行样例](#runnable-examples)：`python -m agent_runtime.testing.conformance_pattern_examples run ...` |
 | 清理已留档的 Attempt 文件夹 | [任务材料、留档与宿主清理](#retention-and-cleanup) |
 | 运行后存入中央留档、读回还原，并只清理本次 Attempt | [中央留档与本次清理](#central-run-archive)：`agent-runtime-archive save\|read\|cleanup`；[可运行样例](docs/agent_runtime_registration_runbook.md#archive-test-run-example) |
-| 让原生项目 Agent 把 MCP 取得的业务数据写入宿主的任务数据库并读回 | [原生项目 Agent 的任务数据库](#task-database)：root 配置 `task_database`，Agent 经启动描述使用 `agent-runtime-task-db`；[可运行样例](docs/agent_runtime_registration_runbook.md#task-database-example) |
+| 让原生项目 Agent 把 MCP 取得的业务数据用项目自己的方法保存并读回 | [任务自带的数据访问](docs/agent_runtime_registration_runbook.md#task-data-access)：项目提供客户端与说明，Runtime 不另配数据库；[可运行样例](docs/agent_runtime_registration_runbook.md#task-data-access-example) |
 | 查一次运行的组成与职责、默认值、接口参数、返回值和错误 | [由代码导出的 Runtime run profile](docs/agent_runtime_reviewer_api.md#runtime-run-profile)，再按该页链接查 Module 与执行 API；`agent-runtime-test-run --help` 显示职责摘要与当前 Python 路径 |
 | 开发 Runtime，运行回归测试 | [开发者能力与测试样例](docs/agent_runtime_capabilities.md) |
 | 运行多 Agent callback 示例或独立评价（仅 macOS/Linux，需要 `cli_tools`；Windows 不支持） | [宿主受限的高级 callback 样例](docs/agent_runtime_capability_runbook.md#宿主受限的高级callback样例)；同一个 `agent-runtime-test-run` 命令提供 `--example` |

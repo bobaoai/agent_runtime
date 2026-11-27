@@ -401,3 +401,18 @@ def test_close_is_ordered_after_an_admitted_effect(environment, monkeypatch, ope
     record = invoke(environment)
     assert record["status"] == "failed" and calls == []
     assert record["failure_detail"]["disposition"] == "self_test_resources_unavailable"
+
+
+@pytest.mark.deterministic
+def test_cli_output_line_is_utf8_on_an_ansi_code_page_pipe(tmp_path):
+    """The shared CLI output line survives a piped stdout whose code page cannot encode it."""
+    import subprocess
+    project = Path(__file__).resolve().parents[1]
+    text = "价格 € ✓ — AAPL US Equity"
+    process = subprocess.run(
+        [sys.executable, "-c", "import sys; from agent_runtime.foundation.foundation_json_encoding import "
+         "write_stdout_line; write_stdout_line(sys.argv[1])", text],
+        capture_output=True, timeout=60,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0", "PYTHONPATH": str(project / "src")})
+    assert process.returncode == 0, process.stderr
+    assert process.stdout.replace(b"\r\n", b"\n") == (text + "\n").encode("utf-8")

@@ -38,6 +38,7 @@
     "tests/fixtures/claude_v2_replay/generate.py",
     "tests/fixtures/operator_skills_dev7/agent-runtime-evaluation.SKILL.md",
     "tests/fixtures/operator_skills_dev7/agent-runtime-registration.SKILL.md",
+    "tests/fixtures/operator_skills_dev23/agent-runtime-task-data.SKILL.md",
     "tests/acceptance/review_observability/README.md",
     "tests/acceptance/review_observability/commands.json",
     "tests/acceptance/review_observability/plan.md",
