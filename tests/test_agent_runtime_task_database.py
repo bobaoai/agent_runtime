@@ -511,7 +511,7 @@ events = [{"type": "system", "subtype": "init", "model": model, "permissionMode"
 events += use("m1", "mcp__dymon-mcp__equity__v1_get_pricing", {"security": "AAPL US Equity"}, json.dumps(rows))
 events += use("d1", "Bash", {"command": command + " --sql-file write.sql --params-file rows.json"}, "INSERT 0 2")
 events += use("d2", "Bash", {"command": command + " --sql-file readback.sql"}, json.dumps(rows))
-output = {"mcp_tool": "equity__v1_get_pricing", "rows_written": 2,
+output = {"mcp_tool": config["mcp_tool"], "rows_written": 2,
           "readback": [{"price_date": day, "close": close} for day, close in config["answer"]]}
 events.append({"type": "result", "subtype": "success", "is_error": False, "structured_output": output,
                "modelUsage": {model: {"canonicalModel": model, "outputTokens": 3}},
@@ -532,15 +532,51 @@ def _documented_sample() -> tuple[str, list[str]]:
     return block[block.index("@'\n") + 3:], line.split(" - ", 1)[1].split()
 
 
+def _documented_tool_name():
+    """The sample's own tool_name function, taken from the documented block and run alone."""
+    import ast
+    script, _ = _documented_sample()
+    (node,) = [node for node in ast.parse(script).body
+               if isinstance(node, ast.FunctionDef) and node.name == "tool_name"]
+    namespace = {}
+    module = ast.fix_missing_locations(ast.Module(body=[ast.Import(names=[ast.alias(name="re")]), node],
+                                                  type_ignores=[]))
+    exec(compile(module, "runbook:tool_name", "exec"), namespace)
+    return namespace["tool_name"]
+
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("reported,logged,matches", [
+    # The real Codex spelling: the answer names the server (as Codex renames it), the log the bare tool.
+    ("mcp__dymon_mcp__equity__v1_get_pricing", "equity__v1_get_pricing", True),
+    # Claude logs the full mcp__<server>__ name; the answer may give either form.
+    ("equity__v1_get_pricing", "mcp__dymon-mcp__equity__v1_get_pricing", True),
+    ("mcp__dymon-mcp__equity__v1_get_pricing", "mcp__dymon-mcp__equity__v1_get_pricing", True),
+    ("equity__v1_get_pricing", "equity__v1_get_pricing", True),
+    # The family component stays part of the name; other tools, empty and missing names never match.
+    ("v1_get_pricing", "equity__v1_get_pricing", False),
+    ("equity__v1_get_eod", "mcp__dymon-mcp__equity__v1_get_pricing", False),
+    ("mcp__dymon_mcp__", "mcp__dymon-mcp__equity__v1_get_pricing", False),
+    ("", "equity__v1_get_pricing", False),
+    ("equity__v1_get_pricing", None, False),
+])
+def test_documented_sample_matches_mcp_tool_names_exactly(reported, logged, matches):
+    tool_name = _documented_tool_name()
+    assert (bool(tool_name(reported)) and tool_name(logged) == tool_name(reported)) is matches
+
+
 @pytest.mark.fake_run
-@pytest.mark.parametrize("answer_matches", [True, False])
-def test_documented_sample_runs_and_its_checks_decide(tmp_path, short_root, monkeypatch, capsys, answer_matches):
+@pytest.mark.parametrize("answer_matches,reported", [
+    (True, "equity__v1_get_pricing"), (True, "mcp__dymon_mcp__equity__v1_get_pricing"),
+    (False, "equity__v1_get_pricing")])
+def test_documented_sample_runs_and_its_checks_decide(tmp_path, short_root, monkeypatch, capsys, answer_matches,
+                                                      reported):
     script, variables = _documented_sample()
     assert variables == ["$Root", "$WorkDir", "$Project", "$Transport", "$Model", "$Effort", "$Connection",
                          "$Security", "$Start", "$End", "$Table"]
     stored = [["2026-11-16", "101.250000"], ["2026-11-17", "102.500000"]]
     answer = stored if answer_matches else [["2026-11-16", "101.250000"], ["2026-11-17", "999"]]
-    config = {"table": str(tmp_path / "table.json"), "answer": answer}
+    config = {"table": str(tmp_path / "table.json"), "answer": answer, "mcp_tool": reported}
     (tmp_path / "agent.json").write_text(json.dumps(config), encoding="utf-8")
     program = _scripted_cli(tmp_path / "bin" / "claude", (
         f"CONFIG = {str(tmp_path / 'agent.json')!r}\nHELP = {SYNTHETIC_CLAUDE_HELP!r}\n"

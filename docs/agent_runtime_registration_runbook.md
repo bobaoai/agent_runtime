@@ -1044,8 +1044,15 @@ calls = [call for attempt in record["execution_log"]["attempts"] for call in att
 entries = ("agent-runtime-task-db", "conformance_task_database_access")
 database_calls = [call for call in calls if call.get("status") == "completed"
                   and any(entry in json.dumps(call.get("request")) for entry in entries)]
-mcp_calls = [call for call in calls if call.get("status") == "completed" and output["mcp_tool"]
-             and str(call.get("tool_name") or "").endswith(output["mcp_tool"])]
+
+
+def tool_name(name):
+    """The MCP tool name without an optional mcp__<server>__ prefix (Claude logs it; Codex logs the bare name)."""
+    return re.sub(r"^mcp__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*__", "", str(name or ""))
+
+
+mcp_calls = [call for call in calls if call.get("status") == "completed" and tool_name(output["mcp_tool"])
+             and tool_name(call.get("tool_name")) == tool_name(output["mcp_tool"])]
 stored = run_task_database_sql(
     host, f"SELECT price_date, close, source_tool FROM {binding['schema']}.{table} "
           "WHERE security = %s AND price_date BETWEEN %s::date AND %s::date ORDER BY price_date",
