@@ -805,3 +805,75 @@ def test_launch_guard_failure_after_containment_stops_the_whole_job(tree):
     for label in JOB_TREE:
         pid, created = (record / f"{label}.pid").read_text().split()
         assert recorded_gone(int(pid), float(created), seconds=0.5), label
+
+
+# The started process reads its task, starts a child with its own streams, prints its last event and exits.
+LATE_ROOT = r'''
+import os, subprocess, sys, time
+from pathlib import Path
+record, descendant = Path(sys.argv[1]), sys.argv[2]
+sys.stdin.buffer.read()
+subprocess.Popen([sys.executable, descendant, str(record), "child", ""], stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while not (record / "child.pid").exists():
+    time.sleep(0.02)
+sys.stdout.buffer.write(b"last event\n")
+sys.stdout.flush()
+'''
+
+
+@WINDOWS
+def test_a_failure_recorded_after_the_contained_process_exited_still_stops_its_job(tree):
+    record = tree.record
+    root = tree.record.parent / "late_root.py"
+    root.write_text(LATE_ROOT)
+
+    def late_observer(line):
+        time.sleep(0.45)  # Still running when the started process has already exited.
+        return False
+
+    with pytest.raises(processes.CliProcessError) as error:
+        run_cli_process(argv=[sys.executable, str(root), str(record), str(tree.descendant)], prompt="task",
+                        cwd=record, timeout_seconds=60, environment=dict(os.environ), on_stdout_line=late_observer,
+                        contain_process_tree=True)
+    assert error.value.stop_reason == "observer_stopped" and error.value.returncode == 0
+    assert error.value.cleanup_error is None and processes.cli_process_stop_confirmed(error.value) is True
+    pid, created = (record / "child.pid").read_text().split()
+    assert recorded_gone(int(pid), float(created), seconds=0.5)
+
+
+@WINDOWS
+def test_stream_threads_that_cannot_start_stop_the_contained_process_and_its_job(tree, monkeypatch):
+    record = tree.record
+    starts = []
+
+    class FaultyThread(processes.Thread):
+        def start(self):
+            starts.append(self)
+            if len(starts) == 2:
+                wait_for([record / "child.pid"])  # The contained process has started a child by now.
+                raise RuntimeError("synthetic: can't start new thread")
+            super().start()
+
+    script = (f"import subprocess, sys, time; from pathlib import Path; "
+              f"subprocess.Popen([sys.executable, {str(tree.descendant)!r}, {str(record)!r}, 'child', ''], "
+              "stdin=-3, stdout=-3, stderr=-3); sys.stdin.read(); time.sleep(60)")
+    created = []
+    original_create = HOST.create_cli_process
+
+    def spy(argv, **kwargs):
+        process = original_create(argv, **kwargs)
+        created.append(psutil.Process(process.pid))
+        return process
+
+    monkeypatch.setattr(HOST, "create_cli_process", spy)
+    monkeypatch.setattr(processes, "Thread", FaultyThread)
+    with pytest.raises(processes.CliProcessStartupError) as error:
+        run_cli_process(argv=[sys.executable, "-c", script], prompt="task", cwd=record, timeout_seconds=60,
+                        environment=dict(os.environ), contain_process_tree=True)
+    assert error.value.process_created is True and error.value.cleanup_error is None
+    assert "streams could not be started" in str(error.value)
+    assert processes.cli_process_stop_confirmed(error.value) is True
+    assert gone(created[0], seconds=0.5)
+    pid, child_created = (record / "child.pid").read_text().split()
+    assert recorded_gone(int(pid), float(child_created), seconds=0.5)

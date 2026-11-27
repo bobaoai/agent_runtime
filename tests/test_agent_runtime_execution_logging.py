@@ -716,9 +716,9 @@ raw=b'\\n'.join(json.dumps(event).encode() for event in events)+b'\\n'
 stderr=b'actual diagnostic stream\\n'
 original=claude.HOST_PLATFORM.remove_private_directory
 disposed=[]
-def fail_cleanup(directory,identity):
+def fail_cleanup(directory,identity,**options):
     # Fail the disposal of the Runtime's private crt- directory only, after it really happened.
-    original(directory,identity)
+    original(directory,identity,**options)
     if not Path(directory).name.startswith('crt-'):
         return
     disposed.append(True)
