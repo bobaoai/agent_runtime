@@ -909,6 +909,7 @@ $WorkDir = "$HOME\rt-task-data-sample"               # 短英文路径；每次�
 $Transport = "claude_cli"                            # 或 codex_cli
 $Model = "claude-opus-5-5"; $Effort = "high"         # Codex 需显式给出，例如 gpt-5.5 与 high
 $Connection = "dymon-mcp"                            # donor 中 mcp_servers.<transport> 的连接名
+$Tool = "equity__v1_get_pricing"                     # 该连接中返回日收盘价的 MCP 工具（可不带 mcp__<server>__ 前缀）
 $Security = "AAPL US Equity"; $Start = "2026-11-16"; $End = "2026-11-20"
 @'
 import importlib.util, json, re, secrets, sys
@@ -918,7 +919,7 @@ from pathlib import Path
 from agent_runtime import (load_runtime_config, module_requirements_preset, register_module,
                            run_local_workflow_test, selection_from_registration, write_test_run_record)
 
-(donor, work, transport, model, effort, connection, security, start, end) = sys.argv[1:10]
+(donor, work, transport, model, effort, connection, tool, security, start, end) = sys.argv[1:11]
 donor = Path(donor)
 config = load_runtime_config(donor)
 document = json.loads((donor / ".runtime" / "config.json").read_text(encoding="utf-8-sig"))
@@ -1020,9 +1021,9 @@ write(source / "docs" / "task_data_sample.md",
 write(module / "prompt.md", (
     "Fetch market data with an MCP tool, keep it with this project's own data access method, and confirm it by "
     "reading it back.\n\n"
-    f"1. Using the tools of the {connection} MCP connection, get the daily closing price of `security` for "
-    "every trading day from `start_date` to `end_date` inclusive. Use only values a tool returns; do not "
-    "estimate or fill gaps.\n"
+    f"1. Using the MCP tool named by `mcp_tool` from the {connection} connection, get the daily closing price of "
+    "`security` for every trading day from `start_date` to `end_date` inclusive. Use only values the tool "
+    "returns; do not estimate or fill gaps.\n"
     "2. Save those days with the data access method this project's instructions describe, keeping each day's "
     "record exactly as the tool returned it and the name of the tool.\n"
     "3. In a separate step, read the stored rows of `security` from `start_date` to `end_date` back through the "
@@ -1030,7 +1031,7 @@ write(module / "prompt.md", (
     "4. Return mcp_tool (the MCP tool you used), rows_written (the number the save reported) and readback "
     "(price_date and close of each row exactly as the readback returned them).\n"))
 write(module / "schemas" / "input.schema.json", schema("schema:task_data_daily_close_input@v1", {
-    name: {"type": "string"} for name in ("security", "start_date", "end_date")}))
+    name: {"type": "string"} for name in ("security", "start_date", "end_date", "mcp_tool")}))
 write(module / "schemas" / "output.schema.json", schema("schema:task_data_daily_close_output@v1", {
     "mcp_tool": {"type": "string"}, "rows_written": {"type": "integer"},
     "readback": {"type": "array", "items": {"type": "object", "required": ["price_date", "close"],
@@ -1047,7 +1048,7 @@ result = register_module(host, source=module, module_version="v1",
 selection = selection_from_registration(result, root=host)
 
 # 4. One native project call in the project directory; the Agent finds the method through the project's own context.
-payload = {"security": security, "start_date": start, "end_date": end}
+payload = {"security": security, "start_date": start, "end_date": end, "mcp_tool": tool}
 record = run_local_workflow_test(host, selection=selection, input_payload=payload, transport_kind=transport,
                                  model_id=model, reasoning_profile=effort, project_directory=project,
                                  native_project=True,
@@ -1058,7 +1059,8 @@ show("run", {"run_directory": str(run), "status": record["status"], "output": re
 if record["status"] != "completed":
     sys.exit("the run did not complete; see record.json")
 
-# 5. Code-owned checks: the logged MCP call and an independent readback through the project's own method.
+# 5. Code-owned checks: a logged call of the task's MCP tool (named by this script, not by the Agent's answer)
+#    and an independent readback through the project's own method.
 output = record["output"]
 calls = [call for attempt in record["execution_log"]["attempts"] for call in attempt.get("tool_calls") or []]
 
@@ -1068,8 +1070,14 @@ def tool_name(name):
     return re.sub(r"^mcp__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*__", "", str(name or ""))
 
 
-mcp_calls = [call for call in calls if call.get("status") == "completed" and tool_name(output["mcp_tool"])
-             and tool_name(call.get("tool_name")) == tool_name(output["mcp_tool"])]
+def completed_mcp_calls(calls, tool):
+    """Completed log calls of the given MCP tool; shell calls (Bash, command_execution) carry other names."""
+    expected = tool_name(tool)
+    return [call for call in calls if expected and call.get("status") == "completed"
+            and tool_name(call.get("tool_name")) == expected]
+
+
+mcp_calls = completed_mcp_calls(calls, tool)
 spec = importlib.util.spec_from_file_location("price_store", project / "price_store.py")
 price_store = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(price_store)
@@ -1078,22 +1086,22 @@ show("stored rows (new connection)", stored)
 facts = {
     "mcp_tool_called": bool(mcp_calls),
     "rows_stored": bool(stored) and output["rows_written"] == len(stored),
-    "source_tool_kept": bool(stored) and all(tool_name(row["source_tool"]) == tool_name(output["mcp_tool"])
-                                             for row in stored),
+    "source_tool_kept": bool(stored) and all(tool_name(row["source_tool"]) == tool_name(tool) for row in stored),
     "agent_readback_matches_stored": [(row["price_date"], Decimal(row["close"])) for row in output["readback"]]
                                      == [(row["price_date"], Decimal(row["close"])) for row in stored],
 }
 show("checks", facts)
 if not all(facts.values()):
     sys.exit("a check failed; the project data, record.json and Attempt folder are kept for review")
-'@ | & $Python - $Root $WorkDir $Transport $Model $Effort $Connection $Security $Start $End
+'@ | & $Python - $Root $WorkDir $Transport $Model $Effort $Connection $Tool $Security $Start $End
 if ($LASTEXITCODE -ne 0) { throw "task data sample stopped at the step printed above (exit $LASTEXITCODE)" }
 ```
 
 脚本逐步打印，任一步失败即停止；运行文件夹中的 `project\data`、`record.json` 与 Attempt 文件夹照常保留，可用
 `agent-runtime-inspect --test-run-record ... --view log` 查看实际的 MCP 调用与 Agent 运行的项目命令，也可再用
-`agent-runtime-archive` 留档 Runtime 运行记录（项目数据不进入留档）。检查由代码完成：日志中成功的 MCP 调用、项目
-方法保存的行数与 Agent 报告一致、保存的来源工具即所用 MCP 工具，以及 Agent 的读回与宿主经同一方法在新连接中
+`agent-runtime-archive` 留档 Runtime 运行记录（项目数据不进入留档）。检查由代码完成：日志中 `$Tool` 的成功 MCP 调用（工具名
+由样例给定，不取自 Agent 的回答；只用 Shell 的运行不会通过）、项目方法保存的行数与 Agent 报告一致、保存的来源工具即
+`$Tool`，以及 Agent 的读回与宿主经同一方法在新连接中
 读出的行一致。换 Codex 时把 `$Transport` 改为 `codex_cli` 并给出 Codex 的模型与 effort；样例在 Python 中自动加
 `codex_execution_mode="host"`。
 

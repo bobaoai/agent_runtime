@@ -44,7 +44,7 @@ def project_method(code, *arguments):
     return run.stdout
 written = int(project_method("import json, price_store; print(price_store.save_prices(sys.argv[1], "
                              "json.loads(sys.argv[2]), sys.argv[3]))", "AAPL US Equity", json.dumps(config["rows"]),
-                             "equity__v1_get_pricing"))
+                             config["source_tool"]))
 readback = json.loads(project_method("import json, price_store; print(json.dumps(price_store.read_prices("
                                      "'AAPL US Equity', '2026-11-16', '2026-11-20')))"))
 with open(config["facts"], "w", encoding="utf-8") as stream:
@@ -58,8 +58,12 @@ def use(identity, name, arguments, result):
                 {"type": "tool_result", "tool_use_id": identity, "is_error": False, "content": result}]}}]
 events = [{"type": "system", "subtype": "init", "model": model, "permissionMode": "dontAsk", "tools": [],
            "skills": [], "plugins": [], "slash_commands": [], "mcp_servers": []}]
-events += use("m1", "mcp__dymon-mcp__equity__v1_get_pricing", {"ticker": "AAPL US Equity"},
-              json.dumps([row["source_record"] for row in config["rows"]]))
+if config["mcp_call"]:
+    events += use("m1", "mcp__dymon-mcp__equity__v1_get_pricing", {"ticker": "AAPL US Equity"},
+                  json.dumps([row["source_record"] for row in config["rows"]]))
+else:  # Shell-only work that claims a tool name: the documented check must not accept it.
+    events += use("f1", "Bash", {"command": "python fetch_prices.py"},
+                  json.dumps([row["source_record"] for row in config["rows"]]))
 events += use("s1", "Bash", {"command": "python save_prices.py"}, str(written))
 events += use("r1", "Bash", {"command": "python read_prices.py"}, json.dumps(readback))
 answer = config["answer"] if config["answer"] is not None else [
@@ -92,16 +96,17 @@ def _documented_sample() -> tuple[str, list[str]]:
     return block[block.index("@'\n") + 3:], line.split(" - ", 1)[1].split()
 
 
-def _documented_tool_name():
-    """The sample's own tool_name function, taken from the documented block and run alone."""
+def _documented_functions():
+    """The sample's own tool_name and completed_mcp_calls functions, taken from the documented block and run alone."""
     script, _ = _documented_sample()
-    (node,) = [node for node in ast.parse(script).body
-               if isinstance(node, ast.FunctionDef) and node.name == "tool_name"]
+    nodes = [node for node in ast.parse(script).body
+             if isinstance(node, ast.FunctionDef) and node.name in {"tool_name", "completed_mcp_calls"}]
+    assert [node.name for node in nodes] == ["tool_name", "completed_mcp_calls"]
     namespace = {}
-    module = ast.fix_missing_locations(ast.Module(body=[ast.Import(names=[ast.alias(name="re")]), node],
+    module = ast.fix_missing_locations(ast.Module(body=[ast.Import(names=[ast.alias(name="re")]), *nodes],
                                                   type_ignores=[]))
-    exec(compile(module, "runbook:tool_name", "exec"), namespace)
-    return namespace["tool_name"]
+    exec(compile(module, "runbook:checks", "exec"), namespace)
+    return namespace["tool_name"], namespace["completed_mcp_calls"]
 
 
 @pytest.mark.deterministic
@@ -118,21 +123,40 @@ def _documented_tool_name():
     ("equity__v1_get_pricing", None, False),
 ])
 def test_documented_sample_matches_mcp_tool_names_exactly(reported, logged, matches):
-    tool_name = _documented_tool_name()
+    tool_name, completed_mcp_calls = _documented_functions()
     assert (bool(tool_name(reported)) and tool_name(logged) == tool_name(reported)) is matches
+    assert bool(completed_mcp_calls([{"tool_name": logged, "status": "completed"}], reported)) is matches
+
+
+@pytest.mark.deterministic
+@pytest.mark.parametrize("calls", [
+    # Claude: only its Shell ran; Codex: only command_execution items ran. Neither is the task's MCP tool,
+    # whatever the Agent reports as mcp_tool.
+    [{"tool_name": "Bash", "status": "completed", "request": {"command": "python fetch_prices.py"}}],
+    [{"tool_name": "command_execution", "status": "completed", "request": {"command": "python fetch_prices.py"}}],
+    # The task's tool was requested but did not complete.
+    [{"tool_name": "mcp__dymon-mcp__equity__v1_get_pricing", "status": "failed"}],
+    [],
+])
+def test_documented_mcp_check_rejects_runs_without_a_completed_call_of_the_task_tool(calls):
+    _, completed_mcp_calls = _documented_functions()
+    assert completed_mcp_calls(calls, "equity__v1_get_pricing") == []
 
 
 @pytest.mark.fake_run
-@pytest.mark.parametrize("answer_matches", [True, False])
+@pytest.mark.parametrize("case", ["matching", "wrong_answer", "shell_only"])
 def test_documented_sample_uses_the_project_method_and_its_checks_decide(tmp_path, short_root, monkeypatch, capsys,
-                                                                       answer_matches):
+                                                                       case):
     script, variables = _documented_sample()
-    assert variables == ["$Root", "$WorkDir", "$Transport", "$Model", "$Effort", "$Connection", "$Security",
-                         "$Start", "$End"]
+    assert variables == ["$Root", "$WorkDir", "$Transport", "$Model", "$Effort", "$Connection", "$Tool",
+                         "$Security", "$Start", "$End"]
+    answer_matches = case != "wrong_answer"
     answer = None if answer_matches else [{"price_date": "2026-11-16", "close": "101.25"},
                                           {"price_date": "2026-11-17", "close": "999"}]
-    config = {"rows": _ROWS, "answer": answer, "mcp_tool": "equity__v1_get_pricing",
-              "facts": str(tmp_path / "facts.json")}
+    # A shell-only run names its shell as the tool everywhere it can: answer and stored label.
+    reported = "Bash" if case == "shell_only" else "equity__v1_get_pricing"
+    config = {"rows": _ROWS, "answer": answer, "mcp_tool": reported, "source_tool": reported,
+              "mcp_call": case != "shell_only", "facts": str(tmp_path / "facts.json")}
     (tmp_path / "agent.json").write_text(json.dumps(config), encoding="utf-8")
     program = _scripted_cli(tmp_path / "bin" / "claude", (
         f"CONFIG = {str(tmp_path / 'agent.json')!r}\nHELP = {SYNTHETIC_CLAUDE_HELP!r}\n") + _AGENT, monkeypatch)
@@ -145,16 +169,17 @@ def test_documented_sample_uses_the_project_method_and_its_checks_decide(tmp_pat
         encoding="utf-8")
     before = (donor / ".runtime" / "config.json").read_bytes()
     monkeypatch.setattr(sys, "argv", ["-", str(donor), str(short_root / "work"), "claude_cli", "claude-opus-5-5",
-                                      "high", "dymon-mcp", "AAPL US Equity", "2026-11-16", "2026-11-20"])
-    if answer_matches:
+                                      "high", "dymon-mcp", "equity__v1_get_pricing", "AAPL US Equity", "2026-11-16",
+                                      "2026-11-20"])
+    if case == "matching":
         exec(compile(script, "runbook:task-data-access-example", "exec"), {"__name__": "__main__"})
     else:
         with pytest.raises(SystemExit, match="a check failed"):
             exec(compile(script, "runbook:task-data-access-example", "exec"), {"__name__": "__main__"})
     printed = capsys.readouterr().out
     checks = json.loads(printed[printed.index("== checks\n") + len("== checks\n"):].split("\n== ")[0])
-    assert checks == {"mcp_tool_called": True, "rows_stored": True, "source_tool_kept": True,
-                      "agent_readback_matches_stored": answer_matches}
+    assert checks == {"mcp_tool_called": case != "shell_only", "rows_stored": True,
+                      "source_tool_kept": case != "shell_only", "agent_readback_matches_stored": answer_matches}
     (run,) = (short_root / "work").iterdir()
     facts = json.loads((tmp_path / "facts.json").read_text(encoding="utf-8"))
     # The native project call ran in the task's project, which brings its method and instructions.
