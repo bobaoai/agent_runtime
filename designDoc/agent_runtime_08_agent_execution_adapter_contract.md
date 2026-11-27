@@ -426,6 +426,19 @@ Antigravity 在启动 Provider 前返回 `ADAPTER_CAPABILITY_UNSUPPORTED`，不�
 日志为准：Claude 的 init 事件列出工具、Skills、plugins 与连接状态，两种 CLI 的工具、命令与 MCP 事件由
 Inspection 返回。Shell 发起的 HTTP 请求是命令，不记为 MCP 调用。
 
+**任务数据库。** 宿主可在 root 配置中另设可选的 `task_database`（与 `run_archive` 相同的 host、port、database、
+user、schema、`password_credential` 字段），指定原生项目 Agent 存取本次任务业务数据的已有 PostgreSQL 库与
+schema。它与 `run_archive`（Runtime 运行记录）和 `release_stores`（注册定义）分开，互不回退；schema、角色与
+权限由宿主准备，Runtime 不建库、不建角色、不授权，也不做 SQL 解析、表登记或查询服务。配置后，只有
+`native_project` 调用在启动 stdin 中多一段独立的 “Runtime Task Database” 描述，位于位置段与未改动的
+Prompt Envelope 之间：当前 Runtime Python 运行 `agent-runtime-task-db --root <root>` 的准确 argv 前缀、
+库名与 schema 名、随包 `agent-runtime-task-data` Skill 的实际路径；不含 host、user、凭据名、密码或 DSN。
+`invocation_locations` 及其不含连接配置的约定不变；描述另记为 `effective_configuration.task_database`，
+实际 stdin 仍是 trace 的 `actual_prompt`。Agent 经原生 Shell 运行该命令，每次一个新连接、一个事务：
+全部语句成功才提交，否则回滚；参数由数据库驱动绑定，结果以 JSON 返回。密码在每次连接时经已安装的中央
+凭据客户端私下读取，只交给该连接。未配置时、非 `native_project` 调用（tool-free、configured、Codex host
+普通调用）都不增加描述、命令或权限。提交的业务数据留在该 schema，运行留档与清理从不读写它。
+
 **Adapter revision。** 这个选择不新增 Adapter revision：Claude 仍为 `claude_cli_adapter@v4`，Codex workspace
 仍为 `codex_cli_agent_workspace_executor@v5`，Profile／Variant 准备不变。每个既有请求（Profile 加既有的本次
 资源与选择）的转换逐字节不变；新的转换路径只能经新增且被记录的本次选择到达，与 §3.4.6 的

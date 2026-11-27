@@ -76,7 +76,7 @@ from .invocation_process_execution import (
 from .invocation_process_execution import _runtime_python_executable, _runtime_python_read_roots
 from .invocation_local_resource_preparation import (
     LocalResourceError, assert_local_materials_unchanged, parse_local_resources, stage_attempt_materials,
-    compose_invocation_prompt, invocation_locations,
+    compose_invocation_prompt, invocation_locations, validate_task_database_descriptor,
 )
 from .invocation_local_command_execution import (
     LocalCommandSession, LOCAL_COMMAND_SERVER_NAME, LOCAL_COMMAND_TOOL_NAME, _SYSTEM_READ_ROOTS,
@@ -876,6 +876,7 @@ class _CodexCliExecutorBase:
         command_permits: tuple[str, ...] = (),
         codex_execution_mode: str = "configured",
         native_project: bool = False,
+        task_database: dict | None = None,
     ) -> None:
         """Configure the admitted Codex implementation without preparing resources.
 
@@ -920,9 +921,18 @@ class _CodexCliExecutorBase:
                 other context overrides (agents, web search, memories, hooks,
                 plugins and the other listed features) stay off. Recorded as
                 native_project in the trace and effective_configuration.
+            task_database: Optional native_project resource, None by default
+                (no section, no change). The descriptor {command, database,
+                schema, skill} built from the root's task_database binding:
+                compose_invocation_prompt adds its separate Runtime Task
+                Database section between the locations and the unchanged
+                envelope, and effective_configuration.task_database records it.
+                It names no host, user, credential or password; the command
+                runs through the host-mode Shell like any other command.
         Raises:
             ValueError: Invalid artifact host, MCP connection or directory locator,
-                or a non-bool native_project.
+                a non-bool native_project, or task_database without
+                native_project or with an invalid shape.
             NativeProjectUnsupportedError: native_project without host mode or
                 on the tool-free adapter.
             OSError: A locator cannot be resolved by the host filesystem.
@@ -964,6 +974,9 @@ class _CodexCliExecutorBase:
             raise NativeProjectUnsupportedError(
                 "Codex native project execution needs the workspace adapter and codex_execution_mode=\"host\"")
         self._native_project = native_project
+        if task_database is not None and not native_project:
+            raise ValueError("task_database is given only to a native_project call")
+        self._task_database = None if task_database is None else validate_task_database_descriptor(task_database)
         self._descriptor = provider_adapter_descriptor(
             adapter_id=self.executor_adapter_id,
             adapter_revision=self.executor_adapter_revision,
@@ -1297,7 +1310,7 @@ class _CodexCliExecutorBase:
                 locations = invocation_locations(
                     working_directory=cwd, writable_directories=write_folders, materials_directory=materials,
                     read_only_dependencies=self._dependencies, runtime_python=python)
-                prompt = compose_invocation_prompt(locations, prepared.prompt)
+                prompt = compose_invocation_prompt(locations, prepared.prompt, task_database=self._task_database)
             else:
                 locations = None
             trace.update(argv=redact_codex_argv(list(argv)), cwd=str(cwd),
@@ -1331,6 +1344,9 @@ class _CodexCliExecutorBase:
                 trace["effective_configuration"].update(
                     native_project=True, context_enabled=["agents_md", "skills"],
                     context_suppressed=["agents", "web_search", *("feature:" + name for name in _FEATURES_OFF)])
+                if self._task_database is not None:
+                    trace["effective_configuration"]["task_database"] = validate_task_database_descriptor(
+                        self._task_database)
             launch_guard = None
             if request.self_test_binding_ref is not None:
                 launch_guard = lambda launch: host.guard_self_test_launch(

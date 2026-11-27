@@ -290,7 +290,15 @@ def run_local_workflow_test(
             --no-session-persistence, Codex --ephemeral). Recorded as native_project with
             context_enabled/context_suppressed in each Attempt's
             effective_configuration; what was discovered and used is in the
-            raw Provider events.
+            raw Provider events. When root/.runtime/config.json has
+            task_database, the call's stdin also carries a separate "Runtime
+            Task Database" section (task_database_descriptor: the exact
+            agent-runtime-task-db argv prefix with the current Python and this
+            root, the database and schema names and the packaged
+            agent-runtime-task-data Skill path; never host, user, credential
+            or password), recorded as effective_configuration.task_database.
+            Without that binding, and for every call without native_project,
+            nothing is added.
     Returns:
         JSON-compatible execution facts and output. execution_parameter_sources
         gives each parameter's source layer (call, workflow_file,
@@ -491,12 +499,17 @@ def run_local_workflow_test(
         connections = config["mcp_servers"].get(selected_profile.transport_kind, {})
         resources = dict(mcp_servers=connections, project_directory=project_directory,
                          command_permits=tuple(command_permits))
+        # Only a native project call is told about the task database; other routes stay unchanged.
+        native_resources = {}
+        if native_project and config.get("task_database") is not None:
+            from .conformance_task_database_access import task_database_descriptor
+            native_resources["task_database"] = task_database_descriptor(root)
         if selected_profile.transport_kind == "claude_cli":
             observation = {} if progress_observer is None else {"progress_observer": progress_observer}
             adapter = ClaudeAdapter(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, cli_path=executable, read_only_dependencies=dependencies,
                 adapter_binding=(selected_profile.executor_adapter_id, selected_profile.executor_adapter_revision),
-                native_project=native_project, **observation, **resources)
+                native_project=native_project, **observation, **resources, **native_resources)
         elif selected_profile.transport_kind == "antigravity_cli":
             from ..invocation.invocation_antigravity_cli_execution import AntigravityCliAdapter
             adapter = AntigravityCliAdapter(release_registry=saved.registry, artifact_host=artifacts,
@@ -506,7 +519,8 @@ def run_local_workflow_test(
                 CodexCliAgentWorkspaceModuleExecutor.executor_adapter_revision):
             adapter = CodexCliAgentWorkspaceModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, codex_bin=str(executable), read_only_dependencies=dependencies,
-                codex_execution_mode=codex_execution_mode, native_project=native_project, **resources)
+                codex_execution_mode=codex_execution_mode, native_project=native_project, **resources,
+                **native_resources)
         else:
             adapter = CodexCliModuleExecutor(release_registry=saved.registry, artifact_host=artifacts,
                 workspace_root=workspace, codex_bin=str(executable), **resources)

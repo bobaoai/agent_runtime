@@ -137,6 +137,7 @@ def test_distribution_metadata_packages_only_the_runtime_namespace() -> None:
         "agent-runtime-live-inspect": "agent_runtime.inspection.inspection_http_serving:main",
         "agent-runtime-setup": "agent_runtime.testing.conformance_host_setup:main",
         "agent-runtime-archive": "agent_runtime.testing.conformance_test_run_archiving:main",
+        "agent-runtime-task-db": "agent_runtime.testing.conformance_task_database_access:main",
     }
     assert configuration["tool"]["setuptools"]["packages"] == [
         "agent_runtime",
@@ -225,12 +226,13 @@ def test_clean_wheel_cli_entry_points_do_not_import_claude_sdk(tmp_path: Path) -
         from agent_runtime.testing.conformance_local_test_run import main as evaluation_main
         from agent_runtime.testing.conformance_host_setup import main as setup_main
         from agent_runtime.testing.conformance_test_run_archiving import main as archive_main
+        from agent_runtime.testing.conformance_task_database_access import main as task_database_main
         from agent_runtime.invocation.invocation_result_assembly import completed_adapter_result
         from agent_runtime.contracts.invocation_adapter_definition import OutputSubmission
 
         assert importlib.util.find_spec(
             'agent_runtime.invocation.invocation_claude_module_invocation') is None
-        for entry in (registry_main, evaluation_main, setup_main, archive_main):
+        for entry in (registry_main, evaluation_main, setup_main, archive_main, task_database_main):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 try:
                     entry(['--help'])
@@ -315,7 +317,8 @@ def test_clean_wheel_import_uses_public_namespace_without_domain_packages(
         for member in members
     )
     assert "agent_runtime/README.md" in members
-    for name in ("agent-runtime-registration", "agent-runtime-test-run", "agent-runtime-usage"):
+    for name in ("agent-runtime-registration", "agent-runtime-test-run", "agent-runtime-usage",
+                 "agent-runtime-task-data"):
         resource = f"agent_runtime/skills/{name}/SKILL.md"
         assert resource in members
         with zipfile.ZipFile(wheel_path) as wheel:

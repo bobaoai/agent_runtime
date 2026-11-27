@@ -14,6 +14,7 @@ OLD = "agent-runtime-evaluation"
 NEW = "agent-runtime-test-run"
 REGISTRATION = "agent-runtime-registration"
 USAGE = "agent-runtime-usage"  # Added in 0.2.0.dev12; a dev7 root receives it with the migration.
+TASK_DATA = "agent-runtime-task-data"  # Added in 0.2.0.dev23; received the same way.
 HOSTS = (".agents", ".claude")
 
 
@@ -51,9 +52,10 @@ def _assert_migrated(root):
         assert (root / host / "skills" / NEW / "SKILL.md").read_bytes() == _packaged(NEW)
         assert (root / host / "skills" / REGISTRATION / "SKILL.md").read_bytes() == _packaged(REGISTRATION)
         assert (root / host / "skills" / USAGE / "SKILL.md").read_bytes() == _packaged(USAGE)
+        assert (root / host / "skills" / TASK_DATA / "SKILL.md").read_bytes() == _packaged(TASK_DATA)
         assert not (root / host / "skills" / OLD).exists()
     state = json.loads((root / ".runtime/setup.json").read_text())
-    assert state["skill_sha256"] == {name: _digest(_packaged(name)) for name in (NEW, REGISTRATION, USAGE)}
+    assert state["skill_sha256"] == {name: _digest(_packaged(name)) for name in (NEW, REGISTRATION, USAGE, TASK_DATA)}
 
 
 @pytest.mark.deterministic
@@ -127,7 +129,7 @@ def test_new_skills_are_written_before_retired_files_are_removed_and_metadata_is
 
 
 @pytest.mark.deterministic
-@pytest.mark.parametrize("fail_at", range(9))
+@pytest.mark.parametrize("fail_at", range(11))  # Each of the 8 Skill writes, 2 removals and the metadata.
 def test_an_interrupted_migration_converges_when_setup_is_repeated(tmp_path, monkeypatch, fail_at):
     root = _dev7_root(tmp_path)
     with monkeypatch.context() as patch:

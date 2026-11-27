@@ -63,6 +63,9 @@ API_SOURCES = {
         "save_test_run_archive", "read_test_run_archive", "cleanup_test_run_archive", "run_archive_ddl",
         "PostgresTestRunArchiveStore",
     ),
+    "src/agent_runtime/testing/conformance_task_database_access.py": (
+        "run_task_database_sql", "task_database_descriptor",
+    ),
     "src/agent_runtime/foundation/foundation_environment_setup.py": ("setup_runtime", "load_runtime_config"),
     "src/agent_runtime/testing/conformance_host_setup.py": (),
     "src/agent_runtime/inspection/inspection_execution_logging.py": ("read_execution_log", "parse_cli_log"),
@@ -159,6 +162,8 @@ def _section(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef,
         "prepare_pattern_example": "agent_runtime.testing.conformance_pattern_examples",
         "run_pattern_example": "agent_runtime.testing.conformance_pattern_examples",
         "check_pattern_example": "agent_runtime.testing.conformance_pattern_examples",
+        "run_task_database_sql": "agent_runtime.testing.conformance_task_database_access",
+        "task_database_descriptor": "agent_runtime.testing.conformance_task_database_access",
     }.get(name, "agent_runtime")
     lines = [f'## {name}', "", f"Public import: `from {module} import {name}`", ""]
     if isinstance(node, ast.ClassDef):
@@ -280,6 +285,7 @@ def render_api_reference(project_root: Path = PROJECT_ROOT) -> bytes:
     symbols = [name for names in API_SOURCES.values() for name in names]
     lines.extend(f"- [{name}](#{name.lower()})" for name in symbols)
     lines.extend(["- [CLI commands](#cli-commands)", "- [Setup CLI](#setup-cli)", "- [Test Run CLI](#test-run-cli)",
+                  "- [Task database CLI](#task-database-cli)",
                   "- [Error constants](#error-constants)", ""])
     constants: dict[str, str] = {}
     for source, selected in API_SOURCES.items():
@@ -297,6 +303,8 @@ def render_api_reference(project_root: Path = PROJECT_ROOT) -> bytes:
             lines.extend(_cli_sections(tree, standalone="agent-runtime-test-run", inherited_tree=inherited))
         elif source.endswith("conformance_host_setup.py"):
             lines.extend(_cli_sections(tree, standalone="agent-runtime-setup", heading="Setup CLI"))
+        elif source.endswith("conformance_task_database_access.py"):
+            lines.extend(_cli_sections(tree, standalone="agent-runtime-task-db", heading="Task database CLI"))
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 for target in node.targets:

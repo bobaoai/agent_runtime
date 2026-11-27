@@ -12,7 +12,7 @@ import stat
 import tempfile
 
 
-_SKILLS = ("agent-runtime-registration", "agent-runtime-test-run", "agent-runtime-usage")
+_SKILLS = ("agent-runtime-registration", "agent-runtime-test-run", "agent-runtime-usage", "agent-runtime-task-data")
 _HOSTS = (".agents", ".claude")
 _FORMAT = "agent_runtime_setup_v1"
 # Exact predecessor operator content accepted for the initial source migration.
@@ -136,6 +136,24 @@ _RUN_ARCHIVE_FIELDS = frozenset({"host", "port", "database", "user", "schema", "
 _CREDENTIAL_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 
 
+def _postgres_binding(entry, label: str) -> dict:
+    """Check one central PostgreSQL binding (the run_archive fields); errors name ``label``."""
+    if type(entry) is not dict or set(entry) != _RUN_ARCHIVE_FIELDS:
+        raise ValueError(f"{label} needs exactly host, port, database, user, schema and password_credential")
+    for name in ("host", "database", "user"):
+        value = entry[name]
+        if type(value) is not str or not value.strip() or "\x00" in value or len(value.encode("utf-8")) > 255:
+            raise ValueError(f"{label} {name} must be a non-empty string")
+    port = entry["port"]
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError(f"{label} port must be an integer from 1 to 65535")
+    if type(entry["schema"]) is not str or not _RELEASE_STORE_SCHEMA.fullmatch(entry["schema"]):
+        raise ValueError(f"{label} schema must be a lowercase PostgreSQL identifier")
+    if type(entry["password_credential"]) is not str or not _CREDENTIAL_NAME.fullmatch(entry["password_credential"]):
+        raise ValueError(f"{label} password_credential must be a central credential name")
+    return dict(entry)
+
+
 def validate_run_archive_binding(entry) -> dict | None:
     """Validate the host's one central Runtime run-archive binding, or None when absent.
 
@@ -149,20 +167,21 @@ def validate_run_archive_binding(entry) -> dict | None:
     """
     if entry is None:
         return None
-    if type(entry) is not dict or set(entry) != _RUN_ARCHIVE_FIELDS:
-        raise ValueError("run_archive needs exactly host, port, database, user, schema and password_credential")
-    for name in ("host", "database", "user"):
-        value = entry[name]
-        if type(value) is not str or not value.strip() or "\x00" in value or len(value.encode("utf-8")) > 255:
-            raise ValueError(f"run_archive {name} must be a non-empty string")
-    port = entry["port"]
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("run_archive port must be an integer from 1 to 65535")
-    if type(entry["schema"]) is not str or not _RELEASE_STORE_SCHEMA.fullmatch(entry["schema"]):
-        raise ValueError("run_archive schema must be a lowercase PostgreSQL identifier")
-    if type(entry["password_credential"]) is not str or not _CREDENTIAL_NAME.fullmatch(entry["password_credential"]):
-        raise ValueError("run_archive password_credential must be a central credential name")
-    return dict(entry)
+    return _postgres_binding(entry, "run_archive")
+
+
+def validate_task_database_binding(entry) -> dict:
+    """Validate the host's optional task database binding for native project Agents.
+
+    ``entry`` has exactly the run_archive fields: the existing PostgreSQL
+    server, database and ordinary application role, the schema the host
+    assigned to task data, and the name of the central credential that holds
+    the role's password (never the password). It is separate from run_archive
+    (Runtime run records) and release_stores (registered definitions) and never
+    falls back to either. The host owns the schema and the role's privileges;
+    Runtime creates no schema, role or grant. Returns a private copy.
+    """
+    return _postgres_binding(entry, "task_database")
 
 
 def load_runtime_config(root: Path) -> dict[str, object]:
@@ -184,14 +203,19 @@ def load_runtime_config(root: Path) -> dict[str, object]:
             schema (see validate_release_store_entries), so an operator selects
             a store by name instead of assembling its locator. run_archive is
             the one central database binding where agent-runtime-archive saves
-            finished Test Runs (see validate_run_archive_binding). Relative
+            finished Test Runs (see validate_run_archive_binding). task_database
+            is the optional, separate PostgreSQL database and schema that a
+            native_project Agent uses for task data through agent-runtime-task-db
+            (see validate_task_database_binding). Relative
             locators are resolved against root. Tilde is not expanded.
     Returns:
         A new dictionary with provider_cli_paths (a mapping to Path values),
         read_only_dependencies (a tuple of Path values), attempt_workspace_root
         (a Path), mcp_servers (transport to validated entries),
         release_stores (name to validated locator) and run_archive (the
-        validated binding, or None when not configured). A missing
+        validated binding, or None when not configured). task_database (the
+        validated binding) is present only when it is configured, so read it
+        with .get("task_database"). A missing
         config file supplies these defaults. Locators are normalized here; the execution
         consumer checks the existence and type of resources it actually selects.
         Unused provider/dependency defaults never open resources or add tools.
@@ -230,10 +254,10 @@ def _parse_runtime_config(root: Path, body: bytes | None) -> dict[str, object]:
 
     document = json.loads(body, object_pairs_hook=unique_object)
     allowed = {"provider_cli_paths", "read_only_dependencies", "attempt_workspace_root", "mcp_servers",
-               "release_stores", "run_archive"}
+               "release_stores", "run_archive", "task_database"}
     if type(document) is not dict or set(document) - allowed:
         raise ValueError("Runtime config accepts only provider_cli_paths, read_only_dependencies, "
-                         "attempt_workspace_root, mcp_servers, release_stores and run_archive")
+                         "attempt_workspace_root, mcp_servers, release_stores, run_archive and task_database")
     mcp_servers = document.get("mcp_servers", {})
     if type(mcp_servers) is not dict or set(mcp_servers) - {"claude_cli", "codex_cli"}:
         raise ValueError("mcp_servers must map claude_cli/codex_cli to connection entries")
@@ -251,13 +275,16 @@ def _parse_runtime_config(root: Path, body: bytes | None) -> dict[str, object]:
         return Path(os.path.abspath(path if path.is_absolute() else root / path))
 
     workspaces = document.get("attempt_workspace_root")
-    return {"provider_cli_paths": {key: locator(value) for key, value in providers.items()},
-            "read_only_dependencies": tuple(locator(value) for value in dependencies),
-            "attempt_workspace_root": default_workspaces if workspaces is None else locator(workspaces),
-            "mcp_servers": {transport: validate_mcp_connection_entries(entries)
-                            for transport, entries in mcp_servers.items()},
-            "release_stores": validate_release_store_entries(document.get("release_stores", {})),
-            "run_archive": validate_run_archive_binding(document.get("run_archive"))}
+    result = {"provider_cli_paths": {key: locator(value) for key, value in providers.items()},
+              "read_only_dependencies": tuple(locator(value) for value in dependencies),
+              "attempt_workspace_root": default_workspaces if workspaces is None else locator(workspaces),
+              "mcp_servers": {transport: validate_mcp_connection_entries(entries)
+                              for transport, entries in mcp_servers.items()},
+              "release_stores": validate_release_store_entries(document.get("release_stores", {})),
+              "run_archive": validate_run_archive_binding(document.get("run_archive"))}
+    if "task_database" in document:  # Present only when configured; no-binding results keep their keys.
+        result["task_database"] = validate_task_database_binding(document["task_database"])
+    return result
 
 
 def _remove(path: Path) -> None:
@@ -280,10 +307,11 @@ def setup_runtime(root: Path) -> tuple[Path, ...]:
         root: Explicit host directory, interpreted as a pathlib path. Tilde is
             not expanded here; a shell may expand it before calling a CLI.
             Creates .runtime when missing and places
-            the three bundled operator Skills (agent-runtime-registration,
-            agent-runtime-test-run and agent-runtime-usage) in .agents/skills
+            the four bundled Skills (the operator Skills agent-runtime-registration,
+            agent-runtime-test-run and agent-runtime-usage, and
+            agent-runtime-task-data for a configured task_database) in .agents/skills
             and .claude/skills. A root prepared by an earlier version receives
-            the new Skill on its next setup; the others are upgraded only when
+            a new Skill on its next setup; the others are upgraded only when
             they still hold the content recorded in .runtime/setup.json.
             A retired agent-runtime-evaluation Skill with exactly its packaged
             content or its previously recorded hash is removed after the
@@ -301,7 +329,7 @@ def setup_runtime(root: Path) -> tuple[Path, ...]:
             writes may have completed; repeat setup with the same installed
             package to finish preparation, not the model operation blindly.
     Effects:
-        Reads only three packaged Skill files, six fixed host Skill files, two
+        Reads only four packaged Skill files, eight fixed host Skill files, two
         retired host Skill files and
         .runtime/setup.json. The latter records its format and last installed
         Skill SHA-256 values, covering raw UTF-8 file bytes, not Module identity.

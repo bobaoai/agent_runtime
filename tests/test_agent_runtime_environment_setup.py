@@ -159,10 +159,31 @@ def test_root_prepared_with_two_operator_skills_gains_the_usage_skill_once(tmp_p
     monkeypatch.setattr(setup, "files", lambda _: package)
     before = _snapshot(root)
     written = setup_runtime(root)
-    assert set(written) == {root / host / "skills" / "agent-runtime-usage" / "SKILL.md" for host in setup._HOSTS} | {
+    # Every Skill added since then (agent-runtime-usage, and agent-runtime-task-data from 0.2.0.dev23).
+    assert set(written) == {root / host / "skills" / name / "SKILL.md" for host in setup._HOSTS
+                            for name in ("agent-runtime-usage", "agent-runtime-task-data")} | {
         root / ".runtime/setup.json"}
     assert all(_snapshot(root)[path] == value for path, value in before.items() if path.name != "setup.json")
     assert set(json.loads((root / ".runtime/setup.json").read_text())["skill_sha256"]) == set(setup._SKILLS)
+    assert setup_runtime(root) == ()
+
+
+@pytest.mark.deterministic
+def test_root_prepared_with_three_skills_gains_the_task_data_skill_once(tmp_path, monkeypatch):
+    """A 0.2.0.dev22 root (three Skills recorded) receives agent-runtime-task-data; the others stay as they are."""
+    root = tmp_path / "host"
+    earlier = ("agent-runtime-registration", "agent-runtime-test-run", "agent-runtime-usage")
+    monkeypatch.setattr(setup, "_SKILLS", earlier)
+    setup_runtime(root)
+    monkeypatch.undo()
+    before = _snapshot(root)
+    written = setup_runtime(root)
+    assert set(written) == {root / host / "skills" / "agent-runtime-task-data" / "SKILL.md"
+                            for host in setup._HOSTS} | {root / ".runtime/setup.json"}
+    assert all(_snapshot(root)[path] == value for path, value in before.items() if path.name != "setup.json")
+    packaged = (Path(setup.__file__).parents[1] / "skills/agent-runtime-task-data/SKILL.md").read_bytes()
+    assert all((root / host / "skills/agent-runtime-task-data/SKILL.md").read_bytes() == packaged
+               for host in setup._HOSTS)
     assert setup_runtime(root) == ()
 
 

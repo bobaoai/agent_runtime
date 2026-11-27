@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-runtime-core"
-version = "0.2.0.dev22"
+version = "0.2.0.dev23"
 description = "A stable execution environment for versioned AI agent capabilities on Windows, with reusable contracts, configuration, and run records"
 readme = "README.md"
 license = "MIT"
@@ -41,6 +41,7 @@ agent-runtime-inspect = "agent_runtime.inspection.inspection_snapshot_exporting:
 agent-runtime-live-inspect = "agent_runtime.inspection.inspection_http_serving:main"
 agent-runtime-setup = "agent_runtime.testing.conformance_host_setup:main"
 agent-runtime-archive = "agent_runtime.testing.conformance_test_run_archiving:main"
+agent-runtime-task-db = "agent_runtime.testing.conformance_task_database_access:main"
 
 [tool.setuptools]
 packages = [
@@ -62,7 +63,7 @@ packages = [
 "agent_runtime" = "src/agent_runtime"
 
 [tool.setuptools.package-data]
-"agent_runtime" = ["README.md", "design_contract/*.md", "design_contract/*.json", "docs/*.md", "skills/agent-runtime-registration/SKILL.md", "skills/agent-runtime-test-run/SKILL.md", "skills/agent-runtime-usage/SKILL.md"]
+"agent_runtime" = ["README.md", "design_contract/*.md", "design_contract/*.json", "docs/*.md", "skills/agent-runtime-registration/SKILL.md", "skills/agent-runtime-test-run/SKILL.md", "skills/agent-runtime-usage/SKILL.md", "skills/agent-runtime-task-data/SKILL.md"]
 "agent_runtime.inspection" = ["*.json"]
 
 [tool.pytest.ini_options]
