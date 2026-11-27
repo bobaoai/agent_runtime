@@ -328,7 +328,8 @@ def _entries(handle):
     return entries
 
 
-def _remove_contents(handle, depth, ignore_read_only=False):
+def _remove_contents(handle, depth, ignore_read_only=False, dispose=True):
+    """Dispose every entry below a held directory; ``dispose=False`` only opens and verifies them."""
     if depth > _MAX_DEPTH:
         raise OSError("Runtime private state is nested too deeply; cleanup retained it")
     for name, attributes in _entries(handle):
@@ -339,9 +340,10 @@ def _remove_contents(handle, depth, ignore_read_only=False):
         try:
             verify_entry(child, directory=directory)
             if directory:
-                _remove_contents(child, depth + 1, ignore_read_only)
+                _remove_contents(child, depth + 1, ignore_read_only, dispose)
                 verify_entry(child, directory=True)
-            dispose_entry(child, ignore_read_only=ignore_read_only)
+            if dispose:
+                dispose_entry(child, ignore_read_only=ignore_read_only)
         finally:
             _check(_close(child))
 
@@ -353,8 +355,12 @@ def remove_held_directory(handle, identity, *, clear_read_only: bool = False) ->
     leave the remaining state in place. Read-only entries are refused as well,
     unless ``clear_read_only`` (Attempt-folder maintenance) lets disposal ignore
     the read-only attribute of entries already verified as single-link and
-    ordinary; no attribute of anything outside the held tree changes.
+    ordinary; no attribute of anything outside the held tree changes. The whole
+    tree is opened and verified once before anything is disposed, so an entry
+    refused then (a link, another hard link, a file another process holds, too
+    deep a tree) leaves every entry, including an Attempt's marker, in place.
     """
+    _remove_contents(handle, 0, clear_read_only, False)
     _remove_contents(handle, 0, clear_read_only)
     verify_entry(handle, directory=True, identity=identity)
     dispose_entry(handle, ignore_read_only=clear_read_only)

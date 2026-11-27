@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import importlib
 import json
 import re
+import secrets
+from threading import Lock
 from typing import Any, Callable, Iterable, Mapping, Protocol
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
@@ -128,6 +131,31 @@ class LiveWorkflowInspectorApplication:
         self._request_context_resolver = request_context_resolver
         self._frame_ancestors = _validate_frame_ancestors(frame_ancestors)
         self._observation_clock = observation_clock
+        self._held_cursors: OrderedDict[str, RuntimeExecutionPageCursor] = OrderedDict()
+        self._held_cursors_lock = Lock()
+
+    def _hold_cursor(self, cursor: RuntimeExecutionPageCursor) -> str:
+        """Keep a scan position on the server and return an unguessable token for it.
+
+        Used when a scan stopped on a row the caller may not read, so the cursor
+        reveals neither that row's id nor its time. Tokens are process-local and
+        the oldest are dropped beyond a bound; an unknown token is an invalid cursor.
+        """
+        token = _HELD_CURSOR_PREFIX + secrets.token_urlsafe(24)
+        with self._held_cursors_lock:
+            self._held_cursors[token] = cursor
+            while len(self._held_cursors) > _HELD_CURSOR_LIMIT:
+                self._held_cursors.popitem(last=False)
+        return token
+
+    def _resolve_cursor(self, value: str | None) -> RuntimeExecutionPageCursor | None:
+        if type(value) is str and value.startswith(_HELD_CURSOR_PREFIX):
+            with self._held_cursors_lock:
+                cursor = self._held_cursors.get(value)
+            if cursor is None:
+                raise ValueError("invalid execution cursor")
+            return cursor
+        return _decode_execution_cursor(value)
 
     def __call__(
         self,
@@ -217,7 +245,7 @@ class LiveWorkflowInspectorApplication:
             return self._json(start_response, "400 Bad Request", {"error": "invalid_limit"}, method)
         limit = min(max(requested_limit, 1), 1000)
         try:
-            scan_before = _decode_execution_cursor(query.get("cursor", [None])[0])
+            scan_before = self._resolve_cursor(query.get("cursor", [None])[0])
         except ValueError:
             return self._json(
                 start_response,
@@ -228,6 +256,7 @@ class LiveWorkflowInspectorApplication:
         authorized: list[RuntimeExecutionDescriptor] = []
         examined = 0
         exhausted = False
+        last_readable = False
         while len(authorized) < limit and examined < 5000:
             scan_limit = min(1000, 5000 - examined)
             rows = self._repository.list_executions(
@@ -243,7 +272,8 @@ class LiveWorkflowInspectorApplication:
                     recorded_at_utc=row.recorded_at_utc,
                     workflow_execution_id=row.workflow_execution_id,
                 )
-                if self._can_read_execution(request_context, row):
+                last_readable = self._can_read_execution(request_context, row)
+                if last_readable:
                     authorized.append(row)
                     if len(authorized) == limit:
                         break
@@ -252,10 +282,14 @@ class LiveWorkflowInspectorApplication:
             if len(rows) < scan_limit:
                 exhausted = True
                 break
+        # A position on a row the caller may not read stays on the server; only a readable
+        # row's own position is encoded into the cursor.
         next_cursor = (
             None
             if exhausted
             else _encode_execution_cursor(scan_before)
+            if last_readable
+            else self._hold_cursor(scan_before)
         )
         return self._json(
             start_response,
@@ -473,6 +507,10 @@ def _receipt_dict(receipt: CommitReceipt) -> dict[str, Any]:
         "committed_outcome_refs": list(receipt.committed_outcome_refs),
         "replayed": receipt.replayed,
     }
+
+
+_HELD_CURSOR_PREFIX = "held."  # Not in the base64url alphabet of an encoded cursor.
+_HELD_CURSOR_LIMIT = 4096
 
 
 def _encode_execution_cursor(cursor: RuntimeExecutionPageCursor | None) -> str:

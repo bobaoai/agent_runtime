@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 
+from ..foundation.foundation_json_encoding import write_stdout_line
 from .inspection_snapshot_rendering import render_workflow_review_html
 
 
@@ -45,14 +46,14 @@ def main(argv=None) -> int:
             print(json.dumps({"error_type": type(exc).__name__, "detail": str(exc)}, ensure_ascii=False),
                   file=sys.stderr)
             return 1
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        write_stdout_line(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.bundle is None or args.output is None:
         parser.error("give a bundle with --output, or --test-run-record")
     bundle = json.loads(args.bundle.read_text(encoding="utf-8"))
     html = render_workflow_review_html(bundle)
     args.output.write_text(html, encoding="utf-8")
-    print(args.output)
+    write_stdout_line(str(args.output))
     return 0
 
 

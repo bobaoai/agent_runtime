@@ -30,6 +30,7 @@ from typing import Any, Callable
 import uuid
 
 from ..foundation.foundation_environment_setup import load_runtime_config
+from ..foundation.foundation_json_encoding import write_stdout_line
 from .conformance_test_run_archiving import RunArchiveCredentialError, _psycopg, _read_password_credential
 
 
@@ -264,7 +265,8 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(json.dumps(_error(exc), ensure_ascii=False), file=sys.stderr)
         return 1
-    print(json.dumps(document, ensure_ascii=False, allow_nan=False))
+    # The transaction is committed: the result is written as UTF-8 bytes so it cannot fail on the code page.
+    write_stdout_line(json.dumps(document, ensure_ascii=False, allow_nan=False))
     return 0
 
 

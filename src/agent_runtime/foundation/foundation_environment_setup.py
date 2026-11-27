@@ -37,11 +37,19 @@ def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _is_junction(path: Path) -> bool:
+    """True for a Windows junction, which ``Path.is_symlink()`` does not report."""
+    try:
+        return getattr(path.lstat(), "st_reparse_tag", 0) == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
 def _target(root: Path, *parts: str) -> Path:
     path = root
     for part in parts:
         path = path / part
-        if path.is_symlink():
+        if path.is_symlink() or _is_junction(path):
             raise ValueError(f"Runtime setup target is a symlink: {path}")
     return path
 

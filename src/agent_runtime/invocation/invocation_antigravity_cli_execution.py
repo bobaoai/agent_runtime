@@ -56,7 +56,7 @@ from .invocation_result_assembly import (
 )
 from .invocation_tool_definition import ModuleArtifactHost, runtime_package_version
 from .invocation_workspace_preparation import (
-    AttemptWorkspaceConflictError, lease_attempt_workspace, prepare_attempt_workspace,
+    AttemptWorkspaceConflictError, _is_link, lease_attempt_workspace, prepare_attempt_workspace,
 )
 
 
@@ -505,7 +505,7 @@ class AntigravityCliAdapter:
                 agent_folder = cwd / ".agents" / "agents"
                 directories = [work] if tool_free else [work, materials, cwd, cwd / ".tmp"]
                 for directory in [*directories, cwd / ".agents", agent_folder]:
-                    if directory.is_symlink():
+                    if _is_link(directory):
                         policy_refusal = "Antigravity workspace directory is a symlink"
                         raise AttemptWorkspaceConflictError(policy_refusal)
                     HOST_PLATFORM.create_task_directory(directory)
@@ -529,6 +529,8 @@ class AntigravityCliAdapter:
                 stage = "invocation_files"
                 agent_path = agent_folder / f"{AGENT_NAME}.md"
                 agent_text = render_agent_definition(profile.execution_mode)
+                # A repeated invocation of this Attempt replaces its own definition; the create stays exclusive.
+                agent_path.unlink(missing_ok=True)
                 with open(agent_path, "x", encoding="utf-8", newline="\n") as stream:
                     stream.write(agent_text)
                 settings = session_settings(profile.execution_mode, working_directory=cwd, materials=materials,

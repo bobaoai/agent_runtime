@@ -459,9 +459,10 @@ def materialize_local_resources(body: bytes, *, materials_root: Path) -> None:
     raises LocalResourceError; native write errors remain OSError and may leave
     a partial owned tree. No source/dependency files are modified or commands run.
     """
+    from .invocation_workspace_preparation import _is_link
     document = parse_local_resources(body)
     source = Path(materials_root) / "source"
-    if source.is_symlink():
+    if _is_link(source):
         raise LocalResourceError("material source copy path is a link")
     if source.exists():
         if any(source.iterdir()):
@@ -485,7 +486,7 @@ def stage_attempt_materials(*, request, host, profile, materials: Path, dependen
     or None when the request carries no local resources.
     """
     from ..contracts.invocation_adapter_definition import SelfTestResourceUnavailableError
-    from .invocation_workspace_preparation import AttemptWorkspaceConflictError
+    from .invocation_workspace_preparation import AttemptWorkspaceConflictError, _is_link
     material_hashes, resources_body = {}, None
     names = [item.logical_name for item in request.authorized_inputs]
     if len(names) != len(set(names)):
@@ -494,7 +495,7 @@ def stage_attempt_materials(*, request, host, profile, materials: Path, dependen
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}", item.logical_name):
             raise ValueError("logical_name is not a safe material filename")
         target = materials / item.logical_name
-        if target.is_symlink():
+        if _is_link(target):
             raise AttemptWorkspaceConflictError("material file is a symlink")
         set_stage("authorized_input_read")
         body = host.read_authorized_input(item.local_handle)

@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 import uuid
 
+from ..foundation.foundation_json_encoding import write_stdout_line
 from ..invocation.invocation_host_platform_selection import HOST_PLATFORM
 
 from ..execution.execution_local_invocation import (
@@ -679,9 +680,9 @@ def _execute_registered(args):
     Setup runs inside run_local_workflow_test: ready setup makes no writes, and
     registered definitions and persistent execution stores are unchanged.
     """
-    document = None
+    document, text = None, None
     try:
-        payload = json.loads(args.input.read_text(encoding="utf-8"))
+        payload = json.loads(args.input.read_text(encoding="utf-8-sig"))
         record = run_local_workflow_test(args.root, args.workflow, input_payload=payload,
             selection=args.selection, expected_module_id=args.expected_module_id, version=args.version,
             release_database_url_env=args.release_database_url_env, release_schema=args.release_schema,
@@ -691,8 +692,8 @@ def _execute_registered(args):
             project_directory=None if args.project_directory is None else args.project_directory.resolve(),
             command_permits=tuple(args.command_permits), codex_execution_mode=args.codex_execution_mode,
             native_project=args.native_project, **_cli_materials(args))
+        text = json.dumps(record, ensure_ascii=False, allow_nan=False)
         document = record
-        print(json.dumps(record, ensure_ascii=False, allow_nan=False))
         status = 0 if record["status"] == "completed" else 130 if record["status"] == "cancelled" else 1
     except KeyboardInterrupt:
         document = {"error_type": "KeyboardInterrupt", "detail": "Test Run interrupted"}
@@ -710,7 +711,10 @@ def _execute_registered(args):
             print(json.dumps({"error_type": type(exc).__name__, "error_code": None,
                               "detail": f"record was not saved to {args.record_out}: {exc}"},
                              ensure_ascii=False), file=sys.stderr)
-            return status or 1
+            status = status or 1
+    if text is not None:
+        # Printed after --record-out, as UTF-8 bytes: a stdout failure cannot replace the saved record.
+        write_stdout_line(text)
     return status
 
 
@@ -811,10 +815,10 @@ def main(argv=None):
     if args.example == "agent_evaluation_example" and args.scenario not in (None, "accepted"):
         parser.error("agent_evaluation_example does not use selector scenarios")
     try:
-        payload = None if args.input is None else json.loads(args.input.read_text(encoding="utf-8"))
+        payload = None if args.input is None else json.loads(args.input.read_text(encoding="utf-8-sig"))
         record = run_agent_example(args.root, args.example, scenario=args.scenario or "accepted", input_payload=payload,
             transport_kind=args.transport, model_id=args.model, reasoning_profile=args.effort, run_timeout_seconds=args.run_timeout_seconds, cli_path=args.cli_path)
-        print(json.dumps(record, ensure_ascii=False, allow_nan=False))
+        write_stdout_line(json.dumps(record, ensure_ascii=False, allow_nan=False))
         return 0 if record["status"] == "completed" else 130 if record["status"] == "cancelled" else 1
     except KeyboardInterrupt:
         print(json.dumps({"error_type": "KeyboardInterrupt", "detail": "Test Run interrupted"}), file=sys.stderr)

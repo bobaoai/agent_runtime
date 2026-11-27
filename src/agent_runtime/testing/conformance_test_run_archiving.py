@@ -37,6 +37,7 @@ import uuid
 
 from ..foundation.foundation_contract_validation import validate_id
 from ..foundation.foundation_environment_setup import load_runtime_config
+from ..foundation.foundation_json_encoding import write_stdout_line
 from ..inspection.inspection_test_run_reading import _IDENTITY, inspect_test_run_record
 from ..invocation.invocation_workspace_preparation import (
     _MARKER_NAME, _SEAL_NAME, AttemptWorkspaceRetentionFacts, _ordinary_directory, _read_record,
@@ -859,7 +860,7 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(json.dumps(_safe_error(exc), ensure_ascii=False), file=sys.stderr)
         return 1
-    print(json.dumps(document, ensure_ascii=False, allow_nan=False))
+    write_stdout_line(json.dumps(document, ensure_ascii=False, allow_nan=False))
     return status
 
 

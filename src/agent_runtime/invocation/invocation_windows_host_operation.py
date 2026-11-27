@@ -29,6 +29,8 @@ from .invocation_windows_directory_preparation import (
 WINDOWS_LEASE_LOCK_OFFSET = 1 << 30
 
 _STOP_SECONDS = 3.0
+# CreateProcess accepts a command line of 32,767 characters including its terminator.
+_COMMAND_LINE_LIMIT = 32766
 _SCRIPT_SUFFIXES = (".cmd", ".bat", ".ps1")
 # Launcher and script extensions are not started directly; any other suffix is part of a name.
 _REFUSED_SUFFIXES = frozenset((*_SCRIPT_SUFFIXES, ".com", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
@@ -184,6 +186,12 @@ class WindowsHostPlatform:
         started (see ``native_program``). No console window is created.
         """
         program = native_program(argv, cwd=cwd, environment=environment)
+        length = len(subprocess.list2cmdline(list(argv)))
+        if length > _COMMAND_LINE_LIMIT:
+            # CreateProcess would fail with WinError 206, which names a file instead of the cause.
+            raise OSError(errno.E2BIG, f"CLI command line is {length} characters; Windows starts at most "
+                          f"{_COMMAND_LINE_LIMIT}. Inline JSON arguments (settings, MCP configuration, output "
+                          "schema) count toward it: use a smaller output schema", argv[0])
         return subprocess.Popen(
             list(argv), executable=program, cwd=cwd, env=dict(environment),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

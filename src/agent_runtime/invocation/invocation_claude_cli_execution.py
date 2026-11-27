@@ -57,7 +57,8 @@ from .invocation_local_command_execution import (
     LocalCommandSession, LOCAL_COMMAND_CLI_TOOL_NAME, provider_private_locations,
 )
 from .invocation_workspace_preparation import (
-    AttemptWorkspaceConflictError, lease_attempt_workspace, prepare_attempt_workspace, validate_project_directory,
+    AttemptWorkspaceConflictError, _is_link, lease_attempt_workspace, prepare_attempt_workspace,
+    validate_project_directory,
 )
 
 
@@ -70,6 +71,8 @@ _PENDING_TOOL_LIMIT = 64
 _NATIVE_TOOL_CATEGORIES = {tool: category for category, tools in NATIVE_TOOLS.items() for tool in tools}
 _WRITABLE_WORKSPACES = ("own_draft_read_write", "explicit_project_read_write")
 _PERMIT = re.compile(r"^[^\r\n)]+$")
+# The user:password@ part of a URL inside an environment value, as recorded in the trace.
+_URL_USERINFO = re.compile(r"://[^/\s]*@")
 _PREFLIGHT_LIMIT_SECONDS = 30
 # Native project execution: Claude's own Skill tool, PowerShell beside Bash (Claude offers it where its
 # PowerShell tool exists), and, with declared MCP connections, Claude's server-resource and deferred
@@ -813,7 +816,7 @@ class ClaudeAdapter:
                 extension_call = bool(self._tool_factory is not None)
                 writable_draft = policy == "own_draft_read_write"
                 for directory in (work, materials, *((scratch,) if writable_draft else ())):
-                    if directory.is_symlink():
+                    if _is_link(directory):
                         policy_refusal = "CLI workspace directory is a symlink"
                         raise AttemptWorkspaceConflictError(policy_refusal)
                     HOST_PLATFORM.create_task_directory(directory)
@@ -894,8 +897,10 @@ class ClaudeAdapter:
                 # Python), TEMP/TMP (Windows native and .NET tools) and Claude's own variable.
                 environment.update(PATH=os.pathsep.join(dict.fromkeys([*python_bins, *bins, *host_path])),
                     TMPDIR=str(cli_temporary), TEMP=str(cli_temporary), TMP=str(cli_temporary),
-                    CLAUDE_CODE_TMPDIR=str(cli_temporary), PYTHONDONTWRITEBYTECODE="1",
-                    GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+                    CLAUDE_CODE_TMPDIR=str(cli_temporary), PYTHONDONTWRITEBYTECODE="1")
+                if not self._native_project:
+                    # A native project call keeps the host's git configuration (identity, safe.directory).
+                    environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
                 stage = "cli_preflight"
                 version = _run_cli_preflight([str(self._cli_path), "--version"], environment=environment,
                                              deadline=invocation_deadline(host, request)).strip()
@@ -913,7 +918,9 @@ class ClaudeAdapter:
                     working_directory=cwd, writable_directories=write_directories, materials_directory=materials,
                     read_only_dependencies=self._dependencies, runtime_python=python)
                 prompt = compose_invocation_prompt(locations, prepared.prompt, task_database=self._task_database)
-                recorded_environment = {key: ("<redacted>" if key in forwarded else value) for key, value in environment.items()}
+                # Recorded without URL credentials: a proxy variable may hold user:password@host.
+                recorded_environment = {key: ("<redacted>" if key in forwarded else _URL_USERINFO.sub("://<redacted>@", value))
+                                        for key, value in environment.items()}
                 allowed_index = argv.index("--allowedTools") + 1
                 allowed_rules = argv[allowed_index:argv.index("--settings")]
                 trace.update(argv=argv, environment=recorded_environment, cwd=str(cwd), cli_version=version, settings=settings,

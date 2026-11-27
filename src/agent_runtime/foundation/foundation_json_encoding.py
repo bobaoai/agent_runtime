@@ -3,7 +3,26 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from typing import Any, Mapping
+
+
+def write_stdout_line(text: str) -> None:
+    """Write one line of CLI output to stdout as UTF-8, whatever the host code page.
+
+    A piped or redirected Windows stdout otherwise encodes with the ANSI code
+    page and raises UnicodeEncodeError for text outside it, after the work the
+    line reports is already done. A stdout without a byte buffer (an in-memory
+    text stream) receives the text itself.
+    """
+    stream = sys.stdout
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        stream.write(text + "\n")
+        return
+    stream.flush()
+    buffer.write((text + "\n").encode("utf-8", errors="backslashreplace"))
+    buffer.flush()
 
 
 def decode_cli_event(line: str) -> dict:

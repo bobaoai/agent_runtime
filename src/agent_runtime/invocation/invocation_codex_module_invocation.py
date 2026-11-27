@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from typing import Callable
 
@@ -83,6 +84,7 @@ from .invocation_local_command_execution import (
 )
 from .invocation_workspace_preparation import (
     AttemptWorkspaceConflictError,
+    _is_link,
     lease_attempt_workspace,
     prepare_attempt_workspace,
     validate_project_directory,
@@ -607,8 +609,11 @@ def _command(*, profile, workspace, codex_bin, schema_path, mcp_servers: tuple[s
 def _developer_tool_bins(deadline=None) -> list[str]:
     """The Xcode developer tool bin from xcode-select, avoiding the xcrun shims in /usr/bin.
 
-    Returns nothing when unresolved; the other PATH entries still apply.
+    Returns nothing when unresolved; the other PATH entries still apply. macOS only:
+    elsewhere the rooted name would resolve against the current drive or root.
     """
+    if sys.platform != "darwin":
+        return []
     try:
         selected = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True,
                                   timeout=preflight_timeout(10, deadline, "xcode-select"), check=True).stdout.strip()
@@ -1241,7 +1246,7 @@ class _CodexCliExecutorBase:
                 else:
                     cwd, directories = work, (work, materials)
                 for directory in directories:
-                    if directory.is_symlink():
+                    if _is_link(directory):
                         policy_refusal = "Codex workspace directory is a symlink"
                         raise AttemptWorkspaceConflictError(policy_refusal)
                     HOST_PLATFORM.create_task_directory(directory)
@@ -1300,7 +1305,10 @@ class _CodexCliExecutorBase:
                     environment.update(
                         PATH=os.pathsep.join(dict.fromkeys([str(python.parent), *bins,
                             *_developer_tool_bins(invocation_deadline(host, request)), *host_path])),
-                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+                        PYTHONDONTWRITEBYTECODE="1")
+                    if not self._native_project:
+                        # A native project call keeps the host's git configuration (identity, safe.directory).
+                        environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
                 if temporary is not None:
                     # One per-call folder for POSIX/Python (TMPDIR) and Windows native tools (TEMP, TMP).
                     environment.update(TMPDIR=str(temporary), TEMP=str(temporary), TMP=str(temporary))

@@ -20,6 +20,7 @@ from ..contracts.registry_release_definition import (
     ModuleRelease, WorkflowRelease, is_prompt_component_member_ref,
 )
 from ..foundation.foundation_contract_validation import validate_snake_case_name
+from ..foundation.foundation_json_encoding import write_stdout_line
 from .registry_release_registration import (
     RuntimeReleaseBundle, RuntimeReleaseRegistrationResult, RuntimeReleaseRegistry,
 )
@@ -399,11 +400,11 @@ def _run_command(args) -> int:
             "execution_variants": [record.as_dict() for record in bundle.execution_variant_policies],
             "root": str(args.root.resolve()), "readback": "verified", "files": _saved_files(args.root, bundle),
         }
-        print(json.dumps(_with_selection(args.root, result, output, args.selection_out),
+        write_stdout_line(json.dumps(_with_selection(args.root, result, output, args.selection_out),
                          ensure_ascii=False, sort_keys=True))
     elif args.command == "register":
         from .registry_plugin_registration import RuntimeModulePlugin, register_runtime_module_plugin
-        bundle = RuntimeReleaseBundle.from_dict(json.loads(args.bundle.read_text(encoding="utf-8")))
+        bundle = RuntimeReleaseBundle.from_dict(json.loads(args.bundle.read_text(encoding="utf-8-sig")))
         plugin = RuntimeModulePlugin.from_bundle(bundle, plugin_id=args.plugin_id, plugin_version=args.plugin_version)
         if args.selection_out is not None and len(bundle.workflows) != 1:
             raise ValueError(f"--selection-out needs a bundle with exactly one Workflow; this one has "
@@ -422,7 +423,7 @@ def _run_command(args) -> int:
                   "plugin": {"plugin_id": plugin.plugin_id, "plugin_version": plugin.plugin_version},
                   "root": str(Path(args.root).resolve()), "readback": "verified",
                   "files": _saved_files(args.root, result.submitted_bundle)}
-        print(json.dumps(_with_selection(args.root, result, output, args.selection_out),
+        write_stdout_line(json.dumps(_with_selection(args.root, result, output, args.selection_out),
                          ensure_ascii=False, sort_keys=True))
     elif args.command == "select":
         from .registry_definition_selection import select_registered_workflow, write_definition_selection
@@ -431,7 +432,7 @@ def _run_command(args) -> int:
         output = {"selection": selection.as_dict()}
         if args.selection_out is not None:
             output["selection_path"] = str(write_definition_selection(args.selection_out, selection))
-        print(json.dumps(output, ensure_ascii=False, sort_keys=True))
+        write_stdout_line(json.dumps(output, ensure_ascii=False, sort_keys=True))
     elif args.selection is not None:
         from .registry_definition_selection import read_definition_selection, resolve_definition_selection
         selection = read_definition_selection(args.selection)
@@ -441,14 +442,14 @@ def _run_command(args) -> int:
         schemas = {direction: json.loads(loaded.registry.get_schema_asset(
             getattr(module, direction + "_schema_ref"), getattr(module, direction + "_schema_sha256")).canonical_schema_json)
             for direction in ("input", "output")}
-        print(json.dumps({"selection": selection.as_dict(), "release": loaded.release.as_dict(),
+        write_stdout_line(json.dumps({"selection": selection.as_dict(), "release": loaded.release.as_dict(),
                           "module": module.as_dict(), "input_schema": schemas["input"],
                           "output_schema": schemas["output"],
                           "bundle": _closure(loaded.registry, loaded.release, supplied_variants=()).as_dict()},
                          ensure_ascii=False, sort_keys=True))
     else:
         saved = load_runtime_registration(Path(args.root), args.kind, args.id, args.version)
-        print(json.dumps({"release": saved.release.as_dict(), "bundle": _bundle(saved.registry.snapshot()).as_dict()},
+        write_stdout_line(json.dumps({"release": saved.release.as_dict(), "bundle": _bundle(saved.registry.snapshot()).as_dict()},
                          ensure_ascii=False, sort_keys=True))
     return 0
 

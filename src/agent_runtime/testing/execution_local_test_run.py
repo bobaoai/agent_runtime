@@ -75,7 +75,7 @@ def _resource_arguments(path: Path | None) -> dict:
     if path is None:
         return {}
     path = path.resolve(strict=True)
-    resource = json.loads(path.read_text(encoding="utf-8"))
+    resource = json.loads(path.read_text(encoding="utf-8-sig"))
     allowed = {"material_root", "material_files", "read_only_dependencies", "commands"}
     if type(resource) is not dict or set(resource) - allowed:
         raise ValueError("Resource JSON accepts only material_root, material_files, read_only_dependencies and commands")

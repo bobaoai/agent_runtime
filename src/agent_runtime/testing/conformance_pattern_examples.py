@@ -1189,7 +1189,8 @@ def main(argv=None) -> int:
         print(json.dumps({"error_type": type(exc).__name__, "error_code": getattr(exc, "error_code", None),
                           "detail": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    from ..foundation.foundation_json_encoding import write_stdout_line
+    write_stdout_line(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if args.command == "prepare" or result["passed"] else 1
 
 

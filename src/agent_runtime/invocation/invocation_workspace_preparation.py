@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import errno
@@ -44,6 +44,18 @@ def _ordinary_directory(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REPARSE)
 
 
+_JUNCTION_TAG = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _is_link(path: Path) -> bool:
+    """True for a symlink or a Windows junction; ``Path.is_symlink()`` does not see a junction."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == _JUNCTION_TAG
+
+
 @contextmanager
 def _hold_lease(workspace: Path) -> Iterator[Path]:
     """Hold the OS-backed exclusive lock beside one Attempt directory.
@@ -62,7 +74,7 @@ def _hold_lease(workspace: Path) -> Iterator[Path]:
         raise AttemptWorkspaceConflictError(
             "Attempt workspace lease directory cannot be prepared"
         ) from exc
-    if lease_directory.is_symlink() or not lease_directory.is_dir():
+    if _is_link(lease_directory) or not lease_directory.is_dir():
         raise AttemptWorkspaceConflictError(
             "Attempt workspace lease path is not a Runtime directory"
         )
@@ -134,7 +146,9 @@ def prepare_attempt_workspace(
     the host seals the folder; a sealed folder is never reopened for
     execution. A pre-existing directory without the Runtime marker is accepted
     only when it is empty, which also recovers a crash between ``mkdir`` and
-    marker commit.
+    marker commit. The marker is committed under the Attempt's lease with one
+    rename: two callers cannot both claim an empty folder, and an empty marker
+    left alone by an interrupted commit is claimed again.
     """
 
     attempt_id = attempt_identity.get("attempt_id")
@@ -155,13 +169,17 @@ def prepare_attempt_workspace(
     try:
         workspace.mkdir()
     except FileExistsError:
-        if workspace.is_symlink() or not workspace.is_dir():
+        if _is_link(workspace) or not workspace.is_dir():
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace path is not a Runtime directory"
             )
 
     marker = workspace / _MARKER_NAME
-    if marker.exists():
+
+    def committed() -> bool:
+        """True when this identity's marker is committed; False when none was (absent or left empty)."""
+        if not marker.exists():
+            return False
         if marker.is_symlink() or not marker.is_file():
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace marker is not a regular file"
@@ -172,6 +190,8 @@ def prepare_attempt_workspace(
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace marker cannot be read"
             ) from exc
+        if not existing_payload:
+            return False
         if existing_payload != marker_payload:
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace belongs to a different execution identity"
@@ -180,18 +200,33 @@ def prepare_attempt_workspace(
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace is sealed and is not reopened for execution"
             )
-        return workspace
+        return True
 
-    if any(workspace.iterdir()):
-        raise AttemptWorkspaceConflictError(
-            "Unowned non-empty Attempt workspace cannot be claimed"
-        )
-    try:
-        marker.write_text(marker_payload, encoding="utf-8", errors="strict")
-    except OSError as exc:
-        raise AttemptWorkspaceConflictError(
-            "Attempt workspace marker cannot be committed"
-        ) from exc
+    if committed():
+        return workspace
+    pending = workspace / (_MARKER_NAME + ".tmp")
+    with ExitStack() as held:
+        try:
+            held.enter_context(_hold_lease(workspace))
+        except AttemptWorkspaceConflictError as exc:
+            if not isinstance(exc.__cause__, UnsupportedHostError):
+                raise
+            # A host without a lock still prepares the folder; leasing then fails closed before execution.
+        if committed():
+            return workspace
+        if _ordinary_file(pending):
+            pending.unlink()  # Left by an interrupted commit; never a committed marker.
+        if any(not (entry.name == _MARKER_NAME and _ordinary_file(marker)) for entry in workspace.iterdir()):
+            raise AttemptWorkspaceConflictError(
+                "Unowned non-empty Attempt workspace cannot be claimed"
+            )
+        try:
+            pending.write_text(marker_payload, encoding="utf-8", errors="strict")
+            os.replace(pending, marker)
+        except OSError as exc:
+            raise AttemptWorkspaceConflictError(
+                "Attempt workspace marker cannot be committed"
+            ) from exc
     return workspace
 
 
