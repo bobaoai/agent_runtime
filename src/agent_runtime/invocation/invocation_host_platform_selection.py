@@ -63,7 +63,8 @@ class HostPlatform(Protocol):
         cleanup, in which an absent path is left alone and a replaced or
         symlinked path raises ``OSError`` and is retained.
 
-        ``clear_read_only`` (Attempt-folder maintenance only) additionally lifts
+        ``clear_read_only`` (Attempt-folder maintenance and Claude's per-call
+        temporary folder) additionally lifts
         read-only state from entries already proven to belong to the owned tree
         by the same no-follow traversal: on Windows the read-only attribute of
         single-link entries through their held handle, on POSIX owner write on
@@ -91,12 +92,26 @@ class HostPlatform(Protocol):
         no process exists.
         """
 
+    def contain_cli_process(self, process: Any) -> Any:
+        """Hold a just-started CLI process and the processes it starts afterwards, or return None.
+
+        Windows places it in a new Job Object (no limits, no breakaway) and
+        returns an object with ``stop(process)``, which terminates everything in
+        the Job and confirms it empty within the stop bound or raises, and
+        ``close()``, which releases the Job without stopping anything. Processes
+        started before the call are not included. A raised ``OSError`` means the
+        process was not contained; the caller stops it. POSIX returns None: the
+        session group from ``create_cli_process`` is already what
+        ``stop_cli_process`` signals.
+        """
+
     def stop_cli_process(self, process: Any) -> None:
         """Stop the started process with host-native control and confirm its exit, or raise.
 
         POSIX signals the session group Runtime created; Windows terminates the
         started process. The bound is a few seconds. CLI-internal processes are
-        never enumerated or verified: they belong to the CLI.
+        never enumerated or verified: they belong to the CLI (a contained
+        process is stopped through its container instead).
         """
 
     def read_material_file(self, root: Path, parts: tuple[str, ...]) -> tuple[bytes, bool | None]:
@@ -163,6 +178,9 @@ class UnsupportedHostPlatform:
     def create_cli_process(self, *args, **kwargs):
         raise UnsupportedHostError("CLI processes are unsupported on this host")
 
+    def contain_cli_process(self, *args, **kwargs):
+        raise UnsupportedHostError("CLI processes are unsupported on this host")
+
     def stop_cli_process(self, *args, **kwargs):
         raise UnsupportedHostError("CLI processes are unsupported on this host")
 
@@ -203,7 +221,7 @@ HOST_PLATFORM: HostPlatform = select_host_platform(sys.platform)
 
 @contextmanager
 def private_temporary_directory(*, prefix: str, short_path: bool = False, parent: Path | None = None,
-                                retain: Callable[[], bool] | None = None):
+                                retain: Callable[[], bool] | None = None, clear_read_only: bool = False):
     """Allocate through the host, yield it, then have the host dispose that same allocation.
 
     The host captures the allocation identity before the caller receives the
@@ -217,6 +235,12 @@ def private_temporary_directory(*, prefix: str, short_path: bool = False, parent
     ``retain`` is asked once at exit. When it returns True (the CLI process the
     caller started was not confirmed stopped), nothing is disposed and an
     ``OSError`` reports the retained location instead.
+
+    ``clear_read_only`` is passed to that disposal unchanged (default False).
+    A caller whose allocation is a CLI's per-call temporary folder sets it, so
+    read-only files the CLI's own tools left there (for example Git objects)
+    do not keep the folder; links, reparse points, multiply-linked or held
+    entries are still refused and retained.
     """
     directory = HOST_PLATFORM.create_private_directory(prefix=prefix, short_path=short_path, parent=parent)
     try:
@@ -230,7 +254,10 @@ def private_temporary_directory(*, prefix: str, short_path: bool = False, parent
         if retain is not None and retain():
             raise OSError(f"Runtime private directory retained at {directory}: "
                           "the CLI process started by Runtime was not confirmed stopped")
-        HOST_PLATFORM.remove_private_directory(directory, identity)
+        if clear_read_only:
+            HOST_PLATFORM.remove_private_directory(directory, identity, clear_read_only=True)
+        else:
+            HOST_PLATFORM.remove_private_directory(directory, identity)
 
 
 __all__: list[str] = []

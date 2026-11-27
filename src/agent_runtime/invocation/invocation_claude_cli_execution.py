@@ -11,7 +11,7 @@ from __future__ import annotations
 from .invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
 
 import hashlib
-from .invocation_process_execution import invocation_deadline, invocation_budget_expired
+from .invocation_process_execution import attempt_deadline, attempt_deadline_expired, invocation_budget_expired
 
 from contextlib import ExitStack
 import json
@@ -808,8 +808,10 @@ class ClaudeAdapter:
                    if request.self_test_binding_ref is not None else {}),
             })
             with lease_attempt_workspace(attempt):
+                # Read-only files Claude's own tools leave in its temporary folder (for example
+                # Git objects under a test's tmp_path) do not keep the owned folder.
                 temporary = cleanup.enter_context(private_temporary_directory(
-                    prefix="crt-", short_path=True, retain=lambda: stop_unconfirmed))
+                    prefix="crt-", short_path=True, retain=lambda: stop_unconfirmed, clear_read_only=True))
                 work = attempt / "work"
                 materials = work / "materials"
                 scratch = work / "scratch"
@@ -903,9 +905,9 @@ class ClaudeAdapter:
                     environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
                 stage = "cli_preflight"
                 version = _run_cli_preflight([str(self._cli_path), "--version"], environment=environment,
-                                             deadline=invocation_deadline(host, request)).strip()
+                                             deadline=attempt_deadline(host, request)).strip()
                 help_text = _run_cli_preflight([str(self._cli_path), "--help"], environment=environment,
-                                               deadline=invocation_deadline(host, request))
+                                               deadline=attempt_deadline(host, request))
                 required = ("--safe-mode", "--tools", "--allowedTools", "--permission-mode", "--settings", "--effort",
                             "--strict-mcp-config", "--add-dir")
                 if any(flag not in help_text for flag in required) or (native_schema is not None and "--json-schema" not in help_text):
@@ -971,9 +973,13 @@ class ClaudeAdapter:
                         launch_options.update(cancellation)
                     if channel is not None:
                         launch_options["progress_channel"] = channel
+                    if self._run is run_cli_process:
+                        # Runtime's own runner holds this call's work in one container (a Windows Job,
+                        # joined before Claude reads its task): a call Runtime ends stops all of it.
+                        launch_options["contain_process_tree"] = True
                     process = self._run(argv=argv, prompt=prompt, cwd=cwd, environment=environment,
                                         timeout_seconds=profile.timeout_seconds, on_stdout_line=observe,
-                                        deadline_monotonic=invocation_deadline(host, request),
+                                        deadline_monotonic=attempt_deadline(host, request),
                                         **launch_options)
                     trace.update(exit_code=process.returncode, stdout=process.stdout, stderr=process.stderr,
                                  process_output_complete=getattr(process, "output_streams_closed", True) is True,
@@ -1073,11 +1079,13 @@ class ClaudeAdapter:
                 # The owned CLI preflight now stops on user interruption too; still a cancellation.
                 fail("cancelled", "claude_cli_interrupted", "Claude CLI interrupted by user",
                      terminal_status="cancelled", cause=exc)
+            if isinstance(exc, subprocess.TimeoutExpired) and (
+                    stage == "provider_invocation" or attempt_deadline_expired(host, request)):
+                # The Attempt's own time limit, reached in the CLI call or in its preflight.
+                fail("timeout", "claude_cli_timeout", "Claude CLI exceeded the configured timeout", retry="retry_allowed", cause=exc)
             if stage != "provider_invocation":
                 cls = "schema" if stage == "material_preparation" and isinstance(exc, ValueError) else "dependency_unavailable"
                 fail(cls, "ADAPTER_REQUEST_INVALID" if cls == "schema" else "ADAPTER_BINDING_UNAVAILABLE", str(exc), cause=exc)
-            if isinstance(exc, subprocess.TimeoutExpired):
-                fail("timeout", "claude_cli_timeout", "Claude CLI exceeded the configured timeout", retry="retry_allowed", cause=exc)
             if event_error and trace.get("stop_reason") in (None, "observer_stopped"):
                 fail("provider", "claude_cli_result_missing_or_invalid", event_error, cause=exc)
             fail("transport", "claude_cli_process_failed", str(exc), cause=exc)

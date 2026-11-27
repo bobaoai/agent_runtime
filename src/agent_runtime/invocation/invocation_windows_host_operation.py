@@ -7,6 +7,8 @@ selected by ``invocation_host_platform_selection`` and must not import it back.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import ctypes as c
+from ctypes import wintypes as w
 import errno
 import hashlib
 import msvcrt
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import time
 from typing import Any
 
 from .invocation_windows_directory_preparation import (
@@ -37,6 +40,93 @@ _REFUSED_SUFFIXES = frozenset((*_SCRIPT_SUFFIXES, ".com", ".vbs", ".vbe", ".js",
                                ".msc", ".py", ".pyw"))
 _REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
 _READ_ONLY = stat.FILE_ATTRIBUTE_READONLY
+
+
+class _JobAccounting(c.Structure):
+    """JOBOBJECT_BASIC_ACCOUNTING_INFORMATION; only active_processes is read."""
+    _fields_ = [("total_user", c.c_longlong), ("total_kernel", c.c_longlong), ("period_user", c.c_longlong),
+                ("period_kernel", c.c_longlong), ("page_faults", w.DWORD), ("total_processes", w.DWORD),
+                ("active_processes", w.DWORD), ("terminated_processes", w.DWORD)]
+
+
+_kernel = c.WinDLL("kernel32", use_last_error=True)
+
+
+def _function(name, args, result):
+    function = getattr(_kernel, name)
+    function.argtypes, function.restype = args, result
+    return function
+
+
+_create_job = _function("CreateJobObjectW", [w.LPVOID, w.LPCWSTR], w.HANDLE)
+_assign_job = _function("AssignProcessToJobObject", [w.HANDLE, w.HANDLE], w.BOOL)
+_terminate_job = _function("TerminateJobObject", [w.HANDLE, w.UINT], w.BOOL)
+_query_job = _function("QueryInformationJobObject", [w.HANDLE, c.c_int, w.LPVOID, w.DWORD, w.LPVOID], w.BOOL)
+_open_process = _function("OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE)
+_close_handle = _function("CloseHandle", [w.HANDLE], w.BOOL)
+_PROCESS_TERMINATE, _PROCESS_SET_QUOTA = 0x0001, 0x0100
+_JOB_BASIC_ACCOUNTING = 1
+
+
+class WindowsCliProcessJob:
+    """The Windows Job Object holding one started CLI process and the processes it starts afterwards.
+
+    Created by ``WindowsHostPlatform.contain_cli_process``. It sets no limits:
+    no kill-on-close and no breakaway, so ``close`` stops nothing and a process
+    in it cannot leave it. ``stop`` is the explicit stop of everything in it.
+    """
+
+    def __init__(self, handle) -> None:
+        self._handle = handle
+
+    def _active_processes(self) -> int:
+        info = _JobAccounting()
+        if not _query_job(self._handle, _JOB_BASIC_ACCOUNTING, c.byref(info), c.sizeof(info), None):
+            raise c.WinError(c.get_last_error())
+        return info.active_processes
+
+    def stop(self, process) -> None:
+        """Terminate every process in the Job, then require it empty within the stop bound, or raise.
+
+        The started process must exit and the Job must report no active process
+        within a few seconds. If TerminateJobObject itself fails, the started
+        process is still terminated directly, but the error is raised: the
+        other processes in the Job are then not confirmed stopped.
+        """
+        if self._handle is None:
+            raise RuntimeError("CLI process Job is already closed; its processes were not confirmed stopped")
+        errors = []
+        if not _terminate_job(self._handle, 1):
+            errors.append(f"TerminateJobObject failed: {c.WinError(c.get_last_error())}")
+            try:
+                if process.poll() is None:
+                    process.kill()
+            except OSError as exc:
+                errors.append("CLI process could not be terminated: " + str(exc))
+        bound = time.monotonic() + _STOP_SECONDS
+        try:
+            process.wait(timeout=_STOP_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            errors.append("CLI process did not exit after TerminateJobObject: " + str(exc))
+        try:
+            active = self._active_processes()
+            while active and time.monotonic() < bound:
+                time.sleep(0.02)
+                active = self._active_processes()
+        except OSError as exc:
+            errors.append("CLI process Job state could not be read: " + str(exc))
+        else:
+            if active:
+                errors.append(f"{active} process(es) in the CLI process Job were still running "
+                              "after TerminateJobObject")
+        if errors:
+            raise RuntimeError("; ".join(errors))
+
+    def close(self) -> None:
+        """Close this handle to the Job without stopping anything; repeated calls do nothing."""
+        handle, self._handle = self._handle, None
+        if handle is not None and not _close_handle(handle):
+            raise c.WinError(c.get_last_error())
 
 
 def _environment_value(environment: Mapping, name: str):
@@ -198,10 +288,38 @@ class WindowsHostPlatform:
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
         )
 
+    def contain_cli_process(self, process):
+        """Place the just-started CLI process in a new Windows Job Object and return it.
+
+        Processes it starts after this call are created in the same Job, which
+        allows no breakaway; processes it started before are not in it. The Job
+        has no limits, so closing it stops nothing (see WindowsCliProcessJob).
+        Raises OSError when the Job cannot be created or the process cannot be
+        assigned (for example one that already exited); the caller then stops
+        the started process itself.
+        """
+        job = _create_job(None, None)
+        if not job:
+            raise OSError(f"CLI process Job could not be created: {c.WinError(c.get_last_error())}")
+        try:
+            handle = _open_process(_PROCESS_TERMINATE | _PROCESS_SET_QUOTA, False, process.pid)
+            if not handle:
+                raise c.WinError(c.get_last_error())
+            try:
+                if not _assign_job(job, handle):
+                    raise c.WinError(c.get_last_error())
+            finally:
+                _close_handle(handle)
+        except OSError as exc:
+            _close_handle(job)
+            raise OSError(f"CLI process could not be placed in its own Windows Job: {exc}") from exc
+        return WindowsCliProcessJob(job)
+
     def stop_cli_process(self, process):
         """Terminate the started process if it still runs, then require its exit within the bound.
 
-        Processes the CLI started itself are not enumerated or terminated here.
+        Processes the CLI started itself are not enumerated or terminated here;
+        a caller that contained the process stops its Job instead.
         """
         if process.poll() is None:
             try:

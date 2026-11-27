@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from .invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
 
-from .invocation_process_execution import invocation_deadline, invocation_budget_expired, preflight_timeout
+from .invocation_process_execution import attempt_deadline, invocation_deadline, invocation_budget_expired, preflight_timeout
 
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -1069,6 +1069,12 @@ class _CodexCliExecutorBase:
         except (TypeError, ValueError) as exc:
             raise ValueError("Codex invoker must accept explicit environment, optional launch_guard "
                 "and the active host controls: " + ", ".join(invocation_controls)) from exc
+        if self._invoker is _default_invoke:
+            # Runtime's own runner (its preflight probes included) also stops at the Attempt's
+            # deadline; an injected invoker keeps exactly the live-budget controls above.
+            runner_deadline = attempt_deadline(host, request)
+            if runner_deadline is not None:
+                invocation_controls["deadline_monotonic"] = runner_deadline
         prepared = prepare_registered_invocation_context(
             request=request,
             release_registry=self._release_registry,
@@ -1304,7 +1310,7 @@ class _CodexCliExecutorBase:
                     host_path = [entry for entry in environment.get("PATH", "").split(os.pathsep) if entry]
                     environment.update(
                         PATH=os.pathsep.join(dict.fromkeys([str(python.parent), *bins,
-                            *_developer_tool_bins(invocation_deadline(host, request)), *host_path])),
+                            *_developer_tool_bins(attempt_deadline(host, request)), *host_path])),
                         PYTHONDONTWRITEBYTECODE="1")
                     if not self._native_project:
                         # A native project call keeps the host's git configuration (identity, safe.directory).

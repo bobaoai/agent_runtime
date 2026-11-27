@@ -184,6 +184,10 @@ class PosixHostPlatform:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
 
+    def contain_cli_process(self, process):
+        """No additional container: stop_cli_process already signals the process's own session group."""
+        return None
+
     def stop_cli_process(self, process):
         """Signal the session group, then require the started process to exit within the bound."""
         _stop_process_group(process)

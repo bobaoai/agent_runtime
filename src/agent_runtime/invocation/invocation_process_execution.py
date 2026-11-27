@@ -363,13 +363,21 @@ def cli_process_stop_confirmed(error: BaseException) -> bool | None:
     return None
 
 
-def _stop_unstarted(process) -> str | None:
+def _stop_unstarted(process, container=None) -> str | None:
     """Stop a created process whose launch did not complete and close its pipes; report uncertainty."""
     errors = []
     try:
-        HOST_PLATFORM.stop_cli_process(process)
+        if container is None:
+            HOST_PLATFORM.stop_cli_process(process)
+        else:
+            container.stop(process)
     except Exception as exc:
         errors.append(str(exc))
+    if container is not None:
+        try:
+            container.close()
+        except Exception as exc:
+            errors.append("CLI process Job could not be closed: " + str(exc))
     for stream in (process.stdin, process.stdout, process.stderr):
         try:
             stream.close()
@@ -387,6 +395,7 @@ def _run_cli_process(
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
     progress_channel: CliProgressChannel | None = None,
+    contain_process_tree: bool = False,
     interrupted: _CliInterruptState,
 ) -> subprocess.CompletedProcess[str]:
     """Drain both streams, stop the started process, preserve exact captured bytes.
@@ -415,6 +424,16 @@ def _run_cli_process(
     raw bytes. User interruption raises CliProcessInterrupted after cleanup,
     retaining the same observed prefix. A host start failure raises
     CliProcessStartupError with explicit cleanup certainty.
+
+    contain_process_tree asks the host to contain the process right after
+    creation, inside launch and before any stdin byte is written
+    (HostPlatform.contain_cli_process). When a container exists, a call the
+    runner ends (timeout, deadline, cancellation, observer or stream stop,
+    output limit, resource closure, a launch guard failing after creation)
+    stops the whole container instead of the started process alone, with the
+    same bounded confirmation; a process that exits by itself leaves the
+    container released without stopping anything. A containment failure stops
+    the started process and is a CliProcessStartupError.
     """
     if type(max_output_bytes) is not int or max_output_bytes < 1:
         raise ValueError("CLI process output limit must be positive")
@@ -442,8 +461,14 @@ def _run_cli_process(
             raise CliProcessStartupError(exc, process_created=getattr(exc, "process_created", False) is True,
                                          cleanup_error=getattr(exc, "cleanup_error", None)) from exc
         launched.append(created)
+        if contain_process_tree:
+            # Before the stdin writer starts, so the task the CLI reads runs inside the container.
+            container = HOST_PLATFORM.contain_cli_process(created)
+            if container is not None:
+                containers.append(container)
         return created
     launched: list = []
+    containers: list = []
     try:
         process = launch_guard(launch) if launch_guard is not None else launch()
         if launched and process is not launched[0]:
@@ -452,7 +477,7 @@ def _run_cli_process(
         if not launched:
             raise
         # The guard failed after actual creation: stop that process instead of orphaning it.
-        cleanup_error = _stop_unstarted(launched[0])
+        cleanup_error = _stop_unstarted(launched[0], containers[0] if containers else None)
         if isinstance(failure, KeyboardInterrupt):
             interrupted.requested = True
             raise CliProcessInterrupted(returncode=launched[0].returncode, output="", stderr="",
@@ -547,6 +572,14 @@ def _run_cli_process(
     if deadline_monotonic is not None:
         deadline = min(deadline, deadline_monotonic)
     cleanup_errors: list[str] = []
+    container = containers[0] if containers else None
+
+    def stop_started() -> None:
+        # A contained call the runner ends is stopped as a whole; a natural exit stops nothing more.
+        if container is not None and (failure is not None or process.poll() is None):
+            container.stop(process)
+        else:
+            HOST_PLATFORM.stop_cli_process(process)
     try:
         while process.poll() is None:
             if progress_channel is not None:
@@ -574,15 +607,21 @@ def _run_cli_process(
         # Stop the started process first; readable pipe ends stay open so the
         # workers drain what was already written.
         try:
-            HOST_PLATFORM.stop_cli_process(process)
+            stop_started()
         except KeyboardInterrupt:
             interrupted.requested = True
+            mark_failure("cancelled")
             try:
-                HOST_PLATFORM.stop_cli_process(process)
+                stop_started()
             except (Exception, KeyboardInterrupt) as exc:
                 cleanup_errors.append("Interrupted process stop: " + str(exc))
         except Exception as exc:
             cleanup_errors.append(str(exc))
+        if container is not None:
+            try:
+                container.close()
+            except Exception as exc:
+                cleanup_errors.append("CLI process Job could not be closed: " + str(exc))
         for worker in workers:
             try:
                 worker.join(timeout=1)
@@ -652,6 +691,7 @@ def run_cli_process(
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
     progress_channel: CliProgressChannel | None = None,
+    contain_process_tree: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Capture bounded exact streams through process shutdown and output handoff.
 
@@ -675,13 +715,18 @@ def run_cli_process(
     producers add event updates. It never alters capture, deadlines, cleanup or
     the result, and the final snapshot is published without waiting for the
     observer. None keeps the original behavior and threads.
+    contain_process_tree (False by default) contains the started process before
+    its stdin is written; on Windows a call the runner ends then stops every
+    process in that process's Job (see _run_cli_process). Processes the CLI
+    started before containment are not included.
     """
     with _capture_cli_interrupts() as interrupted:
         return _run_cli_process(argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
             environment=environment, max_output_bytes=max_output_bytes, on_stdout_line=on_stdout_line,
             launch_guard=launch_guard, cancel_requested=cancel_requested,
             user_cancel_requested=user_cancel_requested, deadline_monotonic=deadline_monotonic,
-            progress_channel=progress_channel, interrupted=interrupted)
+            progress_channel=progress_channel, contain_process_tree=contain_process_tree,
+            interrupted=interrupted)
 
 
 __all__ = ["CliEventSummary", "CliProcessCreationEvidence", "CliProcessError", "CliProcessInterrupted",
@@ -693,6 +738,25 @@ def invocation_deadline(host, request):
     """Read a live budget only from the host bound to this exact request."""
     reader = getattr(host, "run_deadline", None)
     return None if reader is None else reader(request)
+
+
+def attempt_deadline(host, request):
+    """The deadline Runtime's own process runners honor for this exact request.
+
+    A host that knows the Attempt's start returns the earlier of that start plus
+    the Profile timeout and any live budget (``attempt_deadline``); other hosts
+    keep the live budget alone. The value is a time.monotonic() instant and is
+    never restarted. invocation_deadline stays the live budget only, which is
+    what injected Codex invokers and budget-expiry classification read.
+    """
+    reader = getattr(host, "attempt_deadline", None)
+    return invocation_deadline(host, request) if reader is None else reader(request)
+
+
+def attempt_deadline_expired(host, request):
+    """Whether the deadline from attempt_deadline has passed."""
+    deadline = attempt_deadline(host, request)
+    return deadline is not None and time.monotonic() >= deadline
 
 
 def preflight_timeout(limit, deadline, command):

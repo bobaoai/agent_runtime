@@ -47,7 +47,7 @@ from .invocation_local_resource_preparation import (
 )
 from .invocation_process_execution import (
     CliProcessInterrupted, CliProcessStartupError, _capture_cli_interrupts, _runtime_python_executable,
-    cli_process_stop_confirmed, invocation_budget_expired, invocation_deadline, run_cli_process,
+    attempt_deadline, attempt_deadline_expired, cli_process_stop_confirmed, invocation_budget_expired, run_cli_process,
 )
 from .invocation_prompt_assembly import NATIVE_STRUCTURED_OUTPUT
 from .invocation_result_assembly import (
@@ -557,7 +557,7 @@ class AntigravityCliAdapter:
                 stage = "cli_preflight"
                 version_process = self._run(argv=[str(self._cli_path), "--version"], prompt="", cwd=cwd,
                                             timeout_seconds=_PREFLIGHT_LIMIT_SECONDS, environment=environment,
-                                            deadline_monotonic=invocation_deadline(host, request))
+                                            deadline_monotonic=attempt_deadline(host, request))
                 version = (version_process.stdout or "").strip()
                 if version_process.returncode != 0 or not version:
                     raise OSError("agy --version did not report a version")
@@ -602,7 +602,7 @@ class AntigravityCliAdapter:
                         launch_options.update(cancellation)
                     process = self._run(argv=argv, prompt=wire, cwd=cwd, environment=environment,
                                         timeout_seconds=profile.timeout_seconds,
-                                        deadline_monotonic=invocation_deadline(host, request), **launch_options)
+                                        deadline_monotonic=attempt_deadline(host, request), **launch_options)
                     capture(process, complete=getattr(process, "output_streams_closed", True) is True)
                 finally:
                     if resources_body is not None:
@@ -649,12 +649,14 @@ class AntigravityCliAdapter:
             if isinstance(exc, CliProcessInterrupted):
                 fail("cancelled", "antigravity_cli_interrupted", "Antigravity CLI interrupted by user",
                      terminal_status="cancelled", cause=exc)
+            if isinstance(exc, subprocess.TimeoutExpired) and (
+                    stage == "provider_invocation" or attempt_deadline_expired(host, request)):
+                # The Attempt's own time limit, reached in the CLI call or in its preflight.
+                fail("timeout", "antigravity_cli_timeout", "Antigravity CLI exceeded the configured timeout",
+                     retry="retry_allowed", cause=exc)
             if stage != "provider_invocation":
                 cls = "schema" if stage == "material_preparation" and isinstance(exc, ValueError) else "dependency_unavailable"
                 fail(cls, "ADAPTER_REQUEST_INVALID" if cls == "schema" else "ADAPTER_BINDING_UNAVAILABLE", str(exc), cause=exc)
-            if isinstance(exc, subprocess.TimeoutExpired):
-                fail("timeout", "antigravity_cli_timeout", "Antigravity CLI exceeded the configured timeout",
-                     retry="retry_allowed", cause=exc)
             fail("transport", "antigravity_cli_process_failed", str(exc), cause=exc)
         if policy_refusal:
             trace["policy_refusal_reason"] = policy_refusal

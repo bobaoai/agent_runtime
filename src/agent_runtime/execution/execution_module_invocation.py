@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import time
 from typing import Any, Callable, Mapping
 
 from ..foundation.foundation_contract_validation import parse_utc_timestamp, validate_id, validate_opaque_ref, validate_sha256
@@ -218,6 +219,7 @@ class _AttemptExecutionHost:
         workflow_ledger: WorkflowModuleLedgerRecorder | None,
         clock: Callable[[], str],
         self_test: ModuleSelfTestResources | None = None,
+        attempt_deadline_monotonic: float | None = None,
     ) -> None:
         self._request = request
         self._artifact_host = artifact_host
@@ -228,6 +230,7 @@ class _AttemptExecutionHost:
         self._workflow_ledger = workflow_ledger
         self._clock = clock
         self._self_test = self_test
+        self._attempt_deadline = attempt_deadline_monotonic
         self._inputs_by_handle = {
             item.local_handle: item for item in request.authorized_inputs
         }
@@ -293,6 +296,18 @@ class _AttemptExecutionHost:
             raise PermissionError("budget query differs from bound Attempt")
         budget = None if self._self_test is None else self._self_test.run_budget
         return None if budget is None else budget.deadline
+
+    def attempt_deadline(self, request):
+        """Return the deadline Runtime's own runners honor for this exact Attempt.
+
+        The Attempt's recorded start plus its Profile timeout, as a process-local
+        monotonic instant, or the live budget's deadline when that is earlier.
+        Without a known start it is the live budget alone. Never restarted.
+        """
+        budget = self.run_deadline(request)
+        if self._attempt_deadline is None:
+            return budget
+        return self._attempt_deadline if budget is None else min(self._attempt_deadline, budget)
 
     def parent_run_context(self, request):
         """Issue a live context to an already bound, managed Python callback."""
@@ -1380,9 +1395,12 @@ def _execute_attempt(
 ) -> tuple[ModuleAttemptRecord, tuple[ModuleOutputBinding, ...]]:
     """Authorize, invoke, and atomically finalize one Attempt."""
 
+    claimed_at_utc = clock()
+    # The same instant on the process-local clock that Runtime's runners use.
+    claimed_monotonic = time.monotonic()
     attempt_start = ModuleAttemptStartedRecord(
         module_run_id=variant.module_run_id, variant_id=variant.variant_id,
-        attempt_id=attempt_id, attempt_ordinal=attempt_ordinal, recorded_at_utc=clock(),
+        attempt_id=attempt_id, attempt_ordinal=attempt_ordinal, recorded_at_utc=claimed_at_utc,
     )
     if workflow_ledger is not None:
         if type(run_request) is not WorkflowModuleExecutionRequest:
@@ -1403,6 +1421,12 @@ def _execute_attempt(
             raise RuntimeError("durable Attempt start is unavailable")
         attempt_start = replace(attempt_start, recorded_at_utc=starts[0].recorded_at_utc)
     ledger.record_attempt_start(attempt_start)
+    # The runners stop at the same instant the late-result check below uses: the
+    # recorded start plus the Profile timeout. A replayed durable start is earlier
+    # than this claim by the kernel clock's own difference.
+    elapsed_since_start = max(0.0, (parse_utc_timestamp("recorded_at_utc", claimed_at_utc)
+        - parse_utc_timestamp("recorded_at_utc", attempt_start.recorded_at_utc)).total_seconds())
+    attempt_deadline_monotonic = claimed_monotonic + profile.timeout_seconds - elapsed_since_start
 
     evidence: _AttemptAuthorizationEvidence | None = None
     if authority is not None:
@@ -1511,6 +1535,7 @@ def _execute_attempt(
         workflow_ledger=workflow_ledger,
         clock=clock,
         self_test=self_test,
+        attempt_deadline_monotonic=attempt_deadline_monotonic,
     )
 
     staged: tuple[tuple[OutputSubmission, bytes], ...] = ()

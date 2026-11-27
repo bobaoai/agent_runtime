@@ -143,7 +143,8 @@ def tree(tmp_path):
         yield state
     finally:
         # Hygiene after a failed regression only; never counted as Runtime cleanup.
-        for label in ("root", "child", "detached", "late_canary", "breakaway", "probe_descendant"):
+        for label in ("root", "child", "detached", "late_canary", "breakaway", "probe_descendant",
+                      "shell", "worker"):
             if (record / f"{label}.pid").exists():
                 identity = owned_identity(record, label)
                 if identity is not None and identity.is_running():
@@ -619,3 +620,188 @@ def test_codex_version_probe_uncertainty_blocks_exec(tmp_path, monkeypatch):
     retained = [path for path in (tmp_path / "workspaces").iterdir() if path.name.startswith(".")
                 and "_schema_" in path.name]
     assert len(retained) == 1 and (retained[0] / "output_schema.json").is_file()
+
+
+# A contained CLI call (contain_process_tree, used for Claude's main invocation). The synthetic
+# CLI starts children the way Node/Bun CLIs do through libuv: its own Job lets the children of
+# its children leave that Job silently. The "shell" child runs a foreground "worker", like a
+# Shell tool running pytest. A detached child and a breakaway attempt complete the tree.
+JOB_ROOT = r'''
+import ctypes, os, subprocess, sys, time
+from ctypes import wintypes as w
+from pathlib import Path
+import psutil
+record, descendant, shell_script, mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+def mark(name, text):
+    temporary = record / (name + ".tmp")
+    temporary.write_text(text)
+    os.replace(temporary, record / name)
+mark("root.pid", "%d %r" % (os.getpid(), psutil.Process().create_time()))
+quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.CreateJobObjectW.restype, kernel.CreateJobObjectW.argtypes = w.HANDLE, [w.LPVOID, w.LPCWSTR]
+kernel.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD]
+kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+class Extended(ctypes.Structure):
+    _fields_ = [("user", ctypes.c_longlong), ("job_user", ctypes.c_longlong), ("flags", w.DWORD),
+                ("minimum", ctypes.c_size_t), ("maximum", ctypes.c_size_t), ("active", w.DWORD),
+                ("affinity", ctypes.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD),
+                ("io", ctypes.c_ulonglong * 6), ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+                ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t)]
+own = kernel.CreateJobObjectW(None, None)
+# libuv's own Job: BREAKAWAY_OK | SILENT_BREAKAWAY_OK | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE.
+limits = Extended(flags=0x800 | 0x1000 | 0x400 | 0x2000)
+assert kernel.SetInformationJobObject(own, 9, ctypes.byref(limits), ctypes.sizeof(limits)), ctypes.get_last_error()
+shell = subprocess.Popen([sys.executable, shell_script, str(record), descendant], **quiet)
+assert kernel.AssignProcessToJobObject(own, int(shell._handle)), ctypes.get_last_error()
+mark("shell.assigned", "1")
+subprocess.Popen([sys.executable, descendant, str(record), "detached", ""],
+                 creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, **quiet)
+try:
+    subprocess.Popen([sys.executable, descendant, str(record), "breakaway", ""],
+                     creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB, **quiet)
+    mark("breakaway.result", "started")
+except OSError as error:
+    mark("breakaway.result", "refused:%s" % getattr(error, "winerror", None))
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline and not all((record / (name + ".pid")).exists() for name in ("worker", "detached")):
+    time.sleep(0.02)
+sys.stdout.buffer.write(b"tree ready\n")
+sys.stdout.flush()
+if mode == "sleep":
+    time.sleep(60)
+'''
+
+SHELL = r'''
+import os, subprocess, sys, time
+from pathlib import Path
+import psutil
+record, descendant = Path(sys.argv[1]), sys.argv[2]
+(record / "shell.pid").write_text("%d %r" % (os.getpid(), psutil.Process().create_time()))
+while not (record / "shell.assigned").exists():
+    time.sleep(0.01)
+# Foreground, as a shell tool waits for the command it runs.
+subprocess.run([sys.executable, descendant, str(record), "worker", ""], stdin=subprocess.DEVNULL,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+'''
+
+JOB_TREE = ("root", "shell", "worker", "detached")
+
+
+def job_argv(tree, mode):
+    root, shell = tree.record.parent / "job_root.py", tree.record.parent / "shell.py"
+    root.write_text(JOB_ROOT)
+    shell.write_text(SHELL)
+    return [sys.executable, str(root), str(tree.record), str(tree.descendant), str(shell), mode]
+
+
+def job_ready(record):
+    return (record / "breakaway.result").exists() and all(
+        (record / f"{label}.pid").exists() for label in JOB_TREE)
+
+
+@WINDOWS
+@pytest.mark.parametrize("end", ["timeout", "cancel"])
+def test_contained_call_the_runner_ends_stops_every_process_in_its_job(tree, end):
+    record = tree.record
+    argv = job_argv(tree, "sleep")
+    started = time.monotonic()
+    if end == "cancel":
+        with pytest.raises(processes.CliProcessInterrupted) as error:
+            run_cli_process(argv=argv, prompt="", cwd=record, timeout_seconds=60, environment=dict(os.environ),
+                            user_cancel_requested=lambda: job_ready(record), contain_process_tree=True)
+    else:
+        with pytest.raises(processes.CliProcessTimeout) as error:
+            run_cli_process(argv=argv, prompt="", cwd=record, timeout_seconds=60, environment=dict(os.environ),
+                            deadline_monotonic=started + 10, contain_process_tree=True)
+    assert job_ready(record), "synthetic tree did not start in time"
+    assert error.value.cleanup_error is None and processes.cli_process_stop_confirmed(error.value) is True
+    assert error.value.stdout_bytes in (b"", b"tree ready\n")
+    # Every process the CLI started after containment is gone when the runner returns, including
+    # the worker that silently left the CLI's own Job and the detached child.
+    for label in JOB_TREE:
+        pid, created = (record / f"{label}.pid").read_text().split()
+        assert recorded_gone(int(pid), float(created), seconds=0.5), label
+    # The Runtime Job allows no breakaway: alone, CreateProcess refuses it; nested in a host Job
+    # (as under a terminal's Job), the child is created but stays in the Runtime Job and is stopped.
+    breakaway = (record / "breakaway.result").read_text()
+    if breakaway != "refused:5":
+        assert breakaway == "started"
+        pid, created = (record / "breakaway.pid").read_text().split()
+        assert recorded_gone(int(pid), float(created), seconds=0.5)
+    assert tree.unrelated.poll() is None  # A process outside the call is untouched.
+
+
+@WINDOWS
+def test_contained_process_that_exits_by_itself_leaves_its_descendants_as_before(tree):
+    record = tree.record
+    result = run_cli_process(argv=job_argv(tree, "exit"), prompt="", cwd=record, timeout_seconds=60,
+                             environment=dict(os.environ), contain_process_tree=True)
+    assert result.returncode == 0 and result.stdout_bytes == b"tree ready\n"
+    # Natural completion stops nothing more than an uncontained call would: the CLI's own Job
+    # closed with it (its shell child), while the worker that left that Job and the detached
+    # child keep running exactly as without containment (test hygiene stops them).
+    assert all(owned_identity(record, label) is not None for label in ("worker", "detached"))
+    assert owned_identity(record, "root") is None
+
+
+@WINDOWS
+def test_containment_failure_stops_the_started_process_and_is_a_startup_error(tmp_path, monkeypatch):
+    created, started = [], tmp_path / "started"
+    original_create = HOST.create_cli_process
+
+    def spy(argv, **kwargs):
+        process = original_create(argv, **kwargs)
+        created.append(psutil.Process(process.pid))
+        return process
+
+    def refuse(process):
+        raise OSError("synthetic Job assignment failure")
+
+    monkeypatch.setattr(HOST, "create_cli_process", spy)
+    monkeypatch.setattr(HOST, "contain_cli_process", refuse)
+    script = (f"from pathlib import Path; import sys, time; Path({str(started)!r}).write_text(sys.stdin.read()); "
+              "time.sleep(60)")
+    with pytest.raises(processes.CliProcessStartupError) as error:
+        run_cli_process(argv=[sys.executable, "-c", script], prompt="task text", cwd=tmp_path, timeout_seconds=30,
+                        environment=dict(os.environ), contain_process_tree=True)
+    assert error.value.process_created is True and error.value.cleanup_error is None
+    assert "synthetic Job assignment failure" in str(error.value)
+    assert gone(created[0])
+    assert not started.exists() or started.read_text() == ""  # The task input was never handed over.
+
+
+@WINDOWS
+def test_unconfirmed_job_stop_is_reported_and_never_success(tree, monkeypatch):
+    from agent_runtime.invocation import invocation_windows_host_operation as windows
+    monkeypatch.setattr(windows, "_terminate_job", lambda handle, code: False)
+    record = tree.record
+    with pytest.raises(processes.CliProcessInterrupted) as error:
+        run_cli_process(argv=job_argv(tree, "sleep"), prompt="", cwd=record, timeout_seconds=60,
+                        environment=dict(os.environ), user_cancel_requested=lambda: job_ready(record),
+                        contain_process_tree=True)
+    # The started process is still terminated directly, but the rest of the Job is not confirmed.
+    assert "TerminateJobObject failed" in error.value.cleanup_error
+    assert "still running" in error.value.cleanup_error
+    assert processes.cli_process_stop_confirmed(error.value) is False
+    pid, created = (record / "root.pid").read_text().split()
+    assert recorded_gone(int(pid), float(created))
+    assert owned_identity(record, "worker") is not None  # Test hygiene stops it.
+
+
+@WINDOWS
+def test_launch_guard_failure_after_containment_stops_the_whole_job(tree):
+    record = tree.record
+
+    def guard(create):
+        create()
+        wait_for([record / f"{label}.pid" for label in JOB_TREE])
+        raise PermissionError("synthetic guard failure after creation")
+
+    with pytest.raises(processes.CliProcessStartupError) as error:
+        run_cli_process(argv=job_argv(tree, "sleep"), prompt="", cwd=record, timeout_seconds=60,
+                        environment=dict(os.environ), launch_guard=guard, contain_process_tree=True)
+    assert error.value.process_created is True and error.value.cleanup_error is None
+    for label in JOB_TREE:
+        pid, created = (record / f"{label}.pid").read_text().split()
+        assert recorded_gone(int(pid), float(created), seconds=0.5), label
