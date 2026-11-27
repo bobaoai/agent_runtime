@@ -91,7 +91,7 @@ agent-runtime-setup --root "C:\work\my_project" --provider antigravity
 
 它依次做以下几件事，可重复运行；已就绪时不写任何文件：
 
-1. 调用上面的 `setup_runtime` 安装三份 Skill（本地修改的同名 Skill 仍按原规则报告冲突并停止）。
+1. 调用上面的 `setup_runtime` 安装四份随包 Skill（本地修改的同名 Skill 仍按原规则报告冲突并停止）。
 2. 为每个所选 CLI 选定原生程序：`--claude-path`／`--codex-path` 优先；其次是 `provider_cli_paths` 已有值，
    无法启动时保留原值并列入 `missing`，不静默替换；再次是 PATH 上的原生 `claude.exe`／`codex.exe`；最后只在 PATH 中 npm 启动器
    （`claude.cmd`、`codex.cmd`）旁的安装包固定位置查找，例如
@@ -877,6 +877,204 @@ Python 宿主用同名 API：
 `cleanup_test_run_archive(root, receipt, query=..., retention_hold=...)`；隔离测试库可传
 `store=PostgresTestRunArchiveStore.from_dsn(dsn, schema=...)`。
 
+<a id="task-database"></a>
+
+### 0.4.2 原生项目 Agent 的任务数据库 / Task database for native project Agents
+
+运行中的原生项目 Agent 需要把业务数据（例如 MCP 取回的行情）写入数据库并读回时，宿主在 root 的
+`.runtime/config.json` 另配一项 `task_database`。它与 `run_archive`（Runtime 运行记录）和 `release_stores`（定义仓库）
+分开，互不回退；字段与 `run_archive` 相同，只写凭据名：
+
+```json
+{"task_database": {"host": "localhost", "port": 5432, "database": "the_workspace", "user": "task_app",
+                   "schema": "task_data", "password_credential": "project001.postgresql.task_app"}}
+```
+
+schema、普通应用角色与授权由宿主或数据库 owner 事先准备，Runtime 不建 schema、不建角色、不授权。配置后，
+`--native-project` 调用（Claude，或 Codex 加 `--codex-execution-mode host`）的启动 stdin 在位置段之后多一段
+“Runtime Task Database”：当前 Runtime Python 运行 `agent-runtime-task-db --root ROOT` 的准确命令前缀、库名、schema 名，
+以及随包 Skill `agent-runtime-task-data` 的实际文件路径；不含 host、user、凭据名或密码。任务 prompt 不需要、也不应写这些
+内容。记录的 `effective_configuration.task_database` 保存这段描述，`actual_prompt` 是实际 stdin。未配置时，以及
+tool-free、普通 configured 与非原生调用，都不增加任何内容。
+
+`agent-runtime-task-db --root ROOT --sql-file FILE [--params-file FILE]`（Python：
+`agent_runtime.testing.conformance_task_database_access.run_task_database_sql`）每次新开一个连接、一个事务：全部语句成功
+才提交，否则回滚并在 stderr 打印 `error_type`、`sqlstate` 与数据库对语句的说明；连接失败只给 SQLSTATE，凭据客户端失败
+只给错误码。参数文件是 JSON 数组（`%s`）或对象（`%(name)s`），由 psycopg 绑定；对象及含对象的数组按 `jsonb` 传。
+结果 JSON 列出每条语句的 `status`、`rowcount`、`columns` 与 `rows`，numeric 为精确文本、日期时间为 ISO 文本、`bytea`
+为 `{"base64": ...}`。需要 `[postgres]` 可选依赖与已登录的 `wscred.exe`（与 `run_archive` 相同的凭据读取方式）。
+提交的业务数据留在该 schema；`agent-runtime-archive` 的保存与清理从不读写它。
+
+<a id="task-database-example"></a>
+
+**可运行样例。** 用已有 MCP 连接取一段日收盘价，由原生项目 Agent 存入任务数据库并读回，再由宿主用新连接独立读回比较。
+样例只读取你指定的 root（donor），在 `$WorkDir` 下新建本次运行文件夹，其中的 host root 只复制所选 CLI 的程序位置、
+所选 MCP 连接与 `task_database`；注册、selection、Attempt 与记录都在这个文件夹，donor root 不变。运行前需要：
+
+- 一个 Python 环境，已安装 `agent-runtime-core[postgres]`；样例、Runtime 与任务数据库命令都使用它。
+- donor root 的 `.runtime\config.json` 已有：`task_database`；`mcp_servers.<transport>.<连接名>`（例如 Dymon 的
+  `dymon-mcp`，可用 `agent-runtime-setup --mcp` 写入）；建议也有 `provider_cli_paths.<transport>`，否则从 PATH 找原生 CLI。
+- 所选原生 CLI 已登录，且该 MCP 连接已在 CLI 自己的机制里完成登录／授权，能返回所选证券的日收盘价。
+- 宿主已为该 schema 的应用角色授予建表与读写权限；本机 `wscred.exe` 已登录，能取得 `password_credential`。
+
+任务 prompt 只授权 Agent 在 Runtime 提供的任务数据库中建立并写入以 `$Table` 命名、自然键为 `(security, price_date)`
+的样例表，不写数据库命令、root、schema 或 Skill 路径；这些只来自启动描述。两种 CLI 可共用同一张表，重复运行按自然键更新。
+
+```powershell
+$Python = "C:\work\runtime-env\Scripts\python.exe"   # 已安装 agent-runtime-core[postgres]
+$Root = "C:\work\my_project"                         # donor：已配置 task_database 与 MCP 连接的 root
+$WorkDir = "$HOME\rt-task-db-sample"                 # 短英文路径；每次运行新建子文件夹
+$Project = "-"                                       # Agent 的项目目录（已存在）；"-" 表示在运行文件夹内新建
+$Transport = "claude_cli"                            # 或 codex_cli
+$Model = "claude-opus-5-5"; $Effort = "high"         # Codex 需显式给出，例如 gpt-5.5 与 high
+$Connection = "dymon-mcp"                            # donor 中 mcp_servers.<transport> 的连接名
+$Security = "AAPL US Equity"; $Start = "2026-11-16"; $End = "2026-11-20"
+$Table = "mcp_daily_close_sample"
+@'
+import json, re, secrets, sys
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from agent_runtime import (load_runtime_config, module_requirements_preset, register_module,
+                           run_local_workflow_test, selection_from_registration, write_test_run_record)
+from agent_runtime.invocation.invocation_local_resource_preparation import compose_invocation_prompt
+from agent_runtime.testing.conformance_task_database_access import run_task_database_sql
+
+(donor, work, project, transport, model, effort, connection, security, start, end, table) = sys.argv[1:12]
+donor = Path(donor)
+config = load_runtime_config(donor)
+document = json.loads((donor / ".runtime" / "config.json").read_text(encoding="utf-8-sig"))
+binding = config.get("task_database")
+if binding is None or connection not in config["mcp_servers"].get(transport, {}):
+    sys.exit(f"{donor} needs task_database and mcp_servers.{transport}.{connection} in .runtime/config.json")
+if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", table):
+    sys.exit("table must be a lowercase PostgreSQL identifier")
+
+
+def show(step, value):
+    print(f"== {step}\n" + json.dumps(value, ensure_ascii=False, indent=2, default=str), flush=True)
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def schema(ref, properties):
+    return json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": ref, "type": "object",
+                       "properties": properties, "required": sorted(properties), "additionalProperties": False},
+                      indent=2) + "\n"
+
+
+# 1. A new run folder whose host root holds only the donor's CLI path, this MCP connection and task_database.
+run = Path(work) / (f"task-db-{transport.removesuffix('_cli')}-{datetime.now(timezone.utc):%y%m%d%H%M%S}-"
+                    + secrets.token_hex(2))
+host = run / "host"
+host_config = {"attempt_workspace_root": str(run / "attempts"), "task_database": document["task_database"],
+               "mcp_servers": {transport: {connection: document["mcp_servers"][transport][connection]}}}
+if transport in config["provider_cli_paths"]:
+    host_config["provider_cli_paths"] = {transport: str(config["provider_cli_paths"][transport])}
+write(host / ".runtime" / "config.json", json.dumps(host_config, indent=2) + "\n")
+project = run / "project" if project == "-" else Path(project)
+project.mkdir(parents=True, exist_ok=True)
+
+# 2. The task as an ordinary Module source (mcp_data preset), registered and selected by code.
+source = run / "source"
+module = source / ".claude" / "skills" / "task-data-sample" / "runtime_modules" / "task_data_daily_close"
+write(source / ".claude" / "skills" / "task-data-sample" / "SKILL.md",
+      "# Task data sample\n\nModule task_data_daily_close: MCP daily closes kept in the task database.\n")
+write(source / "docs" / "task_data_sample.md",
+      "# Task data sample\n\nFetch daily closes through a declared MCP connection, keep them in the task "
+      "database Runtime provides, and read them back. The host compares the stored rows independently.\n\n"
+      "Module: task_data_daily_close.\n")
+write(module / "prompt.md", (
+    "Fetch market data with an MCP tool, keep it in this task's database, and confirm it by reading it back.\n\n"
+    f"1. Using the tools of the {connection} MCP connection, get the daily closing price of `security` for "
+    "every trading day from `start_date` to `end_date` inclusive. Use only values a tool returns; do not "
+    "estimate or fill gaps.\n"
+    "2. Use the task database Runtime provides for this call. If the table named by `table` does not exist "
+    "there, create it with columns security text, price_date date, close numeric, source_tool text (the MCP "
+    "tool that returned the value), source_record jsonb (that day's record exactly as the tool returned it) "
+    "and written_at timestamptz default now(), with primary key (security, price_date). Do not create or "
+    "change anything else.\n"
+    "3. Write one row per returned trading day; when a row with the same security and price_date exists, "
+    "update close, source_tool, source_record and written_at. Pass the values as parameters, not inside the "
+    "SQL text.\n"
+    "4. In a separate step, read back the rows of `security` from `start_date` to `end_date` from the table, "
+    "ordered by price_date.\n"
+    "5. Return mcp_tool (the MCP tool you used), rows_written (the number of rows your writes inserted or "
+    "updated) and readback (price_date and close of each row exactly as the readback returned them).\n"))
+write(module / "schemas" / "input.schema.json", schema("schema:task_data_daily_close_input@v1", {
+    name: {"type": "string"} for name in ("security", "start_date", "end_date", "table")}))
+write(module / "schemas" / "output.schema.json", schema("schema:task_data_daily_close_output@v1", {
+    "mcp_tool": {"type": "string"}, "rows_written": {"type": "integer"},
+    "readback": {"type": "array", "items": {"type": "object", "required": ["price_date", "close"],
+                 "additionalProperties": False,
+                 "properties": {"price_date": {"type": "string"}, "close": {"type": "string"}}}}}))
+write(module / "module_registration.json", json.dumps({
+    "schema_version": "runtime_module_registration_v4", "skill_id": "task-data-sample",
+    "module_id": "task_data_daily_close", "owner_contract_path": "docs/task_data_sample.md",
+    "input_schema_ref": "schema:task_data_daily_close_input@v1", "input_schema_path": "schemas/input.schema.json",
+    "output_schema_ref": "schema:task_data_daily_close_output@v1",
+    "output_schema_path": "schemas/output.schema.json"}, indent=2) + "\n")
+result = register_module(host, source=module, module_version="v1",
+                         execution_requirements=module_requirements_preset("mcp_data", mcp_connections=(connection,)))
+selection = selection_from_registration(result, root=host)
+
+# 3. One native project call; the task database reaches the Agent only through the startup descriptor.
+payload = {"security": security, "start_date": start, "end_date": end, "table": table}
+record = run_local_workflow_test(host, selection=selection, input_payload=payload, transport_kind=transport,
+                                 model_id=model, reasoning_profile=effort, project_directory=project,
+                                 native_project=True,
+                                 **({"codex_execution_mode": "host"} if transport == "codex_cli" else {}))
+write_test_run_record(run / "record.json", record)
+show("run", {"run_directory": str(run), "status": record["status"], "output": record.get("output"),
+             "failure": record.get("failure_detail")})
+if record["status"] != "completed":
+    sys.exit("the run did not complete; see record.json")
+
+# 4. Code-owned checks: the delivered descriptor, the logged MCP and database calls, and an independent readback.
+output = record["output"]
+configuration = record["provider_trace"]["effective_configuration"]
+descriptor = configuration.get("task_database")
+prompt = record["provider_trace"]["actual_prompt"]
+envelope = prompt if descriptor is None else prompt[len(compose_invocation_prompt(
+    configuration["invocation_locations"], "", task_database=descriptor)):]
+calls = [call for attempt in record["execution_log"]["attempts"] for call in attempt.get("tool_calls") or []]
+entries = ("agent-runtime-task-db", "conformance_task_database_access")
+database_calls = [call for call in calls if call.get("status") == "completed"
+                  and any(entry in json.dumps(call.get("request")) for entry in entries)]
+mcp_calls = [call for call in calls if call.get("status") == "completed" and output["mcp_tool"]
+             and str(call.get("tool_name") or "").endswith(output["mcp_tool"])]
+stored = run_task_database_sql(
+    host, f"SELECT price_date, close, source_tool FROM {binding['schema']}.{table} "
+          "WHERE security = %s AND price_date BETWEEN %s::date AND %s::date ORDER BY price_date",
+    params=[security, start, end])["results"][0]["rows"]
+show("stored rows (new connection)", stored)
+facts = {
+    "descriptor_delivered": descriptor is not None and descriptor["schema"] == binding["schema"],
+    "prompt_names_no_database_details": descriptor is not None and not any(
+        value in envelope for value in (descriptor["schema"], descriptor["skill"], descriptor["command"][2])),
+    "mcp_tool_called": bool(mcp_calls),
+    "database_command_ran": len(database_calls) >= 2,
+    "rows_stored": bool(stored) and output["rows_written"] == len(stored),
+    "agent_readback_matches_stored": [(row["price_date"], Decimal(row["close"])) for row in output["readback"]]
+                                     == [(day, Decimal(close)) for day, close, _ in stored],
+}
+show("checks", facts)
+if not all(facts.values()):
+    sys.exit("a check failed; the rows, record.json and Attempt folder are kept for review")
+'@ | & $Python - $Root $WorkDir $Project $Transport $Model $Effort $Connection $Security $Start $End $Table
+if ($LASTEXITCODE -ne 0) { throw "task database sample stopped at the step printed above (exit $LASTEXITCODE)" }
+```
+
+脚本逐步打印，任一步失败即停止；运行文件夹中的 `record.json` 与 Attempt 文件夹照常保留，可用
+`agent-runtime-inspect --test-run-record ... --view log` 查看实际的 MCP 调用与 `agent-runtime-task-db` 命令，也可再用
+`agent-runtime-archive` 留档。检查由代码完成：记录中送达的描述、日志中成功的 MCP 调用与至少两次数据库命令（写入与读回）、
+Agent 返回的读回与宿主新连接读出的行一致。表中的 `source_tool` 与 `source_record` 保存 MCP 实际返回的来源与当日原始
+记录，宿主可再用自己的数据库连接核对。换 Codex 时把 `$Transport` 改为 `codex_cli` 并给出 Codex 的模型与 effort；
+样例在 Python 中自动加 `codex_execution_mode="host"`。
+
 <a id="upgrade-existing-reviewer"></a>
 
 ### 0.5 升级已有 Reviewer / Upgrade an existing reviewer
@@ -909,7 +1107,7 @@ Reviewer source、准确的 Skill/Module ID、一个获准且未使用的新定�
 **安装已批准的软件包。** 例如已取得 wheel 时：
 
 ```sh
-python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev22-py3-none-any.whl
+python -m pip install --upgrade /absolute/path/to/agent_runtime_core-0.2.0.dev23-py3-none-any.whl
 python -c 'import agent_runtime; from importlib.metadata import version; print(version("agent-runtime-core")); print(agent_runtime.__file__)'
 agent-runtime-registry register-reviewer --help
 agent-runtime-test-run --help

@@ -478,3 +478,107 @@ def test_postgres_write_readback_rollback_and_json_values(tmp_path, monkeypatch,
     finally:
         with psycopg.connect(_TEST_DATABASE_URL, autocommit=True) as connection:
             connection.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+# --- The documented runnable sample -------------------------------------------------------------
+
+_RUNBOOK = Path(__file__).resolve().parents[1] / "docs" / "agent_runtime_registration_runbook.md"
+# A Claude stand-in playing the Agent: one MCP call, a write and a readback through the descriptor's
+# command, and the structured answer; the "table" is a JSON file the host-readback stand-in reads.
+_SAMPLE_AGENT = r'''
+import json, sys
+config = json.load(open(CONFIG, encoding="utf-8"))
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("2.1.999 (stand-in)"); sys.exit(0)
+if args == ["--help"]:
+    print(HELP); sys.exit(0)
+text = sys.stdin.buffer.read().decode("utf-8")
+start = text.index("{", text.index(HEADING))
+descriptor = json.loads(text[start:text.index("\n}\n", start) + 2])
+command = " ".join(descriptor["command"])
+rows = [["2026-11-16", "101.250000"], ["2026-11-17", "102.500000"]]
+with open(config["table"], "w", encoding="utf-8") as stream:
+    json.dump(rows, stream)
+model = args[args.index("--model") + 1]
+def use(identity, name, arguments, result):
+    return [{"type": "assistant", "message": {"model": model, "content": [
+                {"type": "tool_use", "id": identity, "name": name, "input": arguments}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": identity, "is_error": False, "content": result}]}}]
+events = [{"type": "system", "subtype": "init", "model": model, "permissionMode": "dontAsk", "tools": [],
+           "skills": [], "plugins": [], "slash_commands": [], "mcp_servers": []}]
+events += use("m1", "mcp__dymon-mcp__equity__v1_get_pricing", {"security": "AAPL US Equity"}, json.dumps(rows))
+events += use("d1", "Bash", {"command": command + " --sql-file write.sql --params-file rows.json"}, "INSERT 0 2")
+events += use("d2", "Bash", {"command": command + " --sql-file readback.sql"}, json.dumps(rows))
+output = {"mcp_tool": "equity__v1_get_pricing", "rows_written": 2,
+          "readback": [{"price_date": day, "close": close} for day, close in config["answer"]]}
+events.append({"type": "result", "subtype": "success", "is_error": False, "structured_output": output,
+               "modelUsage": {model: {"canonicalModel": model, "outputTokens": 3}},
+               "usage": {"input_tokens": 7, "output_tokens": 3, "cache_read_input_tokens": 0,
+                         "cache_creation_input_tokens": 0}})
+for event in events:
+    print(json.dumps(event))
+'''
+
+
+def _documented_sample() -> tuple[str, list[str]]:
+    """The Python the runbook pipes to the interpreter, and the PowerShell variables it passes, in order."""
+    body = _RUNBOOK.read_text(encoding="utf-8")
+    start = body.index('<a id="task-database-example"></a>')
+    end = body.index("'@ | & $Python - ", start)
+    block = body[start:end]
+    line = body[end:body.index("\n", end)]
+    return block[block.index("@'\n") + 3:], line.split(" - ", 1)[1].split()
+
+
+@pytest.mark.fake_run
+@pytest.mark.parametrize("answer_matches", [True, False])
+def test_documented_sample_runs_and_its_checks_decide(tmp_path, short_root, monkeypatch, capsys, answer_matches):
+    script, variables = _documented_sample()
+    assert variables == ["$Root", "$WorkDir", "$Project", "$Transport", "$Model", "$Effort", "$Connection",
+                         "$Security", "$Start", "$End", "$Table"]
+    stored = [["2026-11-16", "101.250000"], ["2026-11-17", "102.500000"]]
+    answer = stored if answer_matches else [["2026-11-16", "101.250000"], ["2026-11-17", "999"]]
+    config = {"table": str(tmp_path / "table.json"), "answer": answer}
+    (tmp_path / "agent.json").write_text(json.dumps(config), encoding="utf-8")
+    program = _scripted_cli(tmp_path / "bin" / "claude", (
+        f"CONFIG = {str(tmp_path / 'agent.json')!r}\nHELP = {SYNTHETIC_CLAUDE_HELP!r}\n"
+        f"HEADING = {TASK_DATABASE_HEADING!r}\n") + _SAMPLE_AGENT, monkeypatch)
+    donor = short_root / "donor"
+    _config(donor, task_database=_BINDING, provider_cli_paths={"claude_cli": str(program)},
+            mcp_servers={"claude_cli": {"dymon-mcp": {"config": {"type": "http",
+                                                                  "url": "https://mcp.example.invalid/mcp"}}}})
+    before = (donor / ".runtime" / "config.json").read_bytes()
+    readbacks = []
+
+    def host_readback(root, sql, *, params=None, connection_factory=None):
+        readbacks.append((Path(root), sql, params))
+        rows = [[day, close, "equity__v1_get_pricing"]
+                for day, close in json.loads(Path(config["table"]).read_text(encoding="utf-8"))]
+        return {"results": [{"status": "SELECT 2", "rowcount": 2, "columns": ["price_date", "close", "source_tool"],
+                             "rows": rows}]}
+    monkeypatch.setattr(task_db, "run_task_database_sql", host_readback)
+    monkeypatch.setattr(sys, "argv", ["-", str(donor), str(short_root / "work"), "-", "claude_cli", "claude-opus-5-5",
+                                      "high", "dymon-mcp", "AAPL US Equity", "2026-11-16", "2026-11-20",
+                                      "mcp_daily_close_sample"])
+    if answer_matches:
+        exec(compile(script, "runbook:task-database-example", "exec"), {"__name__": "__main__"})
+    else:
+        with pytest.raises(SystemExit, match="a check failed"):
+            exec(compile(script, "runbook:task-database-example", "exec"), {"__name__": "__main__"})
+    printed = capsys.readouterr().out
+    checks = json.loads(printed[printed.index("== checks\n") + len("== checks\n"):].split("\n== ")[0])
+    assert checks == {"descriptor_delivered": True, "prompt_names_no_database_details": True,
+                      "mcp_tool_called": True, "database_command_ran": True, "rows_stored": True,
+                      "agent_readback_matches_stored": answer_matches}
+    (run,) = (short_root / "work").iterdir()
+    (root, sql, params), = readbacks
+    assert root == run / "host" and params == ["AAPL US Equity", "2026-11-16", "2026-11-20"]
+    assert sql.startswith("SELECT price_date, close, source_tool FROM task_probe_data.mcp_daily_close_sample ")
+    # Only the donor's CLI path, the one connection and task_database reach the new host root; the donor is unchanged.
+    host_config = json.loads((run / "host" / ".runtime" / "config.json").read_text(encoding="utf-8"))
+    assert set(host_config) == {"attempt_workspace_root", "task_database", "mcp_servers", "provider_cli_paths"}
+    assert host_config["task_database"] == _BINDING and (donor / ".runtime" / "config.json").read_bytes() == before
+    record = json.loads((run / "record.json").read_text(encoding="utf-8"))
+    assert record["provider_trace"]["effective_configuration"]["task_database"]["schema"] == "task_probe_data"

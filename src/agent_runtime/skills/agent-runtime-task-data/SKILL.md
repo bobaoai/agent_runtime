@@ -23,7 +23,8 @@ the section is absent, this call has no task database; do not look for connectio
 3. Read the JSON it prints. Exit 0 means everything was committed.
 
 Each run is one new connection and one transaction: every statement succeeds and is committed, or the
-whole file is rolled back. Data you commit stays after this call; nothing is cleaned up for you.
+whole file is rolled back. The command manages that transaction, so the file needs no `BEGIN`, `COMMIT` or
+`ROLLBACK`. Data you commit stays after this call; nothing is cleaned up for you.
 
 - Name tables `schema.table` (the schema from the section). Unqualified names also resolve to that schema.
 - Create only the tables the task asks for, with `CREATE TABLE IF NOT EXISTS` when a later run may repeat it.

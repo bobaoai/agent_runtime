@@ -387,6 +387,12 @@ Skills，以按次生成的权限 profile 运行。原生项目模式下 Shell �
 使用看原始日志：Claude 的 init 事件列出工具、Skills、plugins 与连接状态；`Skill`、命令、文件与 MCP 调用由
 `agent-runtime-inspect --view log` 返回。Shell 里发起的 HTTP 请求是命令，不计为 MCP 调用。
 
+**任务数据库。** root 配置了 `task_database` 时，原生项目调用的 stdin 在位置段之后多一段 “Runtime Task Database”：
+运行 `agent-runtime-task-db` 的准确命令前缀、库名、schema 名与随包 `agent-runtime-task-data` Skill 的路径（不含连接
+细节或凭据），并记为 `effective_configuration.task_database`。Agent 经原生 Shell 运行该命令；每次一个事务，结果以
+JSON 返回。未配置时与非原生调用不变。说明与样例见
+[任务数据库](agent_runtime_registration_runbook.md#task-database)。
+
 ```powershell
 # Claude：项目指令与 Skills 原生加载
 agent-runtime-test-run --root $Root --selection $Selection --input $Input `
