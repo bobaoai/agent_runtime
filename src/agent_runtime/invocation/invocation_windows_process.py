@@ -12,6 +12,7 @@ import subprocess
 from .invocation_windows_host_operation import (
     _function, _create_job, _close_handle, _terminate_job, native_program, WindowsCliProcessJob,
 )
+from .invocation_host_platform_selection import merge_environment
 
 
 class _Startup(c.Structure):
@@ -90,6 +91,7 @@ class _Process:
 
 
 def create_contained_process(argv, *, cwd, environment):
+    environment = merge_environment(environment, {}, case_insensitive=True)
     program = native_program(argv, cwd=cwd, environment=environment)
     command = subprocess.list2cmdline(list(argv))
     if len(command) > 32766:
@@ -100,6 +102,16 @@ def create_contained_process(argv, *, cwd, environment):
     descriptors, streams = [], []
     info = _ProcessInfo()
     attributes = None
+    cleanup_errors = []
+    failure = None
+    def release(operation, label):
+        try:
+            operation()
+        except BaseException as error:
+            cleanup_errors.append(f"{label}: {error}")
+    def close_handle(handle):
+        if not _close_handle(handle):
+            raise c.WinError(c.get_last_error())
     try:
         limits = _ExtendedLimits()
         limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -131,8 +143,7 @@ def create_contained_process(argv, *, cwd, environment):
         startup.startup.stdin, startup.startup.stdout, startup.startup.stderr = handles
         startup.attributes = c.cast(attributes, w.LPVOID)
         # Windows variables are case-insensitive; never pass duplicate spellings.
-        env = {key.upper(): str(value) for key, value in environment.items()}
-        env_block = c.create_unicode_buffer("\0".join(f"{key}={env[key]}" for key in sorted(env)) + "\0\0")
+        env_block = c.create_unicode_buffer("\0".join(f"{key}={environment[key]}" for key in sorted(environment, key=str.upper)) + "\0\0")
         flags = 0x00080000 | 0x00000400 | subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         if not _create(program, c.create_unicode_buffer(command), None, None, True, flags,
                        env_block, str(cwd), c.byref(startup), c.byref(info)):
@@ -147,21 +158,34 @@ def create_contained_process(argv, *, cwd, environment):
             descriptors.remove(fd)
         return _Process(argv, info, streams), WindowsCliProcessJob(job)
     except BaseException as exc:
+        failure = exc
         if info.process:
-            _terminate_job(job, 1)
-            confirmed = _wait(info.process, 3000) == 0
-            _close_handle(info.process)
+            confirmed = False
+            try:
+                if not _terminate_job(job, 1):
+                    cleanup_errors.append("created Job could not be terminated")
+                confirmed = _wait(info.process, 3000) == 0
+            except BaseException as error:
+                cleanup_errors.append("process stop: " + str(error))
+            finally:
+                release(lambda: close_handle(info.process), "process handle close")
             if isinstance(exc, Exception):
                 exc.process_created = True
                 exc.cleanup_error = None if confirmed else "created process stop was not confirmed"
         for stream in streams:
-            stream.close()
-        _close_handle(job)
+            release(stream.close, "pipe close")
+        release(lambda: close_handle(job), "Job handle close")
         raise
     finally:
         if attributes is not None:
-            _delete(attributes)
+            release(lambda: _delete(attributes), "attribute list release")
         if info.thread:
-            _close_handle(info.thread)
+            release(lambda: close_handle(info.thread), "thread handle close")
         for fd in descriptors:
-            os.close(fd)
+            release(lambda fd=fd: os.close(fd), "pipe descriptor close")
+        if cleanup_errors and failure is not None:
+            detail = "; ".join(filter(None, [getattr(failure, "cleanup_error", None), *cleanup_errors]))
+            if isinstance(failure, Exception):
+                failure.cleanup_error = detail
+            else:
+                failure.add_note(detail)

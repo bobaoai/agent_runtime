@@ -69,22 +69,29 @@ def read_legacy_task(document: dict) -> TaskDefinition:
 def load_postgres_task(root, selection, *, database_url_env=None, schema=None):
     """Read a legacy dependency set in one read-only snapshot; never migrate it."""
     from .foundation.foundation_environment_setup import load_runtime_config
+    config = load_runtime_config(root)
     if selection.get("release_store"):
-        binding = load_runtime_config(root)["release_stores"][selection["release_store"]]
+        binding = config["release_stores"][selection["release_store"]]
         database_url_env, schema = binding["database_url_env"], binding["schema"]
     if not schema or not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
         raise ValueError("invalid PostgreSQL release schema")
     if not database_url_env or database_url_env not in os.environ:
         raise ValueError("release database environment variable is not configured")
     from .providers import ENVIRONMENT_KEYS
-    if database_url_env.upper() in {key.upper() for key in ENVIRONMENT_KEYS}:
+    from .invocation.invocation_host_platform_selection import HOST_PLATFORM
+    forwarded = HOST_PLATFORM.provider_environment(os.environ, ENVIRONMENT_KEYS | {"CODEX_HOME", "CODEX_CA_CERTIFICATE"})
+    forwarded_names = {key.upper() for key in forwarded}
+    forwarded_names.update(key.upper() for entries in config.get("mcp_servers", {}).values()
+                           for entry in entries.values() for key in entry["environment_keys"])
+    if database_url_env.upper() in forwarded_names:
         raise ValueError("release database variable must not be forwarded to Provider processes")
     if not selection.get("workflow_release_sha256"):
         raise ValueError("PostgreSQL selection requires an exact Workflow content hash")
     import psycopg
     families = {"modules": "runtime_module_release", "workflows": "workflow_release", "schema_assets": "schema_asset_release",
                 "prompt_bundles": "prompt_bundle_release", "execution_profiles": "execution_profile_release"}
-    with psycopg.connect(os.environ[database_url_env]) as connection:
+    with psycopg.connect(os.environ[database_url_env], connect_timeout=8,
+                         options="-c client_encoding=UTF8 -c timezone=UTC") as connection:
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             bundle = {}

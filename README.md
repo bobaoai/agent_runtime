@@ -123,6 +123,20 @@ The record includes actual provider output, raw stdout/stderr bytes (base64), re
 usage, configuration, exit/stop facts and failure details. Business correctness remains
 with the task owner; technical `completed` is not a business approval.
 
+New records label `usage_format=normalized_tokens_v1`. `usage` has five counters:
+`input_tokens` (total input, including caches), `ordinary_input_tokens`,
+`cache_read_tokens`, `cache_creation_tokens`, and `output_tokens`. Missing observations
+remain `null`; cache creation is not reported by Antigravity. Claude's input total is the
+sum of its ordinary, cache-read and cache-creation counters; Codex and Antigravity already
+report inclusive input totals. Nested iteration/thinking details are not added again.
+Original usage is retained in `provider_log.raw_usage`. `model_observation_source` distinguishes
+an assistant-response observation from an initialization report. Historical records without
+`usage_format` retain their original provider-specific usage, rather than being rewritten.
+
+The files inspection view requires an Attempt ownership marker and rejects symlink/junction
+roots. Its default limits are 10,000 entries, 256 MiB read and depth 64; the Python inspector
+accepts `max_entries`, `max_bytes` and `max_depth` to explicitly adjust them.
+
 An optional `--request-id` makes an identical request reusable. A completed/failed/cancelled
 record with confirmed stop is returned without another provider call. Reusing the ID with
 different input or configuration fails. An existing running or stop-uncertain record is

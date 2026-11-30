@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 
@@ -160,7 +161,35 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
         json_bytes({"event": "user", "message": {"content": prompt}}).decode() + "\n", config)
 
 
-def parse_response(transport, raw: bytes, *, model, output_mode):
+def normalize_usage(transport, raw):
+    """Five comparable counters. Missing observations stay None, never guessed zero."""
+    if not isinstance(raw, dict):
+        raise ValueError("provider usage must be an object")
+    def count(key):
+        value = raw.get(key)
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError(f"invalid provider usage counter: {key}")
+        return value
+    total, output = count("input_tokens"), count("output_tokens")
+    if transport == "claude_cli":
+        ordinary = total
+        read, created = count("cache_read_input_tokens"), count("cache_creation_input_tokens")
+        total = ordinary + read + created if all(v is not None for v in (ordinary, read, created)) else None
+    elif transport == "codex_cli":
+        read, created = count("cached_input_tokens"), count("cache_write_input_tokens")
+        ordinary = total - read - created if all(v is not None for v in (total, read, created)) else None
+    elif transport == "antigravity_cli":
+        read, created = count("cache_read_tokens"), None
+        ordinary = total - read if total is not None and read is not None else None
+    else:
+        raise ValueError("unsupported usage transport")
+    if ordinary is not None and ordinary < 0:
+        raise ValueError("provider cache counters exceed total input")
+    return dict(input_tokens=total, ordinary_input_tokens=ordinary, cache_read_tokens=read,
+                cache_creation_tokens=created, output_tokens=output)
+
+
+def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=None):
     events = []
     for line in raw.splitlines():
         try:
@@ -169,6 +198,7 @@ def parse_response(transport, raw: bytes, *, model, output_mode):
             continue
     usage = {}
     observed_model = None
+    model_source = None
     if transport == "claude_cli":
         initial = [e for e in events if e.get("type") == "system" and e.get("subtype") == "init"]
         final = [e for e in events if e.get("type") == "result"]
@@ -180,11 +210,12 @@ def parse_response(transport, raw: bytes, *, model, output_mode):
         observed_model = initial[0].get("model")
         if not isinstance(observed_model, str) or observed_model.removesuffix("[1m]") != model.removesuffix("[1m]"):
             raise ValueError("Claude model differs from requested model")
-        response_models = {e["message"]["model"] for e in events if e.get("type") == "assistant"
+        response_models = {e["message"]["model"].removesuffix("[1m]") for e in events if e.get("type") == "assistant"
                            and isinstance(e.get("message"), dict) and isinstance(e["message"].get("model"), str)}
         if response_models and any(value.removesuffix("[1m]") != model.removesuffix("[1m]") for value in response_models):
             raise ValueError("Claude response model differs from requested model")
-        observed_model = next(iter(response_models)) if len(response_models) == 1 else None
+        observed_model = next(iter(response_models)) if response_models else observed_model.removesuffix("[1m]")
+        model_source = "assistant" if response_models else "initialization"
         value = terminal.get("structured_output") if output_mode == "native_structured_output" else json.loads(terminal.get("result", ""))
         usage = terminal.get("usage") or {}
     elif transport == "codex_cli":
@@ -205,17 +236,15 @@ def parse_response(transport, raw: bytes, *, model, output_mode):
         if final[0].get("status") != "SUCCESS":
             raise ValueError("Antigravity reported a failed invocation")
         observed_model = initial[0]["model"]
+        model_source = "initialization"
         value = final[0].get("structured_output")
         usage = final[0].get("usage") or {}
     if not isinstance(value, dict):
         raise ValueError("CLI did not return the selected structured output object")
     json_bytes(value)
-    return value, usage, observed_model
-
-
-from .foundation.foundation_environment_setup import validate_mcp_connection_entries
-
-_CODEX_MCP_KEY = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+    if provider_log is not None:
+        provider_log.update(raw_usage=usage, model_observation_source=model_source)
+    return value, normalize_usage(transport, usage), observed_model
 
 def installed_agy_program(environment) -> str | None:
     """The official Windows installer's fixed location of agy.exe, or None.

@@ -130,13 +130,16 @@ class WindowsCliProcessJob:
 
 def _environment_value(environment: Mapping, name: str):
     matches = [value for key, value in environment.items() if key.upper() == name.upper()]
-    return matches[0] if matches else None
+    return matches[-1] if matches else None
 
 
 def _native_candidate(name: str, environment: Mapping) -> tuple[str | None, bool]:
     executable = name if Path(name).suffix.lower() == ".exe" else name + ".exe"
     scripts = False
-    for directory in filter(None, (_environment_value(environment, "PATH") or "").split(os.pathsep)):
+    for entry in (_environment_value(environment, "PATH") or "").split(os.pathsep):
+        directory = entry.strip().strip('"')
+        if not directory:
+            continue
         candidate = Path(directory) / executable
         if candidate.is_file():
             return os.path.abspath(candidate), scripts
@@ -177,9 +180,16 @@ def native_program(argv, *, cwd, environment) -> str:
     raise FileNotFoundError(errno.ENOENT, "No native .exe found on the supplied PATH" + detail, name)
 
 
+def _material_reparse(info):
+    # Cloud hydration is a data filter, not a path redirection. Preserve the
+    # existing refusal of other reparse types in Runtime material trees.
+    cloud = (getattr(info, "st_reparse_tag", 0) & ~0xF000) == 0x9000001A
+    return bool(info.st_file_attributes & _REPARSE) and not cloud
+
+
 def _ordinary(path: Path, *, directory: bool):
     info = os.lstat(path)
-    if info.st_file_attributes & _REPARSE or stat.S_ISDIR(info.st_mode) != directory or (
+    if _material_reparse(info) or stat.S_ISDIR(info.st_mode) != directory or (
             not directory and not stat.S_ISREG(info.st_mode)):
         raise ValueError("material tree contains a link, reparse point or special file")
     return info
@@ -375,7 +385,7 @@ class WindowsHostPlatform:
                 for entry in entries:
                     relative = prefix + entry.name
                     info = entry.stat(follow_symlinks=False)
-                    if info.st_file_attributes & _REPARSE:
+                    if _material_reparse(info):
                         raise ValueError("material tree contains a link or reparse point")
                     if stat.S_ISDIR(info.st_mode):
                         directories.add(relative)

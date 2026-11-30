@@ -603,7 +603,7 @@ def _run_cli_process(
     container_stopped = False
 
     def stop_started() -> None:
-        # A contained call the runner ends is stopped as a whole; a natural exit stops nothing more.
+        # Every contained invocation ends its owned descendants, including natural root exit.
         nonlocal container_stopped
         if container is not None:
             container_stopped = True

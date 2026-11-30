@@ -4,10 +4,12 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import hashlib
+import errno
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import time
 from urllib.parse import quote
@@ -65,11 +67,26 @@ def safe_name(value: str, label="name") -> str:
 
 
 def ordinary_path(path: Path, *, root: Path | None = None) -> Path:
-    """Check links and the resolved boundary before reading a selected local file."""
+    """Check the selected endpoint, or every segment below an explicit root.
+
+    Host ancestors and cloud hydration tags do not imply an escaping path.
+    Symlinks/junctions inside the selected scope remain forbidden.
+    """
     path = Path(path).absolute()
-    for part in (path, *path.parents):
-        if part.is_symlink() or getattr(part.lstat(), "st_reparse_tag", 0):
-            raise ValueError(f"links and reparse points are not accepted: {part}")
+    checked = [path]
+    if root is not None:
+        root = Path(root).absolute()
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            raise ValueError("selected path leaves its source directory") from None
+        if ".." in relative.parts:
+            raise ValueError("selected path leaves its source directory")
+        checked = [root.joinpath(*relative.parts[:index]) for index in range(1, len(relative.parts) + 1)]
+    for part in checked:
+        info = part.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in {0xA0000003, 0xA000000C}:
+            raise ValueError(f"symlink or junction in selected path: {part}")
     resolved = path.resolve(strict=True)
     if root is not None and not resolved.is_relative_to(Path(root).resolve(strict=True)):
         raise ValueError("selected path leaves its source directory")
@@ -77,13 +94,18 @@ def ordinary_path(path: Path, *, root: Path | None = None) -> Path:
 
 
 @contextmanager
-def exclusive_file(path: Path):
+def exclusive_file(path: Path, *, busy_message=None):
     from .invocation.invocation_host_platform_selection import HOST_PLATFORM
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
+    if os.path.lexists(path):
         ordinary_path(path)
     with path.open("a+b") as stream:
-        HOST_PLATFORM.acquire_lease_lock(stream)
+        try:
+            HOST_PLATFORM.acquire_lease_lock(stream)
+        except OSError as exc:
+            if busy_message and exc.errno in {errno.EACCES, errno.EAGAIN}:
+                raise RuntimeError(busy_message) from exc
+            raise
         try:
             yield
         finally:
@@ -121,7 +143,7 @@ class TaskDefinition:
                 raise ValueError("task input and output schemas must describe JSON objects")
             Draft202012Validator.check_schema(schema)
             from .foundation.foundation_schema_traversal import iter_json_schema_nodes
-            for node in iter_json_schema_nodes(schema):
+            for _, node in iter_json_schema_nodes(schema):
                 if "$ref" in node and not node["$ref"].startswith("#"):
                     raise ValueError("task schemas must include their referenced definitions locally")
         json_bytes(asdict(self))

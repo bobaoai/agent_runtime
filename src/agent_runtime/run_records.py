@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import stat
 
+from .definitions import ordinary_path, read_json
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
 TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files")
@@ -57,33 +58,54 @@ def _attempts(record: dict) -> list[dict]:
              "project_directory": row.get("project_directory")} for row in rows]
 
 
-def _files(folder: Path) -> list[dict]:
-    """Ordinary files below folder with size and SHA-256; links are listed, never followed."""
+def _files(folder: Path, *, attempt_id, max_entries, max_bytes, max_depth) -> list[dict]:
+    """Bounded inspection of a marked Runtime workspace; links are never followed."""
+    folder = ordinary_path(folder)
+    try:
+        marker = ordinary_path(folder / ".agent_runtime_attempt.json", root=folder)
+        owner = read_json(marker)
+    except (OSError, ValueError) as exc:
+        raise ValueError("workspace ownership marker is missing or unreadable") from exc
+    if not isinstance(owner, dict) or owner.get("attempt_id") != attempt_id:
+        raise ValueError("workspace ownership differs from the selected Attempt")
     rows = []
+    entries_seen, bytes_read = 0, 0
 
-    def visit(current: Path, prefix: str) -> None:
+    def visit(current: Path, prefix: str, depth=0) -> None:
+        nonlocal entries_seen, bytes_read
+        if depth > max_depth:
+            raise ValueError("files view exceeded its depth limit")
         with os.scandir(current) as entries:
-            for entry in sorted(entries, key=lambda item: item.name):
+            for entry in entries:
+                entries_seen += 1
+                if entries_seen > max_entries:
+                    raise ValueError("files view exceeded its entry limit")
                 relative = prefix + entry.name
                 info = entry.stat(follow_symlinks=False)
-                if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                if entry.is_symlink() or getattr(info, "st_reparse_tag", 0) in {0xA0000003, 0xA000000C}:
                     rows.append({"path": relative, "kind": "link"})
                 elif stat.S_ISDIR(info.st_mode):
-                    visit(Path(entry.path), relative + "/")
+                    visit(ordinary_path(Path(entry.path), root=folder), relative + "/", depth + 1)
                 elif stat.S_ISREG(info.st_mode):
                     digest = hashlib.sha256()
-                    with open(entry.path, "rb") as stream:
+                    if bytes_read + info.st_size > max_bytes:
+                        raise ValueError("files view exceeded its byte limit")
+                    with ordinary_path(Path(entry.path), root=folder).open("rb") as stream:
                         for block in iter(lambda: stream.read(1 << 20), b""):
+                            bytes_read += len(block)
+                            if bytes_read > max_bytes:
+                                raise ValueError("files view exceeded its byte limit")
                             digest.update(block)
                     rows.append({"path": relative, "kind": "file", "size": info.st_size, "sha256": digest.hexdigest()})
                 else:
                     rows.append({"path": relative, "kind": "special"})
 
     visit(folder, "")
-    return rows
+    return sorted(rows, key=lambda row: row["path"])
 
 
-def inspect_test_run_record(record, *, view: str = "summary") -> dict:
+def inspect_test_run_record(record, *, view: str = "summary", max_entries: int = 10000,
+                            max_bytes: int = 256 * 1024 * 1024, max_depth: int = 64) -> dict:
     """Show a saved local Test Run record without retyping anything from it.
 
     Args:
@@ -96,6 +118,9 @@ def inspect_test_run_record(record, *, view: str = "summary") -> dict:
             captured before temporary content closed) or files (adds the
             ordinary files of each existing Attempt folder with size and
             SHA-256; links are listed, not followed).
+        max_entries, max_bytes, max_depth: Positive files-view limits. The root
+            must carry the selected Attempt's ownership marker. Exceeding a
+            limit raises rather than returning an apparently complete listing.
     Returns:
         A runtime_test_run_inspection_v1 object: view, record_path, outcome
         (the record's status, or no_record for the error document of a run
@@ -113,6 +138,8 @@ def inspect_test_run_record(record, *, view: str = "summary") -> dict:
     """
     if view not in TEST_RUN_INSPECTION_VIEWS:
         raise ValueError(f"view must be one of {', '.join(TEST_RUN_INSPECTION_VIEWS)}")
+    if any(type(value) is not int or value < 1 for value in (max_entries, max_bytes, max_depth)):
+        raise ValueError("files view limits must be positive integers")
     document, path = _load(record)
     base = {"schema_version": TEST_RUN_INSPECTION_SCHEMA_VERSION, "view": view, "record_path": path,
             "durable_history": "not_available"}
@@ -129,7 +156,8 @@ def inspect_test_run_record(record, *, view: str = "summary") -> dict:
     attempts = _attempts(document)
     result = {**base, "outcome": document.get("status"), "persistence": persistence,
               "identity": {name: document.get(name) for name in _IDENTITY},
-              "definition_selection": document.get("definition_selection"), "attempts": attempts}
+              "definition_selection": document.get("definition_selection"), "attempts": attempts,
+              "usage": document.get("usage"), "usage_format": document.get("usage_format")}
     if view == "output":
         result["output"] = document.get("output")
         result["failure_detail"] = document.get("failure_detail")
@@ -137,7 +165,8 @@ def inspect_test_run_record(record, *, view: str = "summary") -> dict:
         result["execution_log"] = document.get("execution_log")
     elif view == "files":
         for row in attempts:
-            row["files"] = _files(Path(row["workspace_path"])) if row["workspace_exists"] else None
+            row["files"] = _files(Path(row["workspace_path"]), attempt_id=row["attempt_id"],
+                max_entries=max_entries, max_bytes=max_bytes, max_depth=max_depth) if row["workspace_exists"] else None
     return result
 
 

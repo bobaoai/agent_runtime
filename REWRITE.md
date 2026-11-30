@@ -22,7 +22,7 @@ changes and evidence. Unrelated untracked project files have been preserved.
   and its feature-specific tests removed. Native host, process, directory, workspace and schema
   behavior tests have been retained in the new test suite.
 
-Python source count (including __init__.py): **121 files / 56,627 lines → 24 files / 6,629 lines**.
+At `d986937`, Python source count (including __init__.py): **121 files / 56,627 lines → 24 files / 6,629 lines**.
 This is measured source size, not an assertion that the rewrite preserves all retired features.
 
 ## Suggested review order
@@ -66,3 +66,43 @@ Private live records and test XML remain under `.scratch/runtime-rewrite/` and
 - Multi-node Workflows, old execution-Ledger APIs, Temporal, Unix callbacks and Live Inspector
   HTTP are retired. Raw old local definition JSON remains inspectable with registry load --raw.
 - No production migration, package publication, remote push or business task execution was performed.
+
+## Review follow-up after d986937
+
+The first minimal-core review was handled as a separate correction, without restoring
+retired platform models or adding a new service layer.
+
+- Correct the Antigravity fallback import; remove unused provider declarations and CLI setup wrapper.
+- Bound path checks to the selected scope, accept cloud hydration tags and retain symlink/junction checks.
+  Native junction and metadata-tag tests passed; an actual OneDrive sync client was not used for validation.
+- Keep normalized model names with their observation source; retain raw usage and publish five normalized counters.
+- Merge Windows environment variables case-insensitively while preserving spelling; reject invalid native-block
+  entries, omit empty PATH entries and resolve quoted Windows PATH components.
+- Preserve the original process-start failure even when pipe cleanup fails; still release the Job and other handles.
+- Publish matching final canonical/Attempt archive records, including archive_path and the final seal state.
+- Check replay paths, report request-lock contention and missing MCP configuration clearly; bound legacy PG connections
+  and refuse a definition-store DSN variable that is also forwarded to MCP.
+- Restrict files inspection to owned workspaces and explicit traversal/read budgets.
+- Fix the schema-node iteration to reject actual external $ref nodes without confusing property names with schemas.
+
+Validation: 142 passed, 3 skipped; the three PostgreSQL tests separately passed on the isolated local test server.
+The server was stopped after use. A final wheel build/check is included in the test suite.
+
+The two previously failing live fixtures now use an explicit plain-text value description and matching instructions.
+The strict expected value, actual file-content checks and MCP audit checks are unchanged. Runtime still performs no
+second JSON parse. Both checks passed:
+
+- Claude native project: Skill-derived suffix, actual local MCP read (1 call), proof file and returned plain value.
+- Antigravity file task: material read, exact copied text and returned plain value.
+
+The repeatable explicit probe is `tests/runtime/live_acceptance.py`; it is not part of automatic pytest collection.
+Private records: `.scratch/runtime-review-fixes/live/`. Test evidence: `.scratch/runtime-review-fixes.xml` and
+`.scratch/runtime-review-fixes-postgres.xml`. The original failed records remain under `.scratch/runtime-rewrite/`.
+
+Usage definitions follow the provider documentation:
+[Claude caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+[OpenAI usage](https://developers.openai.com/api/docs/guides/agents-api/observability), and
+[Gemini UsageMetadata](https://aistudio.google.com/api-reference/generate-content).
+
+The existing optional workstation wscred archive binding remains unchanged; alternate hosts still use the existing
+connection_factory / from_dsn interfaces. No package publication, remote push or business data migration was performed.

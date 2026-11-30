@@ -18,6 +18,30 @@ import sys
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 
+def merge_environment(source, updates, *, case_insensitive=None):
+    """Merge validated variables, retaining first spelling and latest value."""
+    case_insensitive = sys.platform == "win32" if case_insensitive is None else case_insensitive
+    result, spellings = {}, {}
+    for entries in (source, updates):
+        for key, value in entries.items():
+            if (type(key) is not str or not key or "=" in key or "\x00" in key
+                    or type(value) is not str or "\x00" in value):
+                raise ValueError("invalid environment variable name or value")
+            identity = key.upper() if case_insensitive else key
+            spelling = spellings.setdefault(identity, key)
+            result[spelling] = value
+    return result
+
+
+def environment_value(source, name):
+    """Read a variable using the host's name comparison rules."""
+    insensitive = sys.platform == "win32"
+    for key, value in reversed(tuple(source.items())):
+        if (key.upper() if insensitive else key) == (name.upper() if insensitive else name):
+            return value
+    return None
+
+
 class HostPlatform(Protocol):
     """Operating-system operations that Invocation needs from its host."""
 

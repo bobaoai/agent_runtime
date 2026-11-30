@@ -13,12 +13,12 @@ from . import __version__
 from .definitions import TaskDefinition, atomic_write, digest, exclusive_file, json_bytes, ordinary_path, read_json, safe_name
 from .foundation.foundation_environment_setup import load_runtime_config, setup_runtime
 from .invocation.invocation_cli_logging import captured_cli_streams
-from .invocation.invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory
+from .invocation.invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory, merge_environment, environment_value
 from .invocation.invocation_process_execution import (
     run_cli_process, CliProcessInterrupted, CliProgressChannel, CliProcessStartupError, CliProcessError,
 )
 from .invocation.invocation_workspace_preparation import (
-    prepare_attempt_workspace, lease_attempt_workspace, seal_attempt_workspace, utc_now_instant, validate_project_directory,
+    prepare_attempt_workspace, lease_attempt_workspace, seal_attempt_workspace, utc_now_instant, validate_project_directory, _hold_lease,
 )
 from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call
 
@@ -136,12 +136,14 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                 "read_only_dependencies": list(map(str, dependencies)), "cli_path": str(cli_path) if cli_path else None}
     # JSON roundtrip makes repeated requests compare exactly after disk readback.
     identity = json.loads(json_bytes(identity))
-    with exclusive_file(request_path.with_suffix(".lock")):
-        if request_path.exists():
-            previous = read_json(request_path)
+    with exclusive_file(request_path.with_suffix(".lock"), busy_message=f"request_id {requested!r} is already in use"):
+        if os.path.lexists(request_path):
+            previous = read_json(ordinary_path(request_path, root=root))
             if previous["request"] != identity:
                 raise ValueError("request_id was already used with different task inputs or configuration")
-            record = read_json(previous["record_path"])
+            record = read_json(ordinary_path(previous["record_path"], root=root / ".runtime" / "runs"))
+            if record.get("request_id") != requested or record.get("definition_sha256") != task.sha256:
+                raise ValueError("saved record belongs to a different request or task definition")
             if record["status"] == "running" or not record.get("process", {}).get("stop_confirmed", False):
                 raise RuntimeError("previous invocation has an unknown outcome; inspect its record before an explicit new request")
             return record
@@ -150,13 +152,14 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
         run_path = root / ".runtime" / "runs" / run_id / "record.json"
         attempt = prepare_attempt_workspace(workspace_root=workspace_root,
                     attempt_identity={"attempt_id": attempt_id, "run_id": run_id, "task_id": task.task_id})
+        archive_path = attempt / "archive" / "execution_record.json"
         record = {"schema_version": "runtime_run_record_v1", "run_id": run_id, "task_id": task.task_id,
                   "task_version": task.version, "definition_sha256": task.sha256, "request_id": requested,
                   "status": "running", "persistence": "local", "started_at_utc": utc_now_instant(),
                   "model": options["model_id"], "effort": options["reasoning_profile"], "transport": transport,
                   "runtime_version": __version__, "attempt_id": attempt_id, "record_path": str(run_path),
                   "process": {"stop_confirmed": False}, "output": None, "failure_detail": None,
-                  "attempt_workspaces": [{"attempt_id": attempt_id, "workspace_path": str(attempt), "sealed": False,
+                  "attempt_workspaces": [{"attempt_id": attempt_id, "workspace_path": str(attempt), "archive_path": str(archive_path), "sealed": False,
                                            "project_directory": str(project) if project else None}]}
         atomic_write(run_path, json_bytes(record))
         atomic_write(request_path, json_bytes({"request": identity, "record_path": str(run_path)}))
@@ -189,23 +192,25 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     before_materials = HOST_PLATFORM.material_tree_state(material_dir)
                     cwd = project or scratch
                     connections = config.get("mcp_servers", {}).get(transport, {})
+                    missing = sorted(set(task.mcp_connections) - set(connections))
+                    if missing:
+                        raise ValueError(f"MCP connections {missing} are not configured for {transport} in root/.runtime/config.json")
                     connections = {name: connections[name] for name in task.mcp_connections}
                     if transport == "codex_cli":
                         from .providers import validate_codex_mcp_connections
                         connections = validate_codex_mcp_connections(connections)
                     allowed_environment = ENVIRONMENT_KEYS | ({"CODEX_HOME", "CODEX_CA_CERTIFICATE"} if transport == "codex_cli" else set())
-                    environment = HOST_PLATFORM.provider_environment(os.environ, allowed_environment)
+                    environment = merge_environment(HOST_PLATFORM.provider_environment(os.environ, allowed_environment), {})
                     if transport == "codex_cli":
                         # Pin the host's existing home explicitly. Packaged Windows
                         # clients can otherwise resolve a different default home.
-                        environment.setdefault("CODEX_HOME", str(Path.home() / ".codex"))
-                    for entry in connections.values():
-                        for key in entry["environment_keys"]:
-                            if key in os.environ:
-                                environment[key] = os.environ[key]
-                    environment.update(TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary),
-                                       CLAUDE_CODE_TMPDIR=str(temporary), PYTHONDONTWRITEBYTECODE="1")
-                    environment["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), environment.get("PATH", "")])
+                        environment = merge_environment(environment, {"CODEX_HOME": environment_value(environment, "CODEX_HOME") or str(Path.home() / ".codex")})
+                    forwarded = {key: os.environ[key] for entry in connections.values() for key in entry["environment_keys"] if key in os.environ}
+                    environment = merge_environment(environment, forwarded)
+                    path_parts = [part for part in (environment_value(environment, "PATH") or "").split(os.pathsep) if part.strip().strip('"')]
+                    environment = merge_environment(environment, {"TEMP": str(temporary), "TMP": str(temporary),
+                        "TMPDIR": str(temporary), "CLAUDE_CODE_TMPDIR": str(temporary), "PYTHONDONTWRITEBYTECODE": "1",
+                        "PATH": os.pathsep.join([str(Path(sys.executable).parent), *path_parts])})
                     program = cli_path or config.get("provider_cli_paths", {}).get(transport)
                     program = program or HOST_PLATFORM.resolve_cli_program(TRANSPORTS[transport], environment)
                     if not program and transport == "antigravity_cli":
@@ -278,13 +283,13 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     if HOST_PLATFORM.material_tree_state(material_dir) != before_materials:
                         raise ValueError("read-only material bytes or attributes changed")
                     output, usage, observed = parse_response(transport, outcome.stdout_bytes,
-                        model=options["model_id"], output_mode=task.output_mode)
+                        model=options["model_id"], output_mode=task.output_mode, provider_log=log)
                     if transport == "codex_cli":
                         from .invocation.invocation_schema_projection import normalize_codex_native_output
                         output = normalize_codex_native_output(payload=output, canonical_schema=task.output_schema)
                     Draft202012Validator(task.output_schema).validate(output)
                     atomic_write(attempt / "output.json", json_bytes(output))
-                    record.update(status="completed", output=output, usage=usage, observed_model=observed)
+                    record.update(status="completed", output=output, usage=usage, usage_format="normalized_tokens_v1", observed_model=observed)
             except (Exception, KeyboardInterrupt) as exc:
                 if hasattr(exc, "stdout_bytes"):
                     log.update(captured_cli_streams(exc))
@@ -303,12 +308,17 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             record["execution_log"] = {"attempts": [{"attempt_id": attempt_id, "provider_log": log,
                                                        "failure_detail": record["failure_detail"]}]}
             atomic_write(run_path, json_bytes(record))
-            atomic_write(attempt / "archive" / "execution_record.json", json_bytes(record))
+            atomic_write(archive_path, json_bytes(record))
         if log["stop_confirmed"]:
             try:
                 seal_attempt_workspace(workspace_root=workspace_root, attempt_id=attempt_id, effective_at_utc=utc_now_instant())
                 record["attempt_workspaces"][0]["sealed"] = True
             except OSError as exc:
                 record["attempt_workspaces"][0]["seal_error"] = str(exc)
-        atomic_write(run_path, json_bytes(record))
+        # Publish identical final snapshots while holding the sealed workspace's
+        # lease; the canonical record is published last.
+        with _hold_lease(attempt):
+            snapshot = json_bytes(record)
+            atomic_write(archive_path, snapshot)
+            atomic_write(run_path, snapshot)
         return record

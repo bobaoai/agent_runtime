@@ -1,6 +1,7 @@
 """Small public command surfaces for registration, execution, inspection and setup."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -143,7 +144,7 @@ def run_main(argv=None):
 
     def operation():
         from .runtime import run_task
-        if args.record_out and args.record_out.exists():
+        if args.record_out and os.path.lexists(args.record_out):
             raise FileExistsError("record output already exists")
         if args.workflow_ref:
             from .legacy import load_postgres_task
@@ -168,11 +169,3 @@ def inspect_main(argv=None):
     args = parser.parse_args(argv)
     from .run_records import inspect_test_run_record
     return _perform(lambda: inspect_test_run_record(args.record, view=args.view))
-
-
-def setup_main(argv=None):
-    parser = _parser("Install local Runtime configuration and operator Skills without changing business files.")
-    parser.add_argument("--root", type=Path, required=True)
-    args = parser.parse_args(argv)
-    from .foundation.foundation_environment_setup import setup_runtime
-    return _perform(lambda: {"root": str(args.root.resolve()), "files": list(map(str, setup_runtime(args.root)))})
