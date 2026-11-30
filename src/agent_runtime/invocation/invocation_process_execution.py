@@ -529,6 +529,15 @@ def _run_cli_process(
                 return False
             return True
 
+    def deliver_bytes(line: bytes) -> bool:
+        # Raw capture is authoritative. Non-UTF-8 diagnostics are not protocol
+        # events: replacing invalid bytes could fabricate a valid JSON result.
+        try:
+            text = line.decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+        return deliver(text)
+
     def drain(stream, index: int) -> None:
         nonlocal total, failure
         pending = bytearray()
@@ -550,10 +559,10 @@ def _run_cli_process(
                     while b"\n" in pending:
                         line, _, rest = pending.partition(b"\n")
                         pending = rest
-                        if not deliver(line.decode("utf-8")):
+                        if not deliver_bytes(line):
                             break
             if pending and on_stdout_line is not None and not stopped.is_set() and not exhausted.is_set():
-                deliver(pending.decode("utf-8"))
+                deliver_bytes(pending)
         except Exception as exc:
             callback_errors.append(exc)
             mark_failure("stream_error")
@@ -568,7 +577,11 @@ def _run_cli_process(
         except (BrokenPipeError, OSError):
             pass
         finally:
-            process.stdin.close()
+            try:
+                process.stdin.close()
+            except OSError:
+                # BufferedWriter.close may flush again after the child exited.
+                pass
 
     workers = [Thread(target=drain, args=(process.stdout, 0), daemon=True),
                Thread(target=drain, args=(process.stderr, 1), daemon=True),
@@ -608,90 +621,110 @@ def _run_cli_process(
         else:
             HOST_PLATFORM.stop_cli_process(process)
     try:
-        while process.poll() is None:
-            if progress_channel is not None:
-                progress_channel._heartbeat_if_quiet(time.monotonic())
-            if time.monotonic() >= deadline:
-                mark_failure("timeout")
-                break
-            if interrupted.requested or (user_cancel_requested is not None and user_cancel_requested()):
-                interrupted.requested = True
-                mark_failure("cancelled")
-                break
-            if failure is not None:
-                break
-            if cancel_requested is not None and cancel_requested():
-                mark_failure("resource_closed")
-                break
-            exhausted.wait(0.02)
-    except KeyboardInterrupt:
-        interrupted.requested = True
-        mark_failure("cancelled")
-    except Exception as exc:
-        callback_errors.append(exc)
-        mark_failure("resource_closed")
-    finally:
-        # Stop the started process first; readable pipe ends stay open so the
-        # workers drain what was already written.
         try:
-            stop_started()
+            while process.poll() is None:
+                if progress_channel is not None:
+                    progress_channel._heartbeat_if_quiet(time.monotonic())
+                if time.monotonic() >= deadline:
+                    mark_failure("timeout")
+                    break
+                if interrupted.requested or (user_cancel_requested is not None and user_cancel_requested()):
+                    interrupted.requested = True
+                    mark_failure("cancelled")
+                    break
+                if failure is not None:
+                    break
+                if cancel_requested is not None and cancel_requested():
+                    mark_failure("resource_closed")
+                    break
+                exhausted.wait(0.02)
         except KeyboardInterrupt:
             interrupted.requested = True
             mark_failure("cancelled")
+        except Exception as exc:
+            callback_errors.append(exc)
+            mark_failure("resource_closed")
+        finally:
+            # Stop the started process first; readable pipe ends stay open so the
+            # workers drain what was already written.
             try:
                 stop_started()
-            except (Exception, KeyboardInterrupt) as exc:
-                cleanup_errors.append("Interrupted process stop: " + str(exc))
-        except Exception as exc:
-            cleanup_errors.append(str(exc))
-        for worker in workers:
-            try:
-                worker.join(timeout=1)
             except KeyboardInterrupt:
                 interrupted.requested = True
-                cleanup_errors.append("Interrupted output-worker join")
-    # Workers close their own streams; one still blocked (a pipe another process
-    # holds open) is a log-completeness fact, not a failure to stop the started process.
-    output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
-    # Fix the handoff: wait for any observer call in flight, then close delivery and
-    # capture together. A worker still blocked on a held pipe neither appends nor
-    # calls the observer after this point, so the returned facts cannot change.
-    fenced = delivery.acquire(timeout=_DELIVERY_FENCE_SECONDS)
-    try:
+                mark_failure("cancelled")
+                try:
+                    stop_started()
+                except (Exception, KeyboardInterrupt) as exc:
+                    cleanup_errors.append("Interrupted process stop: " + str(exc))
+            except Exception as exc:
+                cleanup_errors.append(str(exc))
+            for worker in workers:
+                try:
+                    worker.join(timeout=1)
+                except KeyboardInterrupt:
+                    interrupted.requested = True
+                    cleanup_errors.append("Interrupted output-worker join")
+        # Workers close their own streams; one still blocked (a pipe another process
+        # holds open) is a log-completeness fact, not a failure to stop the started process.
+        output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
+        # Fix the handoff: wait for any observer call in flight, then close delivery and
+        # capture together. A worker still blocked on a held pipe neither appends nor
+        # calls the observer after this point, so the returned facts cannot change.
+        fenced = delivery.acquire(timeout=_DELIVERY_FENCE_SECONDS)
+        try:
+            with lock:
+                handed_off = True
+                stdout_bytes, stderr_bytes = map(bytes, captured)
+        finally:
+            if fenced:
+                delivery.release()
+        if not fenced:
+            # An observer call is still running: it may change caller state after return,
+            # so this invocation cannot be reported as a clean result.
+            callback_errors.append(RuntimeError("CLI event observer did not return before the result handoff"))
+            mark_failure("stream_error")
+        if cleanup_errors:
+            mark_failure("cleanup_error")
+    except KeyboardInterrupt:
+        interrupted.requested = True
+        mark_failure("cancelled")
         with lock:
             handed_off = True
             stdout_bytes, stderr_bytes = map(bytes, captured)
+        output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
+    except BaseException:
+        # Preserve SystemExit and other non-Exception failures, but release the
+        # owned Job and stop delivery even if they arrive during the handoff.
+        mark_failure("resource_closed")
+        with lock:
+            handed_off = True
+        raise
     finally:
-        if fenced:
-            delivery.release()
-    if not fenced:
-        # An observer call is still running: it may change caller state after return,
-        # so this invocation cannot be reported as a clean result.
-        callback_errors.append(RuntimeError("CLI event observer did not return before the result handoff"))
-        mark_failure("stream_error")
-    if cleanup_errors:
-        mark_failure("cleanup_error")
-    if container is not None:
-        # The handoff is settled. A call that is failing or interrupted, including by a late observer or
-        # stream failure after the started process exited, stops its whole container before release.
-        if (failure is not None or interrupted.requested) and not container_stopped:
-            try:
-                container.stop(process)
-            except KeyboardInterrupt:
-                interrupted.requested = True
-                cleanup_errors.append("Interrupted CLI process Job stop")
-            except Exception as exc:
-                cleanup_errors.append(str(exc))
         try:
-            container.close()
-        except Exception as exc:
-            cleanup_errors.append("CLI process Job could not be closed: " + str(exc))
+            if container is not None:
+                # The handoff is settled. A call that is failing or interrupted, including by a late observer or
+                # stream failure after the started process exited, stops its whole container before release.
+                try:
+                    if (failure is not None or interrupted.requested) and not container_stopped:
+                        try:
+                            container.stop(process)
+                        except KeyboardInterrupt:
+                            interrupted.requested = True
+                            cleanup_errors.append("Interrupted CLI process Job stop")
+                        except Exception as exc:
+                            cleanup_errors.append(str(exc))
+                finally:
+                    try:
+                        container.close()
+                    except Exception as exc:
+                        cleanup_errors.append("CLI process Job could not be closed: " + str(exc))
+        finally:
+            if progress_channel is not None:
+                progress_channel._finish()
     cleanup_error = "; ".join(cleanup_errors) or None
     stream_error = "; ".join(map(str, callback_errors)) or None
     if cleanup_error:
         mark_failure("cleanup_error")
-    if progress_channel is not None:
-        progress_channel._finish()
     stdout, stderr = (value.decode("utf-8", errors="replace") for value in (stdout_bytes, stderr_bytes))
     if interrupted.requested or failure == "cancelled":
         raise CliProcessInterrupted(returncode=process.returncode, output=stdout, stderr=stderr,
@@ -739,6 +772,8 @@ def run_cli_process(
     output. On the main thread, the default SIGINT behavior is deferred until
     cleanup and captured-byte handoff; the previous handler is always restored.
     Custom handlers and non-main-thread signal policy are not replaced.
+    Non-UTF-8 stdout lines remain in raw capture but are not delivered as
+    protocol events; display strings use replacement decoding only at handoff.
     An optional trusted cancel_requested callback stops resource-bound commands
     with resource_closed, not a forged user interruption. It is checked before
     process creation and during waiting; the launch guard still orders creation

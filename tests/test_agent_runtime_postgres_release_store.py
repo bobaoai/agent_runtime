@@ -479,7 +479,7 @@ def test_postgres_store_reports_unknown_schema_without_creating_it() -> None:
     installation = store.installed_schema_release()
 
     assert installation.state == "unknown"
-    assert cursor.statements[0] == "SET TRANSACTION READ ONLY"
+    assert cursor.statements[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
     assert not any("CREATE" in statement for statement in cursor.statements)
 
 

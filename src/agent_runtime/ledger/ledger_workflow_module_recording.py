@@ -963,7 +963,12 @@ class WorkflowModuleLedgerRecorder:
                 authorization_observation_sha256
             ),
         )
-        self._tool_grants.setdefault(intent.attempt_id, []).append(evidence)
+        tool_grants = self._tool_grants.setdefault(intent.attempt_id, [])
+        prior = next((item for item in tool_grants if item.grant.grant_id == committed.grant_id), None)
+        if prior is None:
+            tool_grants.append(evidence)
+        elif prior != evidence:
+            raise ValueError("replayed tool authorization evidence differs from the committed grant")
         return committed
 
     def finalize_attempt(

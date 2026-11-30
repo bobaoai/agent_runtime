@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="17" skipped="2" tests="21" time="2.418" timestamp="2026-11-30T18:32:27.462041+08:00" hostname="SE-AVD-526"><testcase classname="tests.test_agent_runtime_review_regressions" name="test_content_hash_binding_is_order_independent[False]" time="0.005"><failure message="AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'&#10; +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = ExecutionInputRef(execution_input_id='review_input', workflow_execution_id='execution_synthetic_001', input_type_id='i...cccccccccccccccccccc', byte_size=0, media_type='text/plain', recorded_at_utc='2026-08-02T12:00:00Z', logical_name=None).input_sha256">tests\test_agent_runtime_review_regressions.py:42: in test_content_hash_binding_is_order_independent
+    assert hashes[content.input_ref] == content.input_sha256
+E   AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+E    +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = ExecutionInputRef(execution_input_id='review_input', workflow_execution_id='execution_synthetic_001', input_type_id='i...cccccccccccccccccccc', byte_size=0, media_type='text/plain', recorded_at_utc='2026-08-02T12:00:00Z', logical_name=None).input_sha256</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_content_hash_binding_is_order_independent[True]" time="0.002" /><testcase classname="tests.test_agent_runtime_review_regressions" name="test_prompt_reference_uses_the_declared_prompt_hash" time="0.001"><failure message="AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'&#10; +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = WorkflowModuleExecutionVariantRecord(workflow_execution_id='execution_synthetic_001', module_run_id='module_synthetic_...222222222222222222222222222222222222222', recorded_at_utc='2026-08-02T12:00:00Z', prompt_envelope_ref='content:shared').prompt_sha256">tests\test_agent_runtime_review_regressions.py:49: in test_prompt_reference_uses_the_declared_prompt_hash
+    assert hashes[variant.prompt_envelope_ref] == variant.prompt_sha256
+E   AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+E    +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = WorkflowModuleExecutionVariantRecord(workflow_execution_id='execution_synthetic_001', module_run_id='module_synthetic_...222222222222222222222222222222222222222', recorded_at_utc='2026-08-02T12:00:00Z', prompt_envelope_ref='content:shared').prompt_sha256</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_unhashed_reference_never_erases_an_existing_content_hash[False]" time="0.002"><failure message="AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'&#10; +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = ExecutionInputRef(execution_input_id='review_input', workflow_execution_id='execution_synthetic_001', input_type_id='i...cccccccccccccccccccc', byte_size=0, media_type='text/plain', recorded_at_utc='2026-08-02T12:00:00Z', logical_name=None).input_sha256">tests\test_agent_runtime_review_regressions.py:61: in test_unhashed_reference_never_erases_an_existing_content_hash
+    assert hashes[content.input_ref] == content.input_sha256
+E   AssertionError: assert None == 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+E    +  where 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' = ExecutionInputRef(execution_input_id='review_input', workflow_execution_id='execution_synthetic_001', input_type_id='i...cccccccccccccccccccc', byte_size=0, media_type='text/plain', recorded_at_utc='2026-08-02T12:00:00Z', logical_name=None).input_sha256</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_unhashed_reference_never_erases_an_existing_content_hash[True]" time="0.001" /><testcase classname="tests.test_agent_runtime_review_regressions" name="test_conflicting_content_hashes_fail_closed[False]" time="0.001"><failure message="Failed: DID NOT RAISE ValueError">tests\test_agent_runtime_review_regressions.py:70: in test_conflicting_content_hashes_fail_closed
+    with pytest.raises(ValueError, match="conflicting.*hash"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_conflicting_content_hashes_fail_closed[True]" time="0.001"><failure message="Failed: DID NOT RAISE ValueError">tests\test_agent_runtime_review_regressions.py:70: in test_conflicting_content_hashes_fail_closed
+    with pytest.raises(ValueError, match="conflicting.*hash"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_execution_contract_exports_are_importable" time="0.000"><failure message="assert False&#10; +  where False = all(&lt;generator object test_execution_contract_exports_are_importable.&lt;locals&gt;.&lt;genexpr&gt; at 0x0000029A3C3B8580&gt;)">tests\test_agent_runtime_review_regressions.py:77: in test_execution_contract_exports_are_importable
+    assert all(hasattr(contract, name) for name in contract.__all__)
+E   assert False
+E    +  where False = all(&lt;generator object test_execution_contract_exports_are_importable.&lt;locals&gt;.&lt;genexpr&gt; at 0x0000029A3C3B8580&gt;)</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_release_catalog_read_uses_one_read_only_snapshot" time="0.001"><failure message="AssertionError: assert 'SELECT pg_ca..._regclass(%s)' == 'SET TRANSACT...EAD READ ONLY'&#10;  &#10;  - SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY&#10;  + SELECT pg_catalog.to_regclass(%s)">tests\test_agent_runtime_review_regressions.py:87: in test_release_catalog_read_uses_one_read_only_snapshot
+    assert cursor.statements[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+E   AssertionError: assert 'SELECT pg_ca..._regclass(%s)' == 'SET TRANSACT...EAD READ ONLY'
+E     
+E     - SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY
+E     + SELECT pg_catalog.to_regclass(%s)</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_non_utf8_diagnostics_preserve_bytes_without_becoming_protocol_events[True]" time="0.172"><failure message="agent_runtime.invocation.invocation_process_execution.CliProcessError: CLI stream processing failed; stream processing: 'utf-8' codec can't decode byte 0xff in position 11: invalid start byte (process exit code: 0)">tests\test_agent_runtime_review_regressions.py:98: in test_non_utf8_diagnostics_preserve_bytes_without_becoming_protocol_events
+    result = process_runner.run_cli_process(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\invocation\invocation_process_execution.py:763: in run_cli_process
+    return _run_cli_process(argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
+..\..\..\rt-fix24\astra-core\src\agent_runtime\invocation\invocation_process_execution.py:715: in _run_cli_process
+    raise CliProcessError(process.returncode, argv, stop_reason=failure, message=message,
+E   agent_runtime.invocation.invocation_process_execution.CliProcessError: CLI stream processing failed; stream processing: 'utf-8' codec can't decode byte 0xff in position 11: invalid start byte (process exit code: 0)</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_non_utf8_diagnostics_preserve_bytes_without_becoming_protocol_events[False]" time="0.277"><failure message="agent_runtime.invocation.invocation_process_execution.CliProcessError: CLI stream processing failed; stream processing: 'utf-8' codec can't decode byte 0xff in position 11: invalid start byte (process exit code: 0)">tests\test_agent_runtime_review_regressions.py:98: in test_non_utf8_diagnostics_preserve_bytes_without_becoming_protocol_events
+    result = process_runner.run_cli_process(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\invocation\invocation_process_execution.py:763: in run_cli_process
+    return _run_cli_process(argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
+..\..\..\rt-fix24\astra-core\src\agent_runtime\invocation\invocation_process_execution.py:715: in _run_cli_process
+    raise CliProcessError(process.returncode, argv, stop_reason=failure, message=message,
+E   agent_runtime.invocation.invocation_process_execution.CliProcessError: CLI stream processing failed; stream processing: 'utf-8' codec can't decode byte 0xff in position 11: invalid start byte (process exit code: 0)</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_early_stdin_close_error_does_not_escape_worker" time="0.214"><failure message="AssertionError: assert not [_thread._ExceptHookArgs(exc_type=&lt;class 'OSError'&gt;, exc_value=OSError(22, 'buffered close after child exit'), exc_traceback=&lt;traceback object at 0x0000029A3C507D80&gt;, thread=&lt;Thread(Thread-9 (write_input), stopped daemon 11744)&gt;)]">tests\test_agent_runtime_review_regressions.py:138: in test_early_stdin_close_error_does_not_escape_worker
+    assert not failures
+E   AssertionError: assert not [_thread._ExceptHookArgs(exc_type=&lt;class 'OSError'&gt;, exc_value=OSError(22, 'buffered close after child exit'), exc_traceback=&lt;traceback object at 0x0000029A3C507D80&gt;, thread=&lt;Thread(Thread-9 (write_input), stopped daemon 11744)&gt;)]</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_handoff_interruption_releases_container_and_finishes_progress[KeyboardInterrupt-False]" time="0.192"><failure message="AssertionError: assert False&#10; +  where False = isinstance(KeyboardInterrupt('handoff interrupted'), &lt;class 'agent_runtime.invocation.invocation_process_execution.CliProcessInterrupted'&gt;)&#10; +    where KeyboardInterrupt('handoff interrupted') = &lt;ExceptionInfo KeyboardInterrupt('handoff interrupted') tblen=4&gt;.value">tests\test_agent_runtime_review_regressions.py:193: in test_handoff_interruption_releases_container_and_finishes_progress
+    assert isinstance(raised.value, expected)
+E   AssertionError: assert False
+E    +  where False = isinstance(KeyboardInterrupt('handoff interrupted'), &lt;class 'agent_runtime.invocation.invocation_process_execution.CliProcessInterrupted'&gt;)
+E    +    where KeyboardInterrupt('handoff interrupted') = &lt;ExceptionInfo KeyboardInterrupt('handoff interrupted') tblen=4&gt;.value</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_handoff_interruption_releases_container_and_finishes_progress[SystemExit-False]" time="0.101"><failure message="AssertionError: assert [] == ['stop', 'close', 'finish']&#10;  &#10;  Right contains 3 more items, first extra item: 'stop'&#10;  Use -v to get more diff">tests\test_agent_runtime_review_regressions.py:194: in test_handoff_interruption_releases_container_and_finishes_progress
+    assert events == ["stop", "close", "finish"]
+E   AssertionError: assert [] == ['stop', 'close', 'finish']
+E     
+E     Right contains 3 more items, first extra item: 'stop'
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_handoff_interruption_releases_container_and_finishes_progress[SystemExit-True]" time="0.101"><failure message="AssertionError: assert [] == ['stop', 'close', 'finish']&#10;  &#10;  Right contains 3 more items, first extra item: 'stop'&#10;  Use -v to get more diff">tests\test_agent_runtime_review_regressions.py:194: in test_handoff_interruption_releases_container_and_finishes_progress
+    assert events == ["stop", "close", "finish"]
+E   AssertionError: assert [] == ['stop', 'close', 'finish']
+E     
+E     Right contains 3 more items, first extra item: 'stop'
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_native_structured_output_does_not_fall_back_to_text" time="0.341"><failure message="AssertionError: assert 'completed' == 'failed'&#10;  &#10;  - failed&#10;  + completed">tests\test_agent_runtime_review_regressions.py:207: in test_native_structured_output_does_not_fall_back_to_text
+    assert run.attempts[0].status == "failed"
+E   AssertionError: assert 'completed' == 'failed'
+E     
+E     - failed
+E     + completed</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_repeated_tool_authorization_still_commits_one_observed_call[host]" time="0.049"><failure message="AssertionError: assert 'failed' == 'completed'&#10;  &#10;  - completed&#10;  + failed">tests\test_agent_runtime_review_regressions.py:241: in test_repeated_tool_authorization_still_commits_one_observed_call
+    assert run.attempts[0].status == "completed"
+E   AssertionError: assert 'failed' == 'completed'
+E     
+E     - completed
+E     + failed</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_repeated_tool_authorization_still_commits_one_observed_call[recorder]" time="0.057"><failure message="PermissionError: authorized tool grants differ from provider observations">tests\test_agent_runtime_review_regressions.py:239: in test_repeated_tool_authorization_still_commits_one_observed_call
+    run = run_workflow_module(**options, ledger=InMemoryModuleExecutionLedger(),
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_module_invocation.py:1065: in run_workflow_module
+    return _run_module(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_module_invocation.py:1324: in _run_module
+    attempt, attempt_outputs = _execute_attempt(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_module_invocation.py:1763: in _execute_attempt
+    return authority.controller.finalize_under_current_fence(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_authorization_coordination.py:463: in finalize_under_current_fence
+    return self._ledger.commit_under_current_fence(binding_ref, operation)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_authorization_coordination.py:233: in commit_under_current_fence
+    return operation(self.current_fence(binding_ref))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_module_invocation.py:1748: in finalize
+    workflow_ledger.finalize_attempt(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\ledger\ledger_workflow_module_recording.py:1122: in finalize_attempt
+    raise PermissionError(
+E   PermissionError: authorized tool grants differ from provider observations</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_registered_promptless_module_completes_and_replays" time="0.101"><failure message="AttributeError: 'NoneType' object has no attribute 'artifact_ref'">tests\test_agent_runtime_review_regressions.py:286: in test_registered_promptless_module_completes_and_replays
+    result = run_registered_workflow_module(**options)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\execution\execution_module_invocation.py:876: in run_registered_workflow_module
+    artifacts = tuple({ref.artifact_ref: ref for ref in (task, prompt_ref, *evidence)}.values())
+                       ^^^^^^^^^^^^^^^^
+E   AttributeError: 'NoneType' object has no attribute 'artifact_ref'</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_concurrent_registry_publish_does_not_tear_reader_snapshot" time="0.002"><skipped type="pytest.skip" message="requires AGENT_RUNTIME_TEST_DATABASE_URL">C:\Users\bokan.bao\Documents\github\agent_runtime_windows\tests\test_agent_runtime_review_regressions.py:293: requires AGENT_RUNTIME_TEST_DATABASE_URL</skipped></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_postgres_content_commit_enforces_prompt_hash_after_input_reference" time="0.000"><skipped type="pytest.skip" message="requires AGENT_RUNTIME_TEST_DATABASE_URL">C:\Users\bokan.bao\Documents\github\agent_runtime_windows\tests\test_agent_runtime_review_regressions.py:341: requires AGENT_RUNTIME_TEST_DATABASE_URL</skipped></testcase></testsuite></testsuites>

@@ -236,6 +236,7 @@ class _AttemptExecutionHost:
         }
         self._staged: dict[str, tuple[OutputSubmission, bytes]] = {}
         self._authorized_operation_names: list[str] = []
+        self._authorized_operation_requests: dict[str, ProviderOperationIntent] = {}
         self._operation_execution_error: Exception | None = None
 
     def read_authorized_input(self, local_handle: str) -> bytes:
@@ -399,6 +400,9 @@ class _AttemptExecutionHost:
                 "dynamic operation is absent from the Profile and Module closure"
             )
 
+        prior_request = self._authorized_operation_requests.get(request.idempotency_key)
+        if prior_request is not None and prior_request != request:
+            raise ValueError("replayed operation intent differs from the authorized request")
         observed_at_utc = self._clock()
         authority = self._authority
         resource_ref = f"gateway-resource:{request.resource_id}"
@@ -479,7 +483,9 @@ class _AttemptExecutionHost:
             recorded_at_utc=observed_at_utc,
         )
         receipt.validate()
-        self._authorized_operation_names.append(request.action_id)
+        if prior_request is None:
+            self._authorized_operation_names.append(request.action_id)
+            self._authorized_operation_requests[request.idempotency_key] = request
         return receipt
 
     def assert_tool_observation_closure(
@@ -873,7 +879,7 @@ def run_registered_workflow_module(
     )
     authority = ModuleExecutionAuthority(controller, admission.binding, operation_client,
                                          enforcing_gateway_id, environment_id)
-    artifacts = tuple({ref.artifact_ref: ref for ref in (task, prompt_ref, *evidence)}.values())
+    artifacts = tuple({ref.artifact_ref: ref for ref in (task, prompt_ref, *evidence) if ref is not None}.values())
     execution = WorkflowExecutionRecord(
         workflow_execution_id=execution_id, workflow_id=workflow.workflow_id,
         workflow_contract_version=workflow.workflow_contract_version, tenant_id=envelope.tenant_id,
@@ -913,7 +919,8 @@ def run_registered_workflow_module(
         raise RuntimeError("execution already started; existing Runtime recovery is required")
     return run_workflow_module(
         request, release_registry=release_registry, adapters=adapters, artifact_host=artifact_host,
-        ledger=InMemoryModuleExecutionLedger(), workflow_ledger=recorder, authority=authority, clock=clock,
+        ledger=InMemoryModuleExecutionLedger(), workflow_ledger=recorder,
+        authority=authority if module.declared_operation_ids else None, clock=clock,
     )
 
 

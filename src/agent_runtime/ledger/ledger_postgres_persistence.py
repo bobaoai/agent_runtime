@@ -1277,27 +1277,33 @@ def _persisted_record_matches(
 def _referenced_content_hashes(
     trace: RuntimeExecutionTrace,
 ) -> dict[str, str | None]:
+    """Collect declared scalar refs without weakening an earlier hash binding.
+
+    Historical field spellings remain readable. An unhashed reference cannot
+    erase a hash, and two different declared hashes are an integrity error,
+    independent of record order. This does not broaden which refs are visible.
+    """
     references: dict[str, str | None] = {}
+    hash_aliases = {"prompt_envelope_ref": "prompt_sha256",
+                    "entitlement_snapshot_ref": "entitlement_snapshot_hash"}
     for record in trace.records:
         payload = _persisted_record_as_dict(record)["record"]
         for key, value in payload.items():
-            if not isinstance(value, str):
+            if not isinstance(value, str) or not key.endswith("_ref"):
                 continue
-            hash_key = None
-            if key.endswith("_ref"):
-                hash_key = f"{key[:-4]}_sha256"
-            elif key == "input_ref":
-                hash_key = "input_sha256"
-            elif key == "output_ref":
-                hash_key = "output_sha256"
-            if hash_key is not None:
+            references.setdefault(value, None)
+            hash_keys = (f"{key[:-4]}_sha256",)
+            if key in hash_aliases:
+                hash_keys += (hash_aliases[key],)
+            for hash_key in hash_keys:
                 expected_hash = payload.get(hash_key)
-                references[value] = (
-                    expected_hash
-                    if isinstance(expected_hash, str)
-                    and re.fullmatch(r"[0-9a-f]{64}", expected_hash)
-                    else None
-                )
+                if expected_hash is None:
+                    continue
+                if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+                    raise ValueError("declared content hash is invalid")
+                if references[value] is not None and references[value] != expected_hash:
+                    raise ValueError("conflicting content hashes for the same reference")
+                references[value] = expected_hash
     return references
 
 

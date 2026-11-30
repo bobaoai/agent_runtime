@@ -809,7 +809,7 @@ class PostgresRuntimeReleaseStore:
     def load_release_registry(self) -> RuntimeReleaseRegistry:
         """Load persisted immutable releases and active pointers."""
 
-        return self._transaction(self._load_release_registry)
+        return self._transaction(self._load_release_registry, read_only=True)
 
     def _load_release_registry(self, cursor: Any) -> RuntimeReleaseRegistry:
         """Load one complete release_registry through an existing transaction cursor."""
@@ -1121,7 +1121,7 @@ class PostgresRuntimeReleaseStore:
             cursor = connection.cursor()
             try:
                 if read_only:
-                    cursor.execute("SET TRANSACTION READ ONLY")
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 result = operation(cursor)
             finally:
                 cursor.close()

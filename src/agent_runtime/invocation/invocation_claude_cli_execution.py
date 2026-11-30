@@ -96,14 +96,15 @@ def _run_cli_preflight(argv: list[str], *, environment: dict[str, str], deadline
     directory. Its 30 s limit is combined with the live deadline, which is never
     extended. Output is decoded as text-mode subprocess.run did (locale encoding,
     universal newlines) and a nonzero exit raises CalledProcessError. Like the main
-    invocation, its whole process tree is stopped and confirmed; unconfirmed
-    cleanup or a start failure raises the process module's structured error, so
+    invocation, it uses the owned runner; preflight keeps the host's default
+    stop scope (the started process on Windows, the session group on POSIX).
+    Unconfirmed cleanup or a start failure raises the runner's structured error, so
     the main Provider process never starts after an uncertain probe.
     """
     result = run_cli_process(argv=argv, prompt="", cwd=Path.cwd(), timeout_seconds=_PREFLIGHT_LIMIT_SECONDS,
                              environment=environment, deadline_monotonic=deadline)
     encoding = locale.getpreferredencoding(False)
-    stdout, stderr = (raw.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+    stdout, stderr = (raw.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
                       for raw in (result.stdout_bytes, result.stderr_bytes))
     if result.returncode != 0:
         raise subprocess.CalledProcessError(result.returncode, argv, output=stdout, stderr=stderr)
@@ -1127,7 +1128,7 @@ class ClaudeAdapter:
                  "Observed CLI model differs from the requested Profile")
         try:
             payload = result.get("structured_output")
-            if payload is None:
+            if payload is None and native_schema is None:
                 payload = decode_cli_event(result.get("result", ""))
             if not isinstance(payload, dict):
                 raise ValueError("Claude final output must be a JSON object")
