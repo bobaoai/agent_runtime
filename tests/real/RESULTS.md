@@ -1,10 +1,43 @@
 # Real CLI acceptance results
 
 Validation date: 2026-12-01, Asia/Shanghai.
-Production baseline: `0b89a6c` (no OS sandbox by default), following review fixes
+Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
-## Result
+## Command-policy follow-up after f6657bc
+
+On the same date, the adapter correction passed **23 real cases, 0 failed,
+0 unverified**, with 15 unrelated cases deselected, in 296.64 seconds. Each case
+ran once; no retries or fixture-prompt changes were added. The regular suite passed
+**158 tests, 3 PostgreSQL skips**, including the wheel build/install checks.
+PostgreSQL was not restarted for this provider-only correction.
+
+The correction disables Antigravity command policy and explicitly denies commands
+when no permit is supplied, removes command tools from its agent declaration, and
+instructs file tasks to use file tools directly. Claude no longer advertises Bash
+without a permit or native project mode. Missing Antigravity structured output now
+reports native denied_actions when present. R-07/R-16 no longer specify an execution
+mode, so both test the default. README and CLI help document native permit syntax.
+
+The 23 raw records were separately checked: all record OS sandbox disabled. Claude's
+actual init tools omit Bash for ordinary unpermitted calls and retain it for permitted
+or native project calls. Antigravity R-04/R-15 use only read_file/write_file; R-04b
+uses run_command and produces the expected script output. All five Antigravity
+records have no denied_actions. The original failed R-15 stdout, parsed without
+executing it again, now produces an error naming the denied command action.
+
+Antigravity still advertises all 60 built-in tools in init, even when frontmatter
+lists fewer tools. This change corrects the command policy; it does not establish
+tool-inventory isolation or guarantee every future model choice. The original
+38-case result below is historical and has not been relabeled as 38/38 passed.
+
+Follow-up evidence: `.scratch/real_evidence/command_policy/` contains `run.log`,
+`results.xml`, `real_summary.json`, `policy_audit.json` and the per-case records.
+The record audit is reproducible with `.scratch/real_evidence/audit_command_policy.py`
+and the checkout's `src` on PYTHONPATH. Regular suite XML:
+`.scratch/runtime-command-policy.xml`. CLI/model versions remain as listed below.
+
+## Original full-suite result
 
 The complete 38-case run finished with **37 passed, 1 failed, 0 unverified** in
 416.40 seconds. The failed Antigravity R-15 case passed one subsequent diagnostic
@@ -30,7 +63,7 @@ PostgreSQL archive/restore/cleanup and dev24 PostgreSQL definition loading.
 | Chinese characters, spaces and parentheses in paths | Claude/Codex passed; Antigravity intermittent |
 | Secret environment canary absent from real child process and output | Passed, Claude and Codex |
 
-## Remaining intermittent failure
+## R-15 failure in the original baseline
 
 During R-15 Antigravity selected `run_command` to enumerate the supplied material
 directory with `Get-ChildItem`. No command permit was requested by this file-only
@@ -42,8 +75,11 @@ One unchanged diagnostic rerun passed in 15.84 seconds, including the exact nonc
 actual file contents, normalized usage and persisted record parity assertions.
 Both records are preserved. No retries, permissive parsing, extra command grants,
 ACL changes or relaxed assertions were added to mask the original failure.
-The current Antigravity tool selection/approval combination remains a reliability
-limitation for this file-only task.
+Review traced this intermittent outcome to a configuration mismatch: Runtime
+advertised command tools and set command execution to auto without any command
+permit. It was a fixable adapter defect, not merely model instability. The follow-up
+below records the correction and its separate verification; the original full-suite
+result remains unchanged.
 
 ## Corrections made during acceptance
 

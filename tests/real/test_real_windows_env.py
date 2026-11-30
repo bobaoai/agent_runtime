@@ -136,7 +136,6 @@ def test_r16_host_secret_env_canary_never_leaks_to_real_cli_child(
             cli_path=str(cfg.program),
             project_directory=project_dir,
             native_project=True,
-            codex_execution_mode="host" if transport == "codex_cli" else "configured",
             timeout=180,
         )
     finally:

@@ -34,6 +34,16 @@ Antigravity command-permit coverage uses a native regex matching one exact comma
 it does not assume shell wildcard syntax. Nonce, script execution, file content,
 MCP server audit and structured output assertions remain strict.
 
+For the command-policy regression, run:
+
+```powershell
+python -B -m pytest -v -rs tests/real -k 'r03 or r04 or r05 or r06 or r07 or r12 or r15 or r16'
+```
+
+This selects 23 cases, including file-only tasks, explicitly permitted commands,
+native project defaults and environment handling. It does not rerun the 15 other
+cases from the original full acceptance run.
+
 See RESULTS.md for the tested commit, environment and latest results. Raw private
 records are retained under the explicitly selected evidence directory, not shipped
 in the Runtime wheel.

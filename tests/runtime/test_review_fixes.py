@@ -44,8 +44,54 @@ def test_every_preset_defaults_to_no_os_sandbox(tmp_path, task, transport, prese
         assert not any(arg.startswith(("default_permissions=", "permissions.agent_runtime.")) for arg in call.argv)
     elif transport == "claude_cli":
         assert call.configuration["settings"]["sandbox"]["enabled"] is False
+        assert "Bash" not in call.argv[call.argv.index("--tools") + 1].split(",")
     else:
         assert call.configuration["settings"]["enableTerminalSandbox"] is False
+        assert "command(*)" in call.configuration["settings"]["permissions"]["deny"]
+        agent = (cwd / ".agents/agents/agent-runtime-task.md").read_text(encoding="utf-8")
+        assert 'commandExecutionPolicy: "off"' in agent
+        assert "run_command" not in agent and "command_status" not in agent
+        if preset == "file_review":
+            assert "Use native file read/write tools directly" in agent
+
+
+@pytest.mark.parametrize("transport,permit", [("claude_cli", "python *"),
+                                             ("antigravity_cli", r"regex:^python script\.py$")])
+def test_explicit_command_permit_keeps_native_execution_available(tmp_path, task, transport, permit):
+    cwd, materials, temporary, control = [tmp_path / name for name in ("work", "materials", "temp", "control")]
+    for folder in (cwd, materials, temporary, control):
+        folder.mkdir()
+    call = providers.prepare_call(replace(task, preset="file_review"), transport=transport,
+        program="native.exe", model="model", effort="low", cwd=cwd, materials=materials,
+        temporary=temporary, control=control, prompt="task", command_permits=(permit,))
+    if transport == "claude_cli":
+        assert "Bash" in call.argv[call.argv.index("--tools") + 1].split(",")
+        assert f"Bash({permit})" in call.argv
+    else:
+        permissions = call.configuration["settings"]["permissions"]
+        assert f"command({permit})" in permissions["allow"]
+        assert "command(*)" not in permissions["deny"]
+        agent = (cwd / ".agents/agents/agent-runtime-task.md").read_text(encoding="utf-8")
+        assert 'commandExecutionPolicy: "auto"' in agent and "run_command" in agent
+
+
+@pytest.mark.parametrize("status", ["SUCCESS", "ERROR"])
+def test_antigravity_missing_output_reports_native_denied_actions(status):
+    events = [{"event": "init", "init": {"agent": "agent-runtime-task", "model": "model"}},
+              {"event": "result", "result": {"status": status, "response": "", "denied_actions": [
+                  {"action": "command", "display_name": "Bash"}]}}]
+    with pytest.raises(ValueError, match='denied_actions:.*"action": "command".*"display_name": "Bash"'):
+        providers.parse_response("antigravity_cli", b"\n".join(map(json_bytes, events)),
+                                 model="model", output_mode="native_structured_output")
+
+
+def test_antigravity_recovered_denial_does_not_override_valid_output():
+    events = [{"event": "init", "init": {"agent": "agent-runtime-task", "model": "model"}},
+              {"event": "result", "result": {"status": "SUCCESS", "structured_output": {"value": "ok"},
+                                             "denied_actions": [{"action": "command"}]}}]
+    value, _, _ = providers.parse_response("antigravity_cli", b"\n".join(map(json_bytes, events)),
+                                           model="model", output_mode="native_structured_output")
+    assert value == {"value": "ok"}
 
 
 def test_path_check_ignores_host_ancestors_and_accepts_cloud_tags(tmp_path, monkeypatch):

@@ -114,8 +114,25 @@ Codex's `configured` mode is an explicit opt-in, never the default.
 
 For native project instructions and Skills, add `--native-project`. Shell uses the host
 account's permissions, and the project folder expresses task scope, not an OS isolation boundary. Default calls suppress native
-project instructions and Skills. Claude/Antigravity accept explicit `--command-permit`
-values; Codex continues to use host execpolicy.
+project instructions and Skills. Native tool rules differ by provider:
+
+| Provider | Tools and command execution |
+| --- | --- |
+| Codex | `structured_output` disables shell tools. Other presets default to host shell permissions without interactive approval; per-call `--command-permit` is unsupported. Host execpolicy still applies. |
+| Claude | Ordinary calls use native file scope rules. Bash is exposed only with `--command-permit` or `--native-project`; without either, use file tools directly. |
+| Antigravity | `file_review` uses native file tools. Commands are off and explicitly denied unless `--command-permit` is supplied. Headless calls cannot request interactive permission. |
+
+`--command-permit` is repeatable and uses the selected CLI's native rule syntax.
+Claude accepts patterns such as `--command-permit 'python *'`. For Antigravity use
+an anchored regex, for example `--command-permit 'regex:^python script\.py$'`,
+matching the complete command including quotes and spaces. Escape regex metacharacters;
+the Claude pattern `python *` is not translated into an Antigravity wildcard rule.
+These are tool rules; OS sandbox remains disabled by default.
+
+In the tested Antigravity 1.5.20 CLI, agent `tools:` frontmatter did not limit the
+advertised tool inventory. Runtime also sets native permissions and command policy;
+the frontmatter is not a verified tool isolation boundary. A denied action without
+structured output is recorded as a failure with the native `denied_actions` details.
 
 The Python entry is `run_task(root, task, input_payload, ...)`. It returns the same record
 shape as the CLI. `cancel_requested` and `progress_observer` are optional local callbacks.

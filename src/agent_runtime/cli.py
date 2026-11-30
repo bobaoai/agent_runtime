@@ -138,7 +138,9 @@ def run_main(argv=None):
     parser.add_argument("--material", action="append", default=[])
     parser.add_argument("--all-materials", action="store_true")
     parser.add_argument("--read-only-dependency", action="append", default=[])
-    parser.add_argument("--command-permit", action="append", default=[])
+    parser.add_argument("--command-permit", action="append", default=[],
+                        help="repeatable native command rule: Claude 'python *'; Antigravity 'regex:^...$' "
+                             "(escape regex metacharacters, not a shell glob); unsupported by Codex")
     parser.add_argument("--request-id")
     parser.add_argument("--record-out", type=Path)
     args = parser.parse_args(argv)

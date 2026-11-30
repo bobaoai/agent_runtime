@@ -58,7 +58,9 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
               "filesystem_scope": "task_directed" if native_project or (transport == "codex_cli" and codex_execution_mode == "host") else "provider_configured"}
     schema = task_plane_output_schema(task.output_schema)
     if transport == "claude_cli":
-        native_tools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"] if tools else []
+        native_tools = ["Read", "Grep", "Glob", "Edit", "Write"] if tools else []
+        if tools and (native_project or command_permits):
+            native_tools.append("Bash")
         if native_project:
             native_tools += ["PowerShell", "Skill"]
         if connections:
@@ -132,15 +134,23 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
         raise ValueError("unsupported transport")
     if connections:
         raise ValueError("Antigravity MCP is not supported")
-    agent_tools = ["view_file", "write_to_file", "replace_file_content", "run_command", "command_status", "finish"] if tools else ["finish"]
+    commands_enabled = tools and bool(command_permits)
+    agent_tools = ["view_file", "write_to_file", "replace_file_content", "finish"] if tools else ["finish"]
+    if commands_enabled:
+        agent_tools += ["run_command", "command_status"]
     folder = cwd / ".agents" / "agents"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "agent-runtime-task.md").write_text("\n".join([
         "---", "name: agent-runtime-task", "description: Execute the selected Runtime task.", "mainAgent: true", "subagent: false",
         "tools:", *("  - " + tool for tool in agent_tools), "mcpServers: []", "skills: []", "plugins: []",
-        'commandExecutionPolicy: "auto"' if tools else 'commandExecutionPolicy: "off"', "---",
-        "Complete the supplied task and return its result through native structured output.", ""]), encoding="utf-8")
+        'commandExecutionPolicy: "auto"' if commands_enabled else 'commandExecutionPolicy: "off"', "---",
+        "Complete the supplied task and return its result through native structured output.",
+        "No command execution is permitted. Use native file read/write tools directly; do not run shell commands."
+        if tools and not commands_enabled else "", ""]), encoding="utf-8")
     deny = ["mcp(*)", "read_url(*)", "execute_url(*)"]
+    # Native tool frontmatter alone does not suppress command exposure in agy.
+    if not commands_enabled:
+        deny.append("command(*)")
     if tools:
         if any(re.search(r"[\r\n\x00]", permit) for permit in command_permits):
             raise ValueError("invalid Antigravity command permit")
@@ -148,7 +158,7 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
                                   *(f"command({permit})" for permit in command_permits)],
                        "deny": [f"write_file({materials.as_posix()})", f"write_file({folder.parent.as_posix()})", *deny]}
     else:
-        permissions = {"deny": ["read_file(*)", "write_file(*)", "command(*)", *deny]}
+        permissions = {"deny": ["read_file(*)", "write_file(*)", *deny]}
     settings = {"enableTerminalSandbox": False, "toolPermission": "request-review", "artifactReviewPolicy": "always-proceed",
                 "agentMode": "accept-edits" if tools else "", "permissions": permissions}
     settings_path = control / "settings.json"
@@ -232,11 +242,14 @@ def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=No
             raise ValueError("Antigravity init or terminal result is missing or duplicated")
         if initial[0].get("agent") != "agent-runtime-task" or initial[0].get("model") != model:
             raise ValueError("Antigravity agent or model differs from the requested configuration")
+        value = final[0].get("structured_output")
+        if not isinstance(value, dict) and final[0].get("denied_actions"):
+            raise ValueError("Antigravity returned no structured output after denied_actions: "
+                             + json.dumps(final[0]["denied_actions"], ensure_ascii=False))
         if final[0].get("status") != "SUCCESS":
             raise ValueError("Antigravity reported a failed invocation")
         observed_model = initial[0]["model"]
         model_source = "initialization"
-        value = final[0].get("structured_output")
         usage = final[0].get("usage") or {}
     if not isinstance(value, dict):
         raise ValueError("CLI did not return the selected structured output object")

@@ -133,3 +133,20 @@ cases passed with the corrected default. The regular suite passed 153 tests with
 See [real acceptance results](tests/real/RESULTS.md) for environment, coverage,
 evidence locations and remaining limitations, and [running the suite](tests/real/README.md)
 for explicit commands. The real suite is separate from default pytest collection.
+
+## Native command-policy review follow-up
+
+The R-15 review identified a fixable adapter mismatch: Antigravity advertised command
+tools and auto execution without a command permit. Unpermitted file tasks now disable
+command execution, deny commands explicitly and request native file tools; permitted
+commands remain available. Claude exposes Bash only with a permit or native project.
+Antigravity missing-output errors include native denied_actions. OS sandbox defaults
+are unchanged. R-07/R-16 now exercise default execution parameters; README/CLI help
+explain provider-specific permit syntax.
+
+Validation on 2026-12-01: **158 passed, 3 PostgreSQL skips** in the regular suite;
+**23 passed, 15 deselected** in one real CLI run. The raw-record audit confirmed file
+tools for Antigravity R-04/R-15, actual command execution for R-04b, and the intended
+Claude Bash exposure. Antigravity still advertises all 60 tools despite its frontmatter;
+this is documented rather than treated as verified tool isolation. Details and original
+full-run evidence remain in [real acceptance results](tests/real/RESULTS.md).

@@ -85,7 +85,6 @@ def test_r07_native_project_skill_mcp_script_and_strict_output(
         cli_path=str(cfg.program),
         project_directory=project_dir,
         native_project=True,
-        codex_execution_mode="host" if transport == "codex_cli" else "configured",
         timeout=240,
     )
     evidence_recorder(f"r07_{transport}", record)

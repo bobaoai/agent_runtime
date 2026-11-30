@@ -137,6 +137,8 @@ def test_native_project_keeps_project_and_skills(tmp_path, task, transport):
     assert result["status"] == "completed", result["failure_detail"]
     argv = cli.calls[0]["argv"]
     assert "--safe-mode" not in argv and "project_doc_max_bytes=0" not in argv
+    if transport == "claude_cli":
+        assert "Bash" in argv[argv.index("--tools") + 1].split(",")
     assert (project / "AGENTS.md").read_text() == "Business instructions"
     assert result["configuration"]["filesystem_scope"] == "task_directed"
 
