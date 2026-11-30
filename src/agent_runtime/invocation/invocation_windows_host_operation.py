@@ -69,11 +69,10 @@ _JOB_BASIC_ACCOUNTING = 1
 
 
 class WindowsCliProcessJob:
-    """The Windows Job Object holding one started CLI process and the processes it starts afterwards.
+    """An owned CLI Job handle. The creation-time factory enables kill-on-close.
 
-    Created by ``WindowsHostPlatform.contain_cli_process``. It sets no limits:
-    no kill-on-close and no breakaway, so ``close`` stops nothing and a process
-    in it cannot leave it. ``stop`` is the explicit stop of everything in it.
+    ``stop`` confirms the Job is empty; ``close`` releases its handle. Legacy
+    post-start containment is retained only as a low-level host operation.
     """
 
     def __init__(self, handle) -> None:
@@ -123,7 +122,7 @@ class WindowsCliProcessJob:
             raise RuntimeError("; ".join(errors))
 
     def close(self) -> None:
-        """Close this handle to the Job without stopping anything; repeated calls do nothing."""
+        """Release this Job handle; repeated calls do nothing."""
         handle, self._handle = self._handle, None
         if handle is not None and not _close_handle(handle):
             raise c.WinError(c.get_last_error())
@@ -287,6 +286,11 @@ class WindowsHostPlatform:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
         )
+
+    def create_contained_cli_process(self, argv, *, cwd, environment):
+        """Atomically create a native invocation inside a Job before any task code runs."""
+        from .invocation_windows_process import create_contained_process
+        return create_contained_process(argv, cwd=cwd, environment=environment)
 
     def contain_cli_process(self, process):
         """Place the just-started CLI process in a new Windows Job Object and return it.

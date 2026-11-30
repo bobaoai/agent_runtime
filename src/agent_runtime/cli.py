@@ -1,0 +1,178 @@
+"""Small public command surfaces for registration, execution, inspection and setup."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from . import __version__
+from .definitions import (PRESETS, TaskDefinition, json_bytes, load_selection, load_task, ordinary_path,
+                          read_json, register_task, task_from_source, task_selection)
+from .foundation.foundation_json_encoding import write_stdout_line
+
+
+def _new_output(path, document):
+    if path is not None:
+        with Path(path).open("xb") as stream:
+            stream.write(json_bytes(document) + b"\n")
+
+
+def _perform(operation):
+    try:
+        value = operation()
+        write_stdout_line(json_bytes(value).decode())
+        return 1 if value.get("status") == "failed" else 130 if value.get("status") == "cancelled" else 0
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        text = json_bytes({"error_type": type(exc).__name__, "detail": str(exc)}).decode() + "\n"
+        buffer = getattr(sys.stderr, "buffer", None)
+        if buffer is not None:
+            buffer.write(text.encode("utf-8"))
+        else:
+            sys.stderr.write(text)
+        return 1
+
+
+def _parser(description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--version-info", action="version", version="agent-runtime-core " + __version__)
+    return parser
+
+
+def registry_main(argv=None):
+    parser = _parser("Register and read versioned tasks. Definitions never select a model.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("register-module", "register-reviewer"):
+        command = commands.add_parser(name)
+        command.add_argument("--root", required=True, type=Path)
+        command.add_argument("--source", type=Path)
+        command.add_argument("--source-root", type=Path)
+        command.add_argument("--skill-id")
+        command.add_argument("--module-id")
+        command.add_argument("--workflow-id")
+        command.add_argument("--version", required=True)
+        command.add_argument("--preset", choices=PRESETS, default="file_review" if name == "register-reviewer" else "structured_output")
+        command.add_argument("--mcp-connection", action="append", default=[])
+        command.add_argument("--max-attempts", type=int, default=1)
+        command.add_argument("--selection-out", type=Path)
+    register = commands.add_parser("register")
+    register.add_argument("--root", required=True, type=Path)
+    register.add_argument("--bundle", required=True, type=Path)
+    register.add_argument("--selection-out", type=Path)
+    for name in ("load", "select"):
+        command = commands.add_parser(name)
+        command.add_argument("--root", required=True, type=Path)
+        command.add_argument("--selection", type=Path)
+        command.add_argument("--workflow")
+        command.add_argument("--id")
+        command.add_argument("--kind", choices=("module", "workflow", "task"), default="task")
+        command.add_argument("--raw", action="store_true", help="read stored definition data, including retired Workflow shapes")
+        command.add_argument("--version")
+        command.add_argument("--selection-out", type=Path)
+    args = parser.parse_args(argv)
+
+    def operation():
+        if args.command.startswith("register-"):
+            if args.max_attempts != 1:
+                raise ValueError("automatic retries were retired; use an explicit new invocation after inspecting a failure")
+            source = args.source
+            if source is None:
+                if not args.skill_id or not args.module_id:
+                    raise ValueError("provide --source or --skill-id and --module-id")
+                source = (args.source_root or args.root) / ".claude/skills" / args.skill_id / "runtime_modules" / args.module_id
+            task = task_from_source(source, version=args.version, preset=args.preset,
+                                    task_id=args.workflow_id, mcp_connections=args.mcp_connection)
+            result = register_task(args.root, task)
+        elif args.command == "register":
+            document = read_json(ordinary_path(args.bundle))
+            if "modules" in document:
+                family, kind = ("workflows", "workflow") if len(document.get("workflows", [])) == 1 else ("modules", "module")
+                if len(document.get(family, [])) != 1:
+                    raise ValueError("bundle import requires one task target")
+                target = document[family][0]
+                document = {"schema_version": "local_runtime_registration_v1", "bundle": document, "kind": kind,
+                    "subject_id": target[kind + "_id"], "version": target[kind + "_version"],
+                    "release_ref": target["release_ref"], "release_sha256": target["release_sha256"]}
+            if document.get("schema_version") == "local_runtime_registration_v1":
+                from .legacy import read_legacy_task
+                task = read_legacy_task(document)
+            else:
+                task = TaskDefinition.from_dict(document.get("definition", document))
+            result = register_task(args.root, task)
+        else:
+            if args.raw:
+                if args.selection:
+                    raise ValueError("--raw uses --id/--workflow and optional --kind/--version")
+                from .definitions import load_raw_definition
+                return {"raw_definition": load_raw_definition(args.root, args.workflow or args.id, args.version, kind=args.kind)}
+            task = load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.workflow or args.id, args.version)
+            result = {"task": task.as_dict(), "selection": task_selection(args.root, task)}
+        _new_output(args.selection_out, result["selection"])
+        return result
+    return _perform(operation)
+
+
+def run_main(argv=None):
+    parser = _parser("Run one registered task through Claude, Codex or Antigravity; save a local record.")
+    parser.add_argument("--root", type=Path, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--workflow", "--task", dest="task_id")
+    target.add_argument("--selection", type=Path)
+    target.add_argument("--workflow-ref")
+    parser.add_argument("--workflow-sha256")
+    parser.add_argument("--release-database-url-env")
+    parser.add_argument("--release-schema")
+    parser.add_argument("--version")
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
+    parser.add_argument("--model")
+    parser.add_argument("--effort")
+    parser.add_argument("--run-timeout-seconds", type=int)
+    parser.add_argument("--cli-path", "--cli", dest="cli_path")
+    parser.add_argument("--project-directory", type=Path)
+    parser.add_argument("--native-project", action="store_true")
+    parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="configured")
+    parser.add_argument("--material-root", type=Path)
+    parser.add_argument("--material", action="append", default=[])
+    parser.add_argument("--all-materials", action="store_true")
+    parser.add_argument("--read-only-dependency", action="append", default=[])
+    parser.add_argument("--command-permit", action="append", default=[])
+    parser.add_argument("--request-id")
+    parser.add_argument("--record-out", type=Path)
+    args = parser.parse_args(argv)
+
+    def operation():
+        from .runtime import run_task
+        if args.record_out and args.record_out.exists():
+            raise FileExistsError("record output already exists")
+        if args.workflow_ref:
+            from .legacy import load_postgres_task
+            task = load_postgres_task(args.root, {"workflow_release_ref": args.workflow_ref,
+                "workflow_release_sha256": args.workflow_sha256}, database_url_env=args.release_database_url_env, schema=args.release_schema)
+        else:
+            task = load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.task_id, args.version)
+        result = run_task(args.root, task, read_json(args.input), transport=args.transport, model=args.model, effort=args.effort,
+            timeout=args.run_timeout_seconds, cli_path=args.cli_path, project_directory=args.project_directory,
+            native_project=args.native_project, codex_execution_mode=args.codex_execution_mode,
+            material_root=args.material_root, materials=None if args.all_materials else args.material,
+            read_only_dependencies=args.read_only_dependency, command_permits=args.command_permit, request_id=args.request_id)
+        _new_output(args.record_out, result)
+        return result
+    return _perform(operation)
+
+
+def inspect_main(argv=None):
+    parser = _parser("Read saved Runtime records without running a task.")
+    parser.add_argument("--test-run-record", "--record", required=True, type=Path, dest="record")
+    parser.add_argument("--view", choices=("summary", "output", "log", "files"), default="summary")
+    args = parser.parse_args(argv)
+    from .run_records import inspect_test_run_record
+    return _perform(lambda: inspect_test_run_record(args.record, view=args.view))
+
+
+def setup_main(argv=None):
+    parser = _parser("Install local Runtime configuration and operator Skills without changing business files.")
+    parser.add_argument("--root", type=Path, required=True)
+    args = parser.parse_args(argv)
+    from .foundation.foundation_environment_setup import setup_runtime
+    return _perform(lambda: {"root": str(args.root.resolve()), "files": list(map(str, setup_runtime(args.root)))})

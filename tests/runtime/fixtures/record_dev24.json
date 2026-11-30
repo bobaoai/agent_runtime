@@ -1,0 +1,590 @@
+{
+  "module_release_ref": "runtime-module:test_design_reviewer@v1",
+  "module_release_sha256": "797a01130f786ecbdc55a8413402bf1df6d8956f90294c56461143f1e2546920",
+  "workflow_release_ref": "runtime-workflow:test_design_reviewer@v1",
+  "workflow_release_sha256": "f7ccb11a601633aaf9ab0a87dde5ed2f4dca6a5aa714990bc1aefabc5ca74982",
+  "execution_profile_ref": "execution-profile:claude_cli@sha256_3a655a2b99255c8166128f7872652b841ac8b97c0d9e46c886ba31a0ad4c9159",
+  "execution_profile_sha256": "169819fb8f32d9981bf1cf2a2a11ee0e08224f2a4a768c4d5644fd31d7ac3f4b",
+  "execution_variant_ref": "execution-variant-policy:test_design_reviewer_variant@sha256_fdba06c2a69829e457bdec6f701f3298d840b82128b2d5cab37fa365674fe4a4",
+  "execution_variant_sha256": "e5ab29ab3410d09d96c0c0c2bd6e37dc4ee25abaeb98267ba6130b85dd39a17b",
+  "workflow_execution_id": "execution_b641330c011717cff5aca4a3",
+  "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+  "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+  "model": "claude-opus-5[1m]",
+  "effort": "xhigh",
+  "input_bindings": [
+    {
+      "logical_name": "task_input",
+      "input_ref": "cell-artifact:cell_artifact_42d78de594bc539f5c5ebb8d",
+      "input_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "schema_ref": "schema:test_design_reviewer_input@v1",
+      "schema_sha256": "d053bfd624fc21e927b7780bb5827a849a8dfaee57492b98556a707cfe2e6432",
+      "media_type": "application/json"
+    }
+  ],
+  "input_closure_sha256": "d9945801efbdafa27a9e8fcc6baa1cad9e1d93afe3719ce3bd17c0d93450c4c5",
+  "runtime_version": "0.2.0.dev24",
+  "execution": "run_workflow_module",
+  "managed_runtime": true,
+  "persistence": "not_requested",
+  "status": "completed",
+  "output": {
+    "check_results": [],
+    "findings": [],
+    "safe_next_step": "done",
+    "verdict": "passed"
+  },
+  "failure_class": null,
+  "failure_detail": null,
+  "usage": {
+    "input_tokens": 7,
+    "output_tokens": 3,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "ordinary_input_tokens": 7
+  },
+  "execution_trace": {
+    "module_run": {
+      "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+      "request_id": "request_18d09b53c785403f8fe94dfb",
+      "request_sha256": "94d6aeca40ccc96c355f86b9c42c490309fb17bfe3ca1bae94b040948ca483da",
+      "purpose": "evaluation",
+      "module_release_ref": "runtime-module:test_design_reviewer@v1",
+      "module_release_sha256": "797a01130f786ecbdc55a8413402bf1df6d8956f90294c56461143f1e2546920",
+      "input_package_ref": "cell-artifact:cell_artifact_42d78de594bc539f5c5ebb8d",
+      "input_package_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "input_closure_sha256": "d9945801efbdafa27a9e8fcc6baa1cad9e1d93afe3719ce3bd17c0d93450c4c5",
+      "isolated_scope_ref": null,
+      "isolated_scope_sha256": null,
+      "recorded_at_utc": "2026-11-30T12:57:50.840299Z",
+      "workflow_execution_id": "execution_b641330c011717cff5aca4a3"
+    },
+    "variants": [
+      {
+        "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+        "variant_id": "module_variant_00316207ec9330e61c2825ca",
+        "arm_key": "default",
+        "replicate_index": 0,
+        "execution_profile_ref": "execution-profile:claude_cli@sha256_3a655a2b99255c8166128f7872652b841ac8b97c0d9e46c886ba31a0ad4c9159",
+        "execution_profile_sha256": "169819fb8f32d9981bf1cf2a2a11ee0e08224f2a4a768c4d5644fd31d7ac3f4b",
+        "prompt_envelope_ref": "cell-artifact:cell_artifact_2c50b60499b0c1d25d7e9e04",
+        "prompt_envelope_sha256": "2ba0dafb887fedf04003b228d4628e2e94f76624b6b19269e17890a3c87c47f2",
+        "input_closure_sha256": "d9945801efbdafa27a9e8fcc6baa1cad9e1d93afe3719ce3bd17c0d93450c4c5",
+        "recorded_at_utc": "2026-11-30T12:57:50.840299Z"
+      }
+    ],
+    "attempts": [
+      {
+        "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+        "variant_id": "module_variant_00316207ec9330e61c2825ca",
+        "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+        "status": "completed",
+        "output_refs": [
+          "cell-artifact:cell_artifact_031f9f953decd532c53be10a"
+        ],
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 3,
+          "cache_read_tokens": 0,
+          "cache_creation_tokens": 0,
+          "ordinary_input_tokens": 7
+        },
+        "failure_class": null,
+        "period_start_at_utc": "2026-11-30T12:57:50.840299Z",
+        "period_end_at_utc": "2026-11-30T12:57:50.996990Z",
+        "recorded_at_utc": "2026-11-30T12:57:50.996990Z",
+        "tool_calls": [],
+        "prompt_envelope_ref": "cell-artifact:cell_artifact_2c50b60499b0c1d25d7e9e04",
+        "prompt_envelope_sha256": "2ba0dafb887fedf04003b228d4628e2e94f76624b6b19269e17890a3c87c47f2",
+        "failure_detail_ref": null,
+        "failure_detail_sha256": null,
+        "provider_trace_ref": "cell-artifact:cell_artifact_db16865eadadbed053885a18",
+        "provider_trace_sha256": "b0f93300858b24df8621c479de5e57a7b94344c84f148e2434eff35d6cdbcbf2"
+      }
+    ],
+    "outputs": [
+      {
+        "logical_name": "result",
+        "output_ref": "cell-artifact:cell_artifact_031f9f953decd532c53be10a",
+        "output_sha256": "2c33bb8a070a30a6374ba7a12be5b2faac7c076c25750e8719d9263115b663f9",
+        "schema_ref": "schema:test_design_reviewer_output@v1",
+        "schema_sha256": "80477131c26537a5a81b94b6a3d67f6499c93094b7c5cee3429ab3cbee0fecd8",
+        "media_type": "application/json"
+      }
+    ],
+    "resolution": null
+  },
+  "execution_log": {
+    "schema_version": "runtime_execution_log_v1",
+    "workflow_execution_id": "execution_b641330c011717cff5aca4a3",
+    "tool_calls": [],
+    "attempts": [
+      {
+        "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+        "variant_id": "module_variant_00316207ec9330e61c2825ca",
+        "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+        "status": "completed",
+        "provider_trace_ref": "cell-artifact:cell_artifact_db16865eadadbed053885a18",
+        "provider_trace_sha256": "b0f93300858b24df8621c479de5e57a7b94344c84f148e2434eff35d6cdbcbf2",
+        "failure_class": null,
+        "failure_detail_ref": null,
+        "failure_detail_sha256": null,
+        "failure_detail": null,
+        "provider_log": {
+          "actual_prompt": "## Runtime Invocation Locations\n\nRuntime prepared these exact locations for this call. The materials directory is read-only and holds task_input and, when the task lists frozen source files, their source folder.\n\n{\n  \"materials_directory\": \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\\\\materials\",\n  \"runtime_python\": \"C:\\\\Users\\\\bokan.bao\\\\Documents\\\\github\\\\.venv\\\\Scripts\\\\python.exe\",\n  \"temporary_directory_variables\": [\n    \"TMPDIR\",\n    \"TEMP\",\n    \"TMP\"\n  ],\n  \"working_directory\": \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\",\n  \"writable_directories\": [\n    \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\\\\scratch\"\n  ]\n}\n\nReview one exact frozen subject and return typed JSON.\n\n## Task Input\n\n### task_input\n{}\n\n## Runtime Input Resources\n\nThe task input is available at materials/task_input.\n\nYour working directory contains materials (read-only) and scratch, the only place you may write; use TMPDIR for temporary files.\n",
+          "argv": [
+            "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\claude",
+            "-p",
+            "--safe-mode",
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+            "--mcp-config",
+            "{\"mcpServers\":{}}",
+            "--no-chrome",
+            "--no-session-persistence",
+            "--model",
+            "claude-opus-5[1m]",
+            "--effort",
+            "xhigh",
+            "--permission-mode",
+            "dontAsk",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--tools",
+            "Edit,Write,Read,Grep,Glob,Bash",
+            "--allowedTools",
+            "Read",
+            "Grep",
+            "Glob",
+            "Edit(./scratch/**)",
+            "--settings",
+            "{\"permissions\":{\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true,\"additionalDirectories\":[\"C:\\\\Users\\\\bokan.bao\\\\Documents\\\\github\\\\.venv\",\"C:\\\\Python\"],\"deny\":[\"Edit(./materials/**)\"]}}",
+            "--json-schema",
+            "{\"$defs\":{\"check_result\":{\"additionalProperties\":false,\"properties\":{\"assessment\":{\"minLength\":1,\"type\":\"string\"},\"check_id\":{\"minLength\":1,\"type\":\"string\"},\"disposition\":{\"enum\":[\"passed\",\"finding\",\"not_applicable\",\"not_run\"],\"minLength\":1,\"type\":\"string\"},\"finding_ids\":{\"items\":{\"minLength\":1,\"type\":\"string\"},\"type\":\"array\"}},\"required\":[\"check_id\",\"disposition\",\"assessment\",\"finding_ids\"],\"type\":\"object\"},\"evidence\":{\"additionalProperties\":false,\"properties\":{\"locator\":{\"minLength\":1,\"type\":\"string\"},\"observation\":{\"minLength\":1,\"type\":\"string\"},\"source_ref\":{\"minLength\":1,\"type\":\"string\"}},\"required\":[\"source_ref\",\"locator\",\"observation\"],\"type\":\"object\"},\"finding\":{\"additionalProperties\":false,\"properties\":{\"accountable_owner_ref\":{\"minLength\":1,\"type\":\"string\"},\"evidence\":{\"$ref\":\"#/$defs/evidence\"},\"finding_id\":{\"minLength\":1,\"type\":\"string\"},\"impact\":{\"minLength\":1,\"type\":\"string\"},\"required_change\":{\"minLength\":1,\"type\":\"string\"},\"requirement\":{\"minLength\":1,\"type\":\"string\"},\"severity\":{\"enum\":[\"block\",\"fix\",\"note\"],\"minLength\":1,\"type\":\"string\"}},\"required\":[\"finding_id\",\"severity\",\"evidence\",\"requirement\",\"impact\",\"accountable_owner_ref\",\"required_change\"],\"type\":\"object\"}},\"additionalProperties\":false,\"properties\":{\"check_results\":{\"items\":{\"$ref\":\"#/$defs/check_result\"},\"type\":\"array\"},\"findings\":{\"items\":{\"$ref\":\"#/$defs/finding\"},\"type\":\"array\"},\"safe_next_step\":{\"minLength\":1,\"type\":\"string\"},\"verdict\":{\"enum\":[\"passed\",\"non_pass\",\"blocked\"],\"minLength\":1,\"type\":\"string\"}},\"required\":[\"verdict\",\"check_results\",\"findings\",\"safe_next_step\"],\"type\":\"object\"}",
+            "--add-dir",
+            "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+            "--add-dir",
+            "C:\\Python"
+          ],
+          "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+          "byte_capture_exact": true,
+          "cli_version": "2.1.999 (synthetic Claude CLI)",
+          "cwd": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+          "effective_configuration": {
+            "allowed_rules": [
+              "Read",
+              "Grep",
+              "Glob",
+              "Edit(./scratch/**)"
+            ],
+            "cli_program": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\claude",
+            "cli_version": "2.1.999 (synthetic Claude CLI)",
+            "command_permits": [],
+            "command_scope": "native_read_only_plus_permits",
+            "context_suppressed": [
+              "safe_mode"
+            ],
+            "file_io": "native_tools",
+            "invocation_locations": {
+              "materials_directory": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\materials",
+              "runtime_python": "C:\\Users\\bokan.bao\\Documents\\github\\.venv\\Scripts\\python.exe",
+              "temporary_directory_variables": [
+                "TMPDIR",
+                "TEMP",
+                "TMP"
+              ],
+              "working_directory": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+              "writable_directories": [
+                "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\scratch"
+              ]
+            },
+            "mcp_connections": [],
+            "permission_mode": "dontAsk",
+            "read_directories": [
+              "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+              "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+              "C:\\Python"
+            ],
+            "tools": [
+              "Edit",
+              "Write",
+              "Read",
+              "Grep",
+              "Glob",
+              "Bash"
+            ],
+            "write_directories": [
+              "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\scratch"
+            ]
+          },
+          "effort": "xhigh",
+          "environment": {
+            "APPDATA": "C:\\Users\\bokan.bao\\AppData\\Roaming",
+            "CLAUDE_CODE_TMPDIR": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+            "COMSPEC": "C:\\Windows\\system32\\cmd.exe",
+            "GIT_CONFIG_GLOBAL": "nul",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "LC_CTYPE": "C.UTF-8",
+            "LOCALAPPDATA": "C:\\Users\\bokan.bao\\AppData\\Local",
+            "PATH": "C:\\Users\\bokan.bao\\Documents\\github\\.venv\\Scripts;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\powershell;C:\\Users\\bokan.bao\\.codex\\tmp\\arg0-windows\\codex-arg0rIl28z;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\libheif\\libheif\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\jxrlib\\jxrlib\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\poppler\\Library\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\tectonic;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\override;C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\;C:\\Windows\\System32\\OpenSSH\\;C:\\Program Files\\nodejs\\;C:\\Program Files\\dotnet\\;C:\\Users\\bokan.bao\\AppData\\Local\\agy\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\uv-python-bin;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WindowsApps;C:\\Users\\bokan.bao\\AppData\\Roaming\\npm;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\Git\\cmd;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WinGet\\Packages\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\GitHub CLI\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WinGet\\Packages\\DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\PostgreSQL\\18\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\orca\\resources\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\glab;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\fallback;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\node\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\git\\cmd;C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1117.3838.0_x64__2p2nqsd0c76g0\\app\\resources",
+            "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "SYSTEMDRIVE": "C:",
+            "SYSTEMROOT": "C:\\Windows",
+            "TEMP": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+            "TMP": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+            "TMPDIR": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+            "USERPROFILE": "C:\\Users\\bokan.bao",
+            "WINDIR": "C:\\Windows"
+          },
+          "execution_profile_ref": "execution-profile:claude_cli@sha256_3a655a2b99255c8166128f7872652b841ac8b97c0d9e46c886ba31a0ad4c9159",
+          "execution_profile_sha256": "169819fb8f32d9981bf1cf2a2a11ee0e08224f2a4a768c4d5644fd31d7ac3f4b",
+          "executor_adapter_id": "claude_cli_adapter",
+          "executor_adapter_revision": "v4",
+          "exit_code": 0,
+          "initialization": {
+            "claude_code_version": null,
+            "model": "claude-opus-5[1m]"
+          },
+          "material_sha256": {
+            "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\materials\\task_input": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          },
+          "model": "claude-opus-5[1m]",
+          "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+          "observed_response_models": [
+            "claude-opus-5"
+          ],
+          "process_output_complete": true,
+          "prompt_envelope_sha256": "2ba0dafb887fedf04003b228d4628e2e94f76624b6b19269e17890a3c87c47f2",
+          "raw_streams": {
+            "stderr": {
+              "data": "",
+              "encoding": "base64"
+            },
+            "stdout": {
+              "data": "eyJ0eXBlIjogInN5c3RlbSIsICJzdWJ0eXBlIjogImluaXQiLCAibW9kZWwiOiAiY2xhdWRlLW9wdXMtNVsxbV0iLCAicGVybWlzc2lvbk1vZGUiOiAiZG9udEFzayIsICJ0b29scyI6IFsiUmVhZCIsICJHcmVwIiwgIkJhc2giLCAiU3RydWN0dXJlZE91dHB1dCJdLCAic2tpbGxzIjogW10sICJwbHVnaW5zIjogW10sICJzbGFzaF9jb21tYW5kcyI6IFtdLCAibWNwX3NlcnZlcnMiOiBbXX0KeyJ0eXBlIjogImFzc2lzdGFudCIsICJtZXNzYWdlIjogeyJtb2RlbCI6ICJjbGF1ZGUtb3B1cy01IiwgImNvbnRlbnQiOiBbXX19CnsidHlwZSI6ICJyZXN1bHQiLCAic3VidHlwZSI6ICJzdWNjZXNzIiwgImlzX2Vycm9yIjogZmFsc2UsICJtb2RlbFVzYWdlIjogeyJjbGF1ZGUtb3B1cy01WzFtXSI6IHsiY2Fub25pY2FsTW9kZWwiOiAiY2xhdWRlLW9wdXMtNSIsICJvdXRwdXRUb2tlbnMiOiAzfX0sICJ1c2FnZSI6IHsiaW5wdXRfdG9rZW5zIjogNywgIm91dHB1dF90b2tlbnMiOiAzLCAiY2FjaGVfcmVhZF9pbnB1dF90b2tlbnMiOiAwLCAiY2FjaGVfY3JlYXRpb25faW5wdXRfdG9rZW5zIjogMH0sICJzdHJ1Y3R1cmVkX291dHB1dCI6IHsidmVyZGljdCI6ICJwYXNzZWQiLCAiY2hlY2tfcmVzdWx0cyI6IFtdLCAiZmluZGluZ3MiOiBbXSwgInNhZmVfbmV4dF9zdGVwIjogImRvbmUifX0=",
+              "encoding": "base64"
+            }
+          },
+          "response_models": [
+            "claude-opus-5"
+          ],
+          "result": {
+            "is_error": false,
+            "modelUsage": {
+              "claude-opus-5[1m]": {
+                "canonicalModel": "claude-opus-5",
+                "outputTokens": 3
+              }
+            },
+            "structured_output": {
+              "check_results": [],
+              "findings": [],
+              "safe_next_step": "done",
+              "verdict": "passed"
+            },
+            "subtype": "success",
+            "type": "result",
+            "usage": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "input_tokens": 7,
+              "output_tokens": 3
+            }
+          },
+          "settings": {
+            "permissions": {
+              "additionalDirectories": [
+                "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+                "C:\\Python"
+              ],
+              "blockReadsOutsideWorkingDirectories": true,
+              "blockWritesOutsideWorkingDirectories": true,
+              "deny": [
+                "Edit(./materials/**)"
+              ]
+            }
+          },
+          "stderr": "",
+          "stdout": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"claude-opus-5[1m]\", \"permissionMode\": \"dontAsk\", \"tools\": [\"Read\", \"Grep\", \"Bash\", \"StructuredOutput\"], \"skills\": [], \"plugins\": [], \"slash_commands\": [], \"mcp_servers\": []}\n{\"type\": \"assistant\", \"message\": {\"model\": \"claude-opus-5\", \"content\": []}}\n{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"modelUsage\": {\"claude-opus-5[1m]\": {\"canonicalModel\": \"claude-opus-5\", \"outputTokens\": 3}}, \"usage\": {\"input_tokens\": 7, \"output_tokens\": 3, \"cache_read_input_tokens\": 0, \"cache_creation_input_tokens\": 0}, \"structured_output\": {\"verdict\": \"passed\", \"check_results\": [], \"findings\": [], \"safe_next_step\": \"done\"}}",
+          "timeout_seconds": 1200,
+          "transport": "claude_cli",
+          "variant_id": "module_variant_00316207ec9330e61c2825ca"
+        },
+        "tool_calls": [],
+        "complete": true,
+        "issues": []
+      }
+    ],
+    "complete": true
+  },
+  "self_test_binding": {
+    "adapter": {
+      "adapter_contract_version": "v1",
+      "adapter_id": "claude_cli_adapter",
+      "adapter_revision": "v4",
+      "admission_state": "integration_tested",
+      "provider_id": "anthropic",
+      "runtime_package_id": "agent_runtime_core",
+      "runtime_package_version": "0.2.0.dev24",
+      "supported_context_modes": [
+        "stateless"
+      ],
+      "supported_execution_modes": [
+        "agent",
+        "tool_free"
+      ],
+      "supported_input_delivery_modes": [
+        "inline"
+      ],
+      "supported_network_policies": [
+        "denied",
+        "provider_managed"
+      ],
+      "supported_output_constraint_modes": [
+        "prompt_only_json",
+        "native_structured_output"
+      ],
+      "supported_read_isolation_modes": [
+        "entitled_refs"
+      ],
+      "supports_dynamic_operation_authorization": false,
+      "transport_family": "cli",
+      "transport_kind": "claude_cli"
+    },
+    "artifact_store": "temporary_memory",
+    "record_store": "temporary_memory",
+    "request_sha256": "94d6aeca40ccc96c355f86b9c42c490309fb17bfe3ca1bae94b040948ca483da",
+    "variant_release_ref": "execution-variant-policy:test_design_reviewer_variant@sha256_fdba06c2a69829e457bdec6f701f3298d840b82128b2d5cab37fa365674fe4a4",
+    "variant_release_sha256": "e5ab29ab3410d09d96c0c0c2bd6e37dc4ee25abaeb98267ba6130b85dd39a17b",
+    "workflow_release_ref": "runtime-workflow:test_design_reviewer@v1",
+    "workflow_release_sha256": "f7ccb11a601633aaf9ab0a87dde5ed2f4dca6a5aa714990bc1aefabc5ca74982",
+    "workspace_root": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces"
+  },
+  "provider_trace": {
+    "actual_prompt": "## Runtime Invocation Locations\n\nRuntime prepared these exact locations for this call. The materials directory is read-only and holds task_input and, when the task lists frozen source files, their source folder.\n\n{\n  \"materials_directory\": \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\\\\materials\",\n  \"runtime_python\": \"C:\\\\Users\\\\bokan.bao\\\\Documents\\\\github\\\\.venv\\\\Scripts\\\\python.exe\",\n  \"temporary_directory_variables\": [\n    \"TMPDIR\",\n    \"TEMP\",\n    \"TMP\"\n  ],\n  \"working_directory\": \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\",\n  \"writable_directories\": [\n    \"C:\\\\Users\\\\bokan.bao\\\\AppData\\\\Local\\\\Temp\\\\runtime_archive_fixture_gb7t1kuz\\\\host\\\\.runtime\\\\attempt_workspaces\\\\module_attempt_7554bd379c6135de617cea5b\\\\work\\\\scratch\"\n  ]\n}\n\nReview one exact frozen subject and return typed JSON.\n\n## Task Input\n\n### task_input\n{}\n\n## Runtime Input Resources\n\nThe task input is available at materials/task_input.\n\nYour working directory contains materials (read-only) and scratch, the only place you may write; use TMPDIR for temporary files.\n",
+    "argv": [
+      "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\claude",
+      "-p",
+      "--safe-mode",
+      "--disable-slash-commands",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{}}",
+      "--no-chrome",
+      "--no-session-persistence",
+      "--model",
+      "claude-opus-5[1m]",
+      "--effort",
+      "xhigh",
+      "--permission-mode",
+      "dontAsk",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--tools",
+      "Edit,Write,Read,Grep,Glob,Bash",
+      "--allowedTools",
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit(./scratch/**)",
+      "--settings",
+      "{\"permissions\":{\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true,\"additionalDirectories\":[\"C:\\\\Users\\\\bokan.bao\\\\Documents\\\\github\\\\.venv\",\"C:\\\\Python\"],\"deny\":[\"Edit(./materials/**)\"]}}",
+      "--json-schema",
+      "{\"$defs\":{\"check_result\":{\"additionalProperties\":false,\"properties\":{\"assessment\":{\"minLength\":1,\"type\":\"string\"},\"check_id\":{\"minLength\":1,\"type\":\"string\"},\"disposition\":{\"enum\":[\"passed\",\"finding\",\"not_applicable\",\"not_run\"],\"minLength\":1,\"type\":\"string\"},\"finding_ids\":{\"items\":{\"minLength\":1,\"type\":\"string\"},\"type\":\"array\"}},\"required\":[\"check_id\",\"disposition\",\"assessment\",\"finding_ids\"],\"type\":\"object\"},\"evidence\":{\"additionalProperties\":false,\"properties\":{\"locator\":{\"minLength\":1,\"type\":\"string\"},\"observation\":{\"minLength\":1,\"type\":\"string\"},\"source_ref\":{\"minLength\":1,\"type\":\"string\"}},\"required\":[\"source_ref\",\"locator\",\"observation\"],\"type\":\"object\"},\"finding\":{\"additionalProperties\":false,\"properties\":{\"accountable_owner_ref\":{\"minLength\":1,\"type\":\"string\"},\"evidence\":{\"$ref\":\"#/$defs/evidence\"},\"finding_id\":{\"minLength\":1,\"type\":\"string\"},\"impact\":{\"minLength\":1,\"type\":\"string\"},\"required_change\":{\"minLength\":1,\"type\":\"string\"},\"requirement\":{\"minLength\":1,\"type\":\"string\"},\"severity\":{\"enum\":[\"block\",\"fix\",\"note\"],\"minLength\":1,\"type\":\"string\"}},\"required\":[\"finding_id\",\"severity\",\"evidence\",\"requirement\",\"impact\",\"accountable_owner_ref\",\"required_change\"],\"type\":\"object\"}},\"additionalProperties\":false,\"properties\":{\"check_results\":{\"items\":{\"$ref\":\"#/$defs/check_result\"},\"type\":\"array\"},\"findings\":{\"items\":{\"$ref\":\"#/$defs/finding\"},\"type\":\"array\"},\"safe_next_step\":{\"minLength\":1,\"type\":\"string\"},\"verdict\":{\"enum\":[\"passed\",\"non_pass\",\"blocked\"],\"minLength\":1,\"type\":\"string\"}},\"required\":[\"verdict\",\"check_results\",\"findings\",\"safe_next_step\"],\"type\":\"object\"}",
+      "--add-dir",
+      "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+      "--add-dir",
+      "C:\\Python"
+    ],
+    "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+    "byte_capture_exact": true,
+    "cli_version": "2.1.999 (synthetic Claude CLI)",
+    "cwd": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+    "effective_configuration": {
+      "allowed_rules": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Edit(./scratch/**)"
+      ],
+      "cli_program": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\claude",
+      "cli_version": "2.1.999 (synthetic Claude CLI)",
+      "command_permits": [],
+      "command_scope": "native_read_only_plus_permits",
+      "context_suppressed": [
+        "safe_mode"
+      ],
+      "file_io": "native_tools",
+      "invocation_locations": {
+        "materials_directory": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\materials",
+        "runtime_python": "C:\\Users\\bokan.bao\\Documents\\github\\.venv\\Scripts\\python.exe",
+        "temporary_directory_variables": [
+          "TMPDIR",
+          "TEMP",
+          "TMP"
+        ],
+        "working_directory": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+        "writable_directories": [
+          "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\scratch"
+        ]
+      },
+      "mcp_connections": [],
+      "permission_mode": "dontAsk",
+      "read_directories": [
+        "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work",
+        "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+        "C:\\Python"
+      ],
+      "tools": [
+        "Edit",
+        "Write",
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash"
+      ],
+      "write_directories": [
+        "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\scratch"
+      ]
+    },
+    "effort": "xhigh",
+    "environment": {
+      "APPDATA": "C:\\Users\\bokan.bao\\AppData\\Roaming",
+      "CLAUDE_CODE_TMPDIR": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+      "COMSPEC": "C:\\Windows\\system32\\cmd.exe",
+      "GIT_CONFIG_GLOBAL": "nul",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "LANG": "C.UTF-8",
+      "LC_ALL": "C.UTF-8",
+      "LC_CTYPE": "C.UTF-8",
+      "LOCALAPPDATA": "C:\\Users\\bokan.bao\\AppData\\Local",
+      "PATH": "C:\\Users\\bokan.bao\\Documents\\github\\.venv\\Scripts;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\powershell;C:\\Users\\bokan.bao\\.codex\\tmp\\arg0-windows\\codex-arg0rIl28z;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\libheif\\libheif\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\jxrlib\\jxrlib\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\poppler\\Library\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\tectonic;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\override;C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\;C:\\Windows\\System32\\OpenSSH\\;C:\\Program Files\\nodejs\\;C:\\Program Files\\dotnet\\;C:\\Users\\bokan.bao\\AppData\\Local\\agy\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\uv-python-bin;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WindowsApps;C:\\Users\\bokan.bao\\AppData\\Roaming\\npm;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\Git\\cmd;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WinGet\\Packages\\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\GitHub CLI\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Microsoft\\WinGet\\Packages\\DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\PostgreSQL\\18\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\orca\\resources\\bin;C:\\Users\\bokan.bao\\AppData\\Local\\Programs\\glab;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\fallback;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\node\\bin;C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\\dependencies\\native\\git\\cmd;C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1117.3838.0_x64__2p2nqsd0c76g0\\app\\resources",
+      "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "SYSTEMDRIVE": "C:",
+      "SYSTEMROOT": "C:\\Windows",
+      "TEMP": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+      "TMP": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+      "TMPDIR": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\crt-vpoyv47f",
+      "USERPROFILE": "C:\\Users\\bokan.bao",
+      "WINDIR": "C:\\Windows"
+    },
+    "execution_profile_ref": "execution-profile:claude_cli@sha256_3a655a2b99255c8166128f7872652b841ac8b97c0d9e46c886ba31a0ad4c9159",
+    "execution_profile_sha256": "169819fb8f32d9981bf1cf2a2a11ee0e08224f2a4a768c4d5644fd31d7ac3f4b",
+    "executor_adapter_id": "claude_cli_adapter",
+    "executor_adapter_revision": "v4",
+    "exit_code": 0,
+    "initialization": {
+      "claude_code_version": null,
+      "model": "claude-opus-5[1m]"
+    },
+    "material_sha256": {
+      "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\work\\materials\\task_input": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "model": "claude-opus-5[1m]",
+    "module_run_id": "module_run_18d09b53c785403f8fe94dfb",
+    "observed_response_models": [
+      "claude-opus-5"
+    ],
+    "process_output_complete": true,
+    "prompt_envelope_sha256": "2ba0dafb887fedf04003b228d4628e2e94f76624b6b19269e17890a3c87c47f2",
+    "raw_streams": {
+      "stderr": {
+        "data": "",
+        "encoding": "base64"
+      },
+      "stdout": {
+        "data": "eyJ0eXBlIjogInN5c3RlbSIsICJzdWJ0eXBlIjogImluaXQiLCAibW9kZWwiOiAiY2xhdWRlLW9wdXMtNVsxbV0iLCAicGVybWlzc2lvbk1vZGUiOiAiZG9udEFzayIsICJ0b29scyI6IFsiUmVhZCIsICJHcmVwIiwgIkJhc2giLCAiU3RydWN0dXJlZE91dHB1dCJdLCAic2tpbGxzIjogW10sICJwbHVnaW5zIjogW10sICJzbGFzaF9jb21tYW5kcyI6IFtdLCAibWNwX3NlcnZlcnMiOiBbXX0KeyJ0eXBlIjogImFzc2lzdGFudCIsICJtZXNzYWdlIjogeyJtb2RlbCI6ICJjbGF1ZGUtb3B1cy01IiwgImNvbnRlbnQiOiBbXX19CnsidHlwZSI6ICJyZXN1bHQiLCAic3VidHlwZSI6ICJzdWNjZXNzIiwgImlzX2Vycm9yIjogZmFsc2UsICJtb2RlbFVzYWdlIjogeyJjbGF1ZGUtb3B1cy01WzFtXSI6IHsiY2Fub25pY2FsTW9kZWwiOiAiY2xhdWRlLW9wdXMtNSIsICJvdXRwdXRUb2tlbnMiOiAzfX0sICJ1c2FnZSI6IHsiaW5wdXRfdG9rZW5zIjogNywgIm91dHB1dF90b2tlbnMiOiAzLCAiY2FjaGVfcmVhZF9pbnB1dF90b2tlbnMiOiAwLCAiY2FjaGVfY3JlYXRpb25faW5wdXRfdG9rZW5zIjogMH0sICJzdHJ1Y3R1cmVkX291dHB1dCI6IHsidmVyZGljdCI6ICJwYXNzZWQiLCAiY2hlY2tfcmVzdWx0cyI6IFtdLCAiZmluZGluZ3MiOiBbXSwgInNhZmVfbmV4dF9zdGVwIjogImRvbmUifX0=",
+        "encoding": "base64"
+      }
+    },
+    "response_models": [
+      "claude-opus-5"
+    ],
+    "result": {
+      "is_error": false,
+      "modelUsage": {
+        "claude-opus-5[1m]": {
+          "canonicalModel": "claude-opus-5",
+          "outputTokens": 3
+        }
+      },
+      "structured_output": {
+        "check_results": [],
+        "findings": [],
+        "safe_next_step": "done",
+        "verdict": "passed"
+      },
+      "subtype": "success",
+      "type": "result",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 7,
+        "output_tokens": 3
+      }
+    },
+    "settings": {
+      "permissions": {
+        "additionalDirectories": [
+          "C:\\Users\\bokan.bao\\Documents\\github\\.venv",
+          "C:\\Python"
+        ],
+        "blockReadsOutsideWorkingDirectories": true,
+        "blockWritesOutsideWorkingDirectories": true,
+        "deny": [
+          "Edit(./materials/**)"
+        ]
+      }
+    },
+    "stderr": "",
+    "stdout": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"claude-opus-5[1m]\", \"permissionMode\": \"dontAsk\", \"tools\": [\"Read\", \"Grep\", \"Bash\", \"StructuredOutput\"], \"skills\": [], \"plugins\": [], \"slash_commands\": [], \"mcp_servers\": []}\n{\"type\": \"assistant\", \"message\": {\"model\": \"claude-opus-5\", \"content\": []}}\n{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"modelUsage\": {\"claude-opus-5[1m]\": {\"canonicalModel\": \"claude-opus-5\", \"outputTokens\": 3}}, \"usage\": {\"input_tokens\": 7, \"output_tokens\": 3, \"cache_read_input_tokens\": 0, \"cache_creation_input_tokens\": 0}, \"structured_output\": {\"verdict\": \"passed\", \"check_results\": [], \"findings\": [], \"safe_next_step\": \"done\"}}",
+    "timeout_seconds": 1200,
+    "transport": "claude_cli",
+    "variant_id": "module_variant_00316207ec9330e61c2825ca"
+  },
+  "execution_budget": {
+    "requested_timeout_seconds": 1200,
+    "effective_timeout_seconds": 1200.0,
+    "elapsed_seconds": 0.3130000000819564,
+    "limiting_scope": "local",
+    "parent_attempt_id": null
+  },
+  "execution_parameter_sources": {
+    "transport_kind": {
+      "layer": "runtime_default",
+      "file": null,
+      "file_sha256": null
+    },
+    "model_id": {
+      "layer": "runtime_default",
+      "file": null,
+      "file_sha256": null
+    },
+    "reasoning_profile": {
+      "layer": "runtime_default",
+      "file": null,
+      "file_sha256": null
+    },
+    "run_timeout_seconds": {
+      "layer": "runtime_default",
+      "file": null,
+      "file_sha256": null
+    }
+  },
+  "attempt_workspaces": [
+    {
+      "attempt_id": "module_attempt_7554bd379c6135de617cea5b",
+      "workspace_path": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b",
+      "archive_path": "C:\\Users\\bokan.bao\\AppData\\Local\\Temp\\runtime_archive_fixture_gb7t1kuz\\host\\.runtime\\attempt_workspaces\\module_attempt_7554bd379c6135de617cea5b\\archive\\execution_record.json",
+      "project_directory": null,
+      "sealed": true,
+      "seal_skipped_reason": null
+    }
+  ]
+}

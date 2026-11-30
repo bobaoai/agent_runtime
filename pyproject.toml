@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-runtime-core"
-version = "0.2.0.dev24"
-description = "A stable execution environment for versioned AI agent capabilities on Windows, with reusable contracts, configuration, and run records"
+dynamic = ["version"]
+description = "Run versioned tasks through native Windows CLIs and keep their results and evidence"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,7 +23,6 @@ Repository = "https://dacazscegit001.dymonasia.com/ai-fellowship-equities/els-ai
 
 [project.optional-dependencies]
 cli_tools = ["mcp>=1.29,<2"]
-temporal = ["temporalio>=1.31"]
 postgres = ["psycopg[binary]>=3.2"]
 test = [
   "build>=1.2",
@@ -31,43 +30,35 @@ test = [
   "psycopg[binary]>=3.2",
   "pytest>=8",
   "setuptools>=77",
-  "temporalio>=1.31",
+  "mcp>=1.29,<2",
 ]
 
 [project.scripts]
-agent-runtime-test-run = "agent_runtime.testing.conformance_local_test_run:main"
-agent-runtime-registry = "agent_runtime.registry.registry_local_persistence:main"
-agent-runtime-inspect = "agent_runtime.inspection.inspection_snapshot_exporting:main"
-agent-runtime-live-inspect = "agent_runtime.inspection.inspection_http_serving:main"
-agent-runtime-setup = "agent_runtime.testing.conformance_host_setup:main"
-agent-runtime-archive = "agent_runtime.testing.conformance_test_run_archiving:main"
+agent-runtime-test-run = "agent_runtime.cli:run_main"
+agent-runtime-registry = "agent_runtime.cli:registry_main"
+agent-runtime-inspect = "agent_runtime.cli:inspect_main"
+agent-runtime-setup = "agent_runtime.setup:main"
+agent-runtime-archive = "agent_runtime.archive:main"
 
 [tool.setuptools]
 packages = [
   "agent_runtime",
-  "agent_runtime.conformance",
-  "agent_runtime.contracts",
-  "agent_runtime.design_contract",
-  "agent_runtime.durability",
-  "agent_runtime.execution",
   "agent_runtime.foundation",
-  "agent_runtime.inspection",
   "agent_runtime.invocation",
-  "agent_runtime.ledger",
-  "agent_runtime.registry",
-  "agent_runtime.testing",
 ]
 
 [tool.setuptools.package-dir]
 "agent_runtime" = "src/agent_runtime"
 
+[tool.setuptools.dynamic]
+version = {attr = "agent_runtime.__version__"}
+
 [tool.setuptools.package-data]
-"agent_runtime" = ["README.md", "design_contract/*.md", "design_contract/*.json", "docs/*.md", "skills/agent-runtime-registration/SKILL.md", "skills/agent-runtime-test-run/SKILL.md", "skills/agent-runtime-usage/SKILL.md"]
-"agent_runtime.inspection" = ["*.json"]
+"agent_runtime" = ["skills/agent-runtime-registration/SKILL.md", "skills/agent-runtime-test-run/SKILL.md", "skills/agent-runtime-usage/SKILL.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
-testpaths = ["tests"]
+testpaths = ["tests/runtime"]
 markers = [
   "deterministic: fixed rules checked without simulating a model run",
   "fake_run: real entry flow with named substitute dependencies such as FakeCLI or a fake store",

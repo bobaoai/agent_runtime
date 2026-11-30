@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0.dev1 — single-task core rewrite (review snapshot)
+
+- Replace Workflow/authorization/Ledger execution with direct versioned task calls.
+- Preserve common CLI operations and readers for existing task definitions and run archives.
+- Assign Windows Jobs at process creation and stop invocation-owned descendants on every exit.
+- Retire the old Python API, Temporal, Unix callback extensions and Live Inspector HTTP.
+- See MIGRATION.md and REWRITE.md for scope, validation and known acceptance gaps.
+
+
 ## 0.2.0.dev24
 
 - Claude temporary folder: files Claude's own tools leave read-only in the call's private temporary folder (for example Git objects a pytest `tmp_path` repository creates) are removed with it, so they no longer turn a successful call into `claude_cli_cleanup_failed`. Links, reparse points, multiply linked and held entries are still kept and reported, and an unconfirmed stop still retains the folder. `private_temporary_directory` gains `clear_read_only` (default `False`).

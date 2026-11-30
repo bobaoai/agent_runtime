@@ -1,0 +1,68 @@
+# Runtime rewrite — first review commit
+
+Scope confirmed by the user on 2026-11-30: preserve common CLI operations,
+read existing task definitions and archives, allow incompatible Python APIs and
+internal models. The user requested this minimum implementation be committed for review
+before further expansion. This is a review snapshot, not a published release.
+
+Rollback/base commit: `86eb0d3` on `codex/runtime-rewrite` contains the Track 0
+changes and evidence. Unrelated untracked project files have been preserved.
+
+## Implemented scope
+
+- Versioned TaskDefinition, immutable registration, exact selection and legacy data reader.
+- Direct Claude/Codex/Antigravity CLI translation and a one-call runner.
+- Native Windows creation-time Job assignment, explicit inherited handles, bounded raw streams,
+  timeout/cancellation and invocation-owned descendant cleanup, including natural exit.
+- Durable local run records and explicit request IDs; unknown outcomes are not automatically rerun.
+- Common registration/run/inspect/setup/archive commands and three operator Skills.
+- Existing dev24 definition and archive fixtures remain readable; PostgreSQL definition reading
+  is read-only, and the established run-archive format is retained.
+- Small package exports/build; retired Workflow/authorization/Ledger/Temporal/manual-registry code
+  and its feature-specific tests removed. Native host, process, directory, workspace and schema
+  behavior tests have been retained in the new test suite.
+
+Python source count (including __init__.py): **121 files / 56,627 lines → 24 files / 6,629 lines**.
+This is measured source size, not an assertion that the rewrite preserves all retired features.
+
+## Suggested review order
+
+1. `src/agent_runtime/definitions.py` and `legacy.py`: version identity and old-definition conversion.
+2. `src/agent_runtime/runtime.py`: preparation, one invocation, record persistence and repeat requests.
+3. `src/agent_runtime/providers.py`: actual CLI flags, MCP selection and native result formats.
+4. `src/agent_runtime/invocation/invocation_windows_process.py`: creation-time Job/handle ownership.
+5. `src/agent_runtime/run_records.py` and `archive.py`: new/old record reading and archive compatibility.
+6. `MIGRATION.md`: deliberately retired interfaces and behavior changes.
+
+## Verification at review handoff
+
+- Full new test suite: **114 passed, 3 skipped**; the three skips are PostgreSQL cases.
+- Those PostgreSQL cases run separately on a new isolated PostgreSQL 18.6 instance: **3 passed**.
+  The test server was stopped after validation; no business database was used.
+- Wheel built and tested outside the checkout; cold `python -I -S` import, entry points, packaged
+  Skills and old-definition/record reading passed.
+- All three operator Skills passed skill-creator quick_validate.
+- Real tool-free model calls: Claude Code 2.1.332 / claude-sonnet-5-5,
+  standalone Codex 0.166.0 / gpt-6-astra, Antigravity 1.5.20 / gemini-3.8-flash-low:
+  each returned and recorded `{"value":"ok"}`.
+- Real Codex native-project acceptance passed: project Skill instructions, a synthetic local
+  MCP tool invocation (server-side audit), written file and returned value all matched.
+
+Private live records and test XML remain under `.scratch/runtime-rewrite/` and
+`.scratch/runtime-rewrite-final.xml`; they are not included in the public package.
+
+## Known review items / incomplete acceptance
+
+- Claude native-project acceptance did call the local MCP tool and write the correct proof file,
+  but its final `value` contained a serialized JSON object rather than the expected plain text.
+- Antigravity file acceptance read the material and wrote the correct copy, but had the same
+  final-value wrapping issue. These runs were technically completed/schema-valid; strict business
+  fixture checks did **not** pass. No second JSON parse was added to hide that discrepancy.
+- Model outputs are preserved exactly after Provider-specific schema normalization; business
+  acceptance remains outside the Runtime. Review the prompt/output contract before extending it.
+- Native probes exposed and fixed the Antigravity `.agents/agents/` path and Codex MCP inventory
+  configuration mismatch. Codex live execution was verified with the standalone 0.166.0 binary;
+  the desktop-bundled alpha binary was not reverified after those fixes.
+- Multi-node Workflows, old execution-Ledger APIs, Temporal, Unix callbacks and Live Inspector
+  HTTP are retired. Raw old local definition JSON remains inspectable with registry load --raw.
+- No production migration, package publication, remote push or business task execution was performed.

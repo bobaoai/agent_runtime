@@ -196,22 +196,8 @@ class CliProgressChannel:
                 return
 
 
-def _runtime_python_executable() -> Path:
-    """Return this process's Python entry, preserving virtual-environment links."""
-    if not sys.executable:
-        raise FileNotFoundError("Current Runtime Python executable is unavailable")
-    executable = Path(sys.executable).absolute()
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise FileNotFoundError("Current Runtime Python executable is unavailable")
-    return executable
 
 
-def _runtime_python_read_roots() -> tuple[Path, ...]:
-    """Current environment and standard library; no discovery or alternative."""
-    roots = tuple(dict.fromkeys(Path(value).resolve(strict=True) for value in (sys.prefix, sys.base_prefix)))
-    if any(not path.is_dir() or path == Path(path.anchor) for path in roots):
-        raise ValueError("Current Runtime Python must have concrete installation directories")
-    return roots
 
 
 class _CliInterruptState:
@@ -440,16 +426,15 @@ def _run_cli_process(
     retaining the same observed prefix. A host start failure raises
     CliProcessStartupError with explicit cleanup certainty.
 
-    contain_process_tree asks the host to contain the process right after
-    creation, inside launch and before any stdin byte is written
-    (HostPlatform.contain_cli_process). When a container exists, a call the
+    contain_process_tree uses creation-time Job assignment on Windows;
+    other hosts use their native process-group boundary. When a container exists, a call the
     runner ends (timeout, deadline, cancellation, observer or stream stop,
     output limit, resource closure, a launch guard failing after creation)
     stops the whole container instead of the started process alone, with the
     same bounded confirmation. The container is held until the result handoff
     is settled, so a failure recorded after the started process exited (a late
     observer or stream failure) or an interruption still stops it; a call that
-    ends by itself releases the container without stopping anything. A
+    ends by itself also stops its owned descendants before releasing the Job. A
     containment failure, or stream threads that cannot start, stops the started
     process and its container and is a CliProcessStartupError.
     """
@@ -474,12 +459,17 @@ def _run_cli_process(
         if launched:
             raise RuntimeError("CLI launch guard attempted a second process creation")
         try:
-            created = HOST_PLATFORM.create_cli_process(argv, cwd=cwd, environment=environment)
-        except OSError as exc:
+            atomic_create = getattr(HOST_PLATFORM, "create_contained_cli_process", None) if contain_process_tree else None
+            if atomic_create is not None:
+                created, container = atomic_create(argv, cwd=cwd, environment=environment)
+                containers.append(container)
+            else:
+                created = HOST_PLATFORM.create_cli_process(argv, cwd=cwd, environment=environment)
+        except (OSError, ValueError) as exc:
             raise CliProcessStartupError(exc, process_created=getattr(exc, "process_created", False) is True,
                                          cleanup_error=getattr(exc, "cleanup_error", None)) from exc
         launched.append(created)
-        if contain_process_tree:
+        if contain_process_tree and not containers:
             # Before the stdin thread starts, so the task the CLI reads runs inside the container.
             container = HOST_PLATFORM.contain_cli_process(created)
             if container is not None:
@@ -615,7 +605,7 @@ def _run_cli_process(
     def stop_started() -> None:
         # A contained call the runner ends is stopped as a whole; a natural exit stops nothing more.
         nonlocal container_stopped
-        if container is not None and (failure is not None or process.poll() is None):
+        if container is not None:
             container_stopped = True
             container.stop(process)
         else:
@@ -789,10 +779,9 @@ def run_cli_process(
     producers add event updates. It never alters capture, deadlines, cleanup or
     the result, and the final snapshot is published without waiting for the
     observer. None keeps the original behavior and threads.
-    contain_process_tree (False by default) contains the started process before
-    its stdin is written; on Windows a call the runner ends then stops every
-    process in that process's Job (see _run_cli_process). Processes the CLI
-    started before containment are not included.
+    contain_process_tree (False for this low-level helper) creates Windows
+    processes inside a Job. All task invocations enable it and stop their
+    owned descendants even on natural root exit.
     """
     with _capture_cli_interrupts() as interrupted:
         return _run_cli_process(argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
@@ -806,44 +795,3 @@ def run_cli_process(
 __all__ = ["CliEventSummary", "CliProcessCreationEvidence", "CliProcessError", "CliProcessInterrupted",
            "CliProcessProgress", "CliProcessStartupError", "CliProcessTimeout", "CliProgressChannel",
            "cli_process_stop_confirmed", "run_cli_process"]
-
-
-def invocation_deadline(host, request):
-    """Read a live budget only from the host bound to this exact request."""
-    reader = getattr(host, "run_deadline", None)
-    return None if reader is None else reader(request)
-
-
-def attempt_deadline(host, request):
-    """The deadline Runtime's own process runners honor for this exact request.
-
-    A host that knows the Attempt's start returns the earlier of that start plus
-    the Profile timeout and any live budget (``attempt_deadline``); other hosts
-    keep the live budget alone. The value is a time.monotonic() instant and is
-    never restarted. invocation_deadline stays the live budget only, which is
-    what injected Codex invokers and budget-expiry classification read.
-    """
-    reader = getattr(host, "attempt_deadline", None)
-    return invocation_deadline(host, request) if reader is None else reader(request)
-
-
-def attempt_deadline_expired(host, request):
-    """Whether the deadline from attempt_deadline has passed."""
-    deadline = attempt_deadline(host, request)
-    return deadline is not None and time.monotonic() >= deadline
-
-
-def preflight_timeout(limit, deadline, command):
-    """Bound a Runtime subprocess preflight without restarting the run clock."""
-    if deadline is None:
-        return limit
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise subprocess.TimeoutExpired(command, 0)
-    return min(limit, remaining)
-
-
-def invocation_budget_expired(host, request):
-    """Keep an enclosing deadline distinct from a subprocess's own timeout."""
-    deadline = invocation_deadline(host, request)
-    return deadline is not None and time.monotonic() >= deadline
