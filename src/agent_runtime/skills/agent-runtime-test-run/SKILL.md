@@ -16,7 +16,8 @@ metadata:
 已有调用可继续用 `--workflow NAME --version VERSION`。需要业务文件时传
 `--material-root DIR --material FILE`，或明确选择 `--all-materials`。
 项目预设传 `--project-directory PROJECT`；原生项目上下文另加 `--native-project`，
-Codex 原生项目再加 `--codex-execution-mode host`。
+所有 preset 默认使用无 OS sandbox 的宿主权限；Codex 默认 host，无需额外切换。
+仅调用者明确传入 `--codex-execution-mode configured` 才选择 Codex sandbox。
 
 `--request-id ID` 对同一请求复用已保存的终态；改变输入或配置时不能复用该 ID。
 已有运行结果未知或停止未确认时，Runtime 会拒绝自动再执行。先用记录检查，

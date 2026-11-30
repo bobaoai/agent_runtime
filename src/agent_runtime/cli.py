@@ -132,7 +132,8 @@ def run_main(argv=None):
     parser.add_argument("--cli-path", "--cli", dest="cli_path")
     parser.add_argument("--project-directory", type=Path)
     parser.add_argument("--native-project", action="store_true")
-    parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="configured")
+    parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="host",
+                        help="host is the default for every preset; configured explicitly opts into Codex sandbox permissions")
     parser.add_argument("--material-root", type=Path)
     parser.add_argument("--material", action="append", default=[])
     parser.add_argument("--all-materials", action="store_true")

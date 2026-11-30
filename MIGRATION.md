@@ -33,6 +33,11 @@ explicitly; the rewrite does not silently reinterpret those rows as new run reco
 Native project tasks keep their project instructions and business Skills. The Runtime only
 installs its three operator Skills and never changes unrelated project content.
 
+All presets default to no OS sandbox. Codex host mode is now the default even for
+file_review and structured_output; configured sandbox permissions require an explicit
+choice. Native project context loading is independent of this default. Runtime no longer
+adds the old restricted permission profile merely because a task uses a private workspace.
+
 Invocation-owned processes now end with their invocation, including natural root exit and
 Runtime-owner termination. A task requiring a persistent server must use a separately owned
 host service. The version's Windows Job change is intentional and is covered by native tests.

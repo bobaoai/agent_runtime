@@ -106,3 +106,16 @@ Usage definitions follow the provider documentation:
 
 The existing optional workstation wscred archive binding remains unchanged; alternate hosts still use the existing
 connection_factory / from_dsn interfaces. No package publication, remote push or business data migration was performed.
+
+## Default-permission correction
+
+The user clarified that all presets must default to no OS sandbox. The rewrite had
+incorrectly retained Codex's old configured/read-only default. API and CLI now default
+to host for all presets; Claude explicitly disables its OS sandbox and Antigravity
+continues to disable its terminal sandbox. Native project context loading is independent
+of that default. Codex configured mode requires an explicit caller choice.
+
+The earlier real R-04 and R-15 Codex failures were caused by that incorrect Runtime default:
+material read declarations did not grant the sandbox identity access to private test
+folders. No host ACL was changed. Both cases passed after correcting the default.
+Windows Jobs remain process-lifetime management, not filesystem/network isolation.

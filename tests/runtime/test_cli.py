@@ -66,3 +66,17 @@ def test_bad_input_does_not_start_provider(tmp_path, task):
     with pytest.raises(Exception):
         runtime.run_task(tmp_path, task, {}, cli_path=sys.executable, process_runner=native)
     assert not native.calls and not (tmp_path / ".runtime").exists()
+
+
+def test_codex_cli_uses_host_permissions_without_an_extra_flag(tmp_path, task, capsys, monkeypatch):
+    register_task(tmp_path, task)
+    payload = tmp_path / "input.json"
+    payload.write_text("{}")
+    native, run = FakeCLI(), runtime.run_task
+    monkeypatch.setattr(runtime, "run_task", lambda *args, **kwargs: run(*args, **kwargs, process_runner=native))
+    assert cli.run_main(["--root", str(tmp_path), "--task", task.task_id, "--input", str(payload),
+                         "--transport", "codex_cli", "--model", "test-model", "--effort", "low", "--cli", sys.executable]) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record["configuration"]["sandbox_enabled"] is False
+    argv = native.calls[0]["argv"]
+    assert argv[argv.index("-s") + 1] == "danger-full-access"

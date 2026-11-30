@@ -92,7 +92,7 @@ def _materials(root, selected):
 
 def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport=None, model=None, effort=None,
              timeout=None, cli_path=None, project_directory=None, native_project=False,
-             codex_execution_mode="configured", command_permits=(), material_root=None, materials=(),
+             codex_execution_mode="host", command_permits=(), material_root=None, materials=(),
              read_only_dependencies=(), request_id=None, cancel_requested=None, progress_observer=None,
              process_runner=run_cli_process) -> dict:
     """Run once and return a durable local record. Repeated request IDs reuse terminal records.

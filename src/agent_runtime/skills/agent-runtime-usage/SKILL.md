@@ -27,7 +27,8 @@ Runtime 0.3 直接执行一个有版本的任务，保存结构化结果和运�
 Codex 和 Antigravity 要求明确模型及 effort。不要从任务名称猜测模型。
 
 项目已有指令和 Skills 时，使用 code_change 或 mcp_data，加 `--project-directory PROJECT
---native-project`；Codex 再加 `--codex-execution-mode host`。这会使用宿主权限，项目目录表示任务范围。
+--native-project`。所有 preset 默认不启用 OS sandbox，Codex 默认使用 host 模式，项目目录表示任务范围。
+`native_project` 负责加载项目上下文，不是默认退出 sandbox 的开关；仅明确传 configured 才选择 Codex sandbox。
 业务解释器由项目指令指定；Runtime 不安装业务依赖，不接管业务数据库。
 
 已有 MCP 连接通过 `agent-runtime-setup --root ROOT --provider PROVIDER --mcp NAME` 导入，

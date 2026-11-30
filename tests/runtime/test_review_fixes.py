@@ -25,6 +25,29 @@ def test_agy_fallback_handles_missing_installation_and_native_path(tmp_path):
         assert Path(providers.installed_agy_program({"LocalAppData": str(tmp_path)})) == program
 
 
+@pytest.mark.parametrize("transport,preset", [
+    (transport, preset) for transport in ("claude_cli", "codex_cli", "antigravity_cli")
+    for preset in ("structured_output", "file_review", "code_change", "mcp_data")
+    if transport != "antigravity_cli" or preset in {"structured_output", "file_review"}
+])
+def test_every_preset_defaults_to_no_os_sandbox(tmp_path, task, transport, preset):
+    task = replace(task, preset=preset, mcp_connections=("probe",) if preset == "mcp_data" else ())
+    cwd, materials, temporary, control = [tmp_path / name for name in ("work", "materials", "temp", "control")]
+    for folder in (cwd, materials, temporary, control):
+        folder.mkdir()
+    call = providers.prepare_call(task, transport=transport, program="native.exe", model="model", effort="low",
+        cwd=cwd, materials=materials, temporary=temporary, control=control, prompt="task",
+        connections={"probe": {"config": {"command": "fixture"}, "environment_keys": []}} if preset == "mcp_data" else {})
+    assert call.configuration["sandbox_enabled"] is False
+    if transport == "codex_cli":
+        assert call.argv[call.argv.index("-s") + 1] == "danger-full-access"
+        assert not any(arg.startswith(("default_permissions=", "permissions.agent_runtime.")) for arg in call.argv)
+    elif transport == "claude_cli":
+        assert call.configuration["settings"]["sandbox"]["enabled"] is False
+    else:
+        assert call.configuration["settings"]["enableTerminalSandbox"] is False
+
+
 def test_path_check_ignores_host_ancestors_and_accepts_cloud_tags(tmp_path, monkeypatch):
     selected = tmp_path / "cloud.txt"
     selected.write_text("body")

@@ -106,9 +106,14 @@ File tasks accept `--material-root DIR` with repeated `--material FILE`, or `--a
 Material bytes are copied and checked after execution. Project tasks require
 `--project-directory DIR`; Runtime does not delete that directory.
 
-For native project instructions and Skills, add `--native-project`; Codex also requires
-`--codex-execution-mode host`. Shell uses the host account's permissions, and the project
-folder expresses task scope, not an OS isolation boundary. Default calls suppress native
+**All providers default to no OS sandbox.** Codex uses `--codex-execution-mode host`
+for every preset, including tool-free and file_review; Claude sets `sandbox.enabled=false`,
+and Antigravity sets `enableTerminalSandbox=false`. Runtime does not infer isolation from
+a preset. Existing CLI tool-approval rules and MCP service authorization still apply.
+Codex's `configured` mode is an explicit opt-in, never the default.
+
+For native project instructions and Skills, add `--native-project`. Shell uses the host
+account's permissions, and the project folder expresses task scope, not an OS isolation boundary. Default calls suppress native
 project instructions and Skills. Claude/Antigravity accept explicit `--command-permit`
 values; Codex continues to use host execpolicy.
 

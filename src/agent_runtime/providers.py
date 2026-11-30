@@ -37,7 +37,7 @@ def _toml(value):
 
 
 def prepare_call(task, *, transport, program, model, effort, cwd, materials, temporary, control,
-                 prompt, native_project=False, codex_execution_mode="configured", command_permits=(),
+                 prompt, native_project=False, codex_execution_mode="host", command_permits=(),
                  connections=None, dependencies=(), disabled_mcp=()):
     connections = connections or {}
     tools = task.preset != "structured_output"
@@ -54,7 +54,8 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
     config = {"transport": transport, "model": model, "effort": effort, "preset": task.preset,
               "native_project": native_project, "working_directory": str(cwd), "read_directories": reads,
               "write_directories": write_roots, "mcp_connections": list(connections),
-              "filesystem_scope": "task_directed" if native_project or codex_execution_mode == "host" else "provider_configured"}
+              "sandbox_enabled": transport == "codex_cli" and codex_execution_mode == "configured",
+              "filesystem_scope": "task_directed" if native_project or (transport == "codex_cli" and codex_execution_mode == "host") else "provider_configured"}
     schema = task_plane_output_schema(task.output_schema)
     if transport == "claude_cli":
         native_tools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"] if tools else []
@@ -70,7 +71,7 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
                 raise ValueError("invalid Claude command permit")
             allowed.append(f"Bash({permit})")
         allowed += ["mcp__" + name for name in connections]
-        settings = {"autoMemoryEnabled": False, "disableAllHooks": True}
+        settings = {"autoMemoryEnabled": False, "disableAllHooks": True, "sandbox": {"enabled": False}}
         if not native_project:
             settings.update(claudeMdExcludes=["**"], enabledPlugins={})
             if tools:
@@ -97,8 +98,6 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
             raise ValueError("invalid Codex execution mode")
         if native_project and codex_execution_mode != "host":
             raise ValueError("Codex native project requires host execution mode")
-        if codex_execution_mode == "host" and task.preset not in {"code_change", "mcp_data"}:
-            raise ValueError("Codex host mode requires a project preset")
         options = ['approval_policy="never"', 'web_search="disabled"', "agents.enabled=false",
                    "features.shell_tool=" + str(tools).lower(), "allow_login_shell=false",
                    'features.code_mode.excluded_tool_namespaces=' + ('["collaboration","clock"]' if tools else '["functions","collaboration","clock"]')]
