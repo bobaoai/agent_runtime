@@ -1,0 +1,39 @@
+# Real native CLI acceptance
+
+These tests call installed, signed-in native Claude/Codex/Antigravity CLIs. They do
+not replace the provider runner. Model calls can consume the account's normal usage.
+All input data, project files, MCP servers and database schemas are synthetic and
+scoped to the test. The regular pytest default remains tests/runtime.
+
+```powershell
+python -B -m pytest -v -rs tests/real -m real_smoke
+python -B -m pytest -v -rs tests/real
+```
+
+There are 19 test functions / 38 parameterized cases: 14 smoke and 24 full.
+For a subset, set AGENT_RUNTIME_REAL_PROVIDERS to comma-separated transport names.
+AGENT_RUNTIME_REAL_EVIDENCE_DIR saves run records and real_summary.json.
+Optional native executable overrides are AGENT_RUNTIME_CLAUDE_BIN,
+AGENT_RUNTIME_CODEX_BIN and AGENT_RUNTIME_ANTIGRAVITY_BIN. Model/effort overrides are
+listed in conftest.py. Use a complete test venv with the project test extras.
+
+The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
+isolated test instance. They create and drop uniquely named schemas. They must not
+be pointed at a business database. Missing prerequisites are UNVERIFIED, not passed.
+
+All ordinary calls exercise the product's default: no OS sandbox. Native project
+context is independently selected. No test switches to host mode merely to repair
+a failed default call; host is the API/CLI default for every preset.
+
+The process-tree tests capture native creation times and only clean the exact
+observed processes. A timeout that never reaches the grandchild is UNVERIFIED.
+An invalid-model call that only times out is not counted as a fast-exit pass.
+Teardown failures override a call-phase pass in the summary.
+
+Antigravity command-permit coverage uses a native regex matching one exact command;
+it does not assume shell wildcard syntax. Nonce, script execution, file content,
+MCP server audit and structured output assertions remain strict.
+
+See RESULTS.md for the tested commit, environment and latest results. Raw private
+records are retained under the explicitly selected evidence directory, not shipped
+in the Runtime wheel.

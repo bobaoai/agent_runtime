@@ -119,3 +119,17 @@ The earlier real R-04 and R-15 Codex failures were caused by that incorrect Runt
 material read declarations did not grant the sandbox identity access to private test
 folders. No host ACL was changed. Both cases passed after correcting the default.
 Windows Jobs remain process-lifetime management, not filesystem/network isolation.
+
+## Complete real CLI acceptance
+
+On 2026-12-01, production baseline `0b89a6c` completed the colleague's 38-case native
+CLI suite: **37 passed, 1 failed, 0 unverified**. The Antigravity R-15 failure was a
+native command approval denial followed by a terminal event without structured
+output. An unchanged diagnostic rerun passed; the intermittent failure remains
+reported rather than relabeling the full run as green. Both Codex material/path
+cases passed with the corrected default. The regular suite passed 153 tests with
+3 PostgreSQL skips; those 3 cases separately passed after the review fixes.
+
+See [real acceptance results](tests/real/RESULTS.md) for environment, coverage,
+evidence locations and remaining limitations, and [running the suite](tests/real/README.md)
+for explicit commands. The real suite is separate from default pytest collection.
