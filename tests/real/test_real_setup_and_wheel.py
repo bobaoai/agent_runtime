@@ -5,11 +5,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import zipfile
 
 import pytest
 
@@ -133,10 +134,29 @@ def test_r17_installed_smoke_is_one_nonce_checked_call(tmp_path, installed_setup
     root = tmp_path / "smoke project"
     environment = dict(os.environ)
     environment.pop("PYTHONPATH", None)
-    result = subprocess.run([str(installed_setup), "--root", str(root), "--provider", _SETUP_PROVIDER_ARG[transport],
-        _SETUP_PATH_FLAG[transport], str(cfg.program), "--smoke", "--model", cfg.model, "--effort", cfg.effort,
-        "--run-timeout-seconds", "120"], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=180)
-    report = json.loads(result.stdout)
+    config = root / ".runtime/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"provider_cli_paths": {transport: os.path.relpath(cfg.program, root)}}), encoding="utf-8")
+    original_config = config.read_bytes()
+    prepared = subprocess.run([str(installed_setup), "--root", str(root), "--provider", _SETUP_PROVIDER_ARG[transport]],
+        cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=90)
+    try:
+        preparation = json.loads(prepared.stdout)
+    except ValueError:
+        pytest.fail(f"setup returned non-JSON: {prepared.stdout!r}; stderr={prepared.stderr!r}")
+    assert prepared.returncode == 0, (preparation, prepared.stderr)
+    template = next(step.split("call: ", 1)[1] for step in preparation["next_steps"] if " --smoke " in step)
+    assert _SETUP_PATH_FLAG[transport] not in template
+    quote = (lambda value: "'" + value.replace("'", "''") + "'") if os.name == "nt" else shlex.quote
+    command = template.replace("'<model>'", quote(cfg.model)).replace("'<effort>'", quote(cfg.effort))
+    shell = [shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["sh", "-c"]
+    result = subprocess.run([*shell, command], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=180)
+    evidence_recorder(f"r17_console_{transport}", {"template": template, "stdout": result.stdout, "stderr": result.stderr})
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        pytest.fail(f"generated smoke command returned non-JSON: {result.stdout!r}; stderr={result.stderr!r}")
+    assert config.read_bytes() == original_config
     if report.get("smoke", {}).get("record_path"):
         evidence_recorder(f"r17_{transport}", read_json(report["smoke"]["record_path"]))
     assert result.returncode == 0 and report["smoke"]["status"] == "passed", (report, result.stderr)
@@ -146,7 +166,7 @@ def test_r17_installed_smoke_is_one_nonce_checked_call(tmp_path, installed_setup
     assert record["output"] == read_json(workspace / "input.json")
     assert len(list((root / ".runtime/runs").glob("*/record.json"))) == 1
     assert not (root / ".runtime/tasks").exists()
-    assert not any("conformance_pattern_examples" in step for step in report["next_steps"])
+    assert not any("--smoke" in step for step in report["next_steps"])
 
 
 @pytest.mark.real_full
@@ -154,14 +174,10 @@ def test_r02_built_wheel_cli_entrypoints_execute_real_model(
     tmp_path: Path,
     any_primary_provider: RealProviderConfig,
     evidence_recorder,
-    built_wheel,
+    installed_setup,
 ) -> None:
     """R-02: Wheel-only registry/run/inspect with real model and stderr progress."""
     cfg = any_primary_provider
-
-    wheel_site = tmp_path / "wheel_site"
-    with zipfile.ZipFile(built_wheel) as archive:
-        archive.extractall(wheel_site)
 
     work_root = tmp_path / "work_root"
     work_root.mkdir()
@@ -190,92 +206,37 @@ def test_r02_built_wheel_cli_entrypoints_execute_real_model(
     selection_path = tmp_path / "selection.json"
     input_path = tmp_path / "input.json"
     record_out = tmp_path / "record_out.json"
-    inspect_out = tmp_path / "inspect_out.json"
     input_path.write_text("{}\n", encoding="utf-8")
 
-    # Execute the entire CLI pipeline inside a fresh interpreter whose agent_runtime comes strictly from the wheel
-    driver = tmp_path / "run_wheel_cli.py"
-    driver.write_text(
-        f"""import io, json, sys
-from contextlib import redirect_stdout
-from pathlib import Path
+    environment = dict(os.environ)
+    environment.pop("PYTHONPATH", None)
 
-repo_root = Path({str(REPO_ROOT.resolve())!r})
-wheel_site = Path({str(wheel_site.resolve())!r})
+    def installed(command, arguments):
+        executable = installed_setup.with_name(command + (".exe" if os.name == "nt" else ""))
+        result = subprocess.run([str(executable), *arguments], cwd=tmp_path, env=environment,
+                                capture_output=True, text=True, timeout=240)
+        evidence_recorder("r02_console_" + command, {"stdout": result.stdout, "stderr": result.stderr})
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        try:
+            value = json.loads(result.stdout)
+        except ValueError:
+            pytest.fail(f"{command} returned non-JSON: {result.stdout!r}; stderr={result.stderr!r}")
+        return value, result.stderr
 
-cleaned = []
-for entry in sys.path:
-    if not entry:
-        continue
-    try:
-        resolved = Path(entry).resolve()
-    except OSError:
-        cleaned.append(entry)
-        continue
-    if resolved == repo_root or resolved.is_relative_to(repo_root / "src"):
-        continue
-    cleaned.append(entry)
-sys.path[:] = [str(wheel_site), *cleaned]
-
-import agent_runtime
-assert Path(agent_runtime.__file__).resolve().is_relative_to(wheel_site), agent_runtime.__file__
-
-from agent_runtime.cli import inspect_main, registry_main, run_main
-
-rc_reg = registry_main([
-    "register-module",
-    "--root", {str(work_root)!r},
-    "--source", {str(source_module)!r},
-    "--version", "v1",
-    "--preset", "file_review",
-    "--selection-out", {str(selection_path)!r},
-])
-assert rc_reg == 0, f"registry_main failed: {{rc_reg}}"
-
-rc_run = run_main([
-    "--root", {str(work_root)!r},
-    "--selection", {str(selection_path)!r},
-    "--input", {str(input_path)!r},
-    "--transport", {cfg.transport!r},
-    "--model", {cfg.model!r},
-    "--effort", {cfg.effort!r},
-    "--cli-path", {str(cfg.program)!r},
-    "--material-root", {str(material_root)!r},
-    "--all-materials",
-    "--run-timeout-seconds", "180",
-    "--progress",
-    "--record-out", {str(record_out)!r},
-])
-assert rc_run == 0, f"run_main failed: {{rc_run}}"
-
-buf = io.StringIO()
-with redirect_stdout(buf):
-    rc_ins = inspect_main(["--record", {str(record_out)!r}, "--view", "output"])
-assert rc_ins == 0, f"inspect_main failed: {{rc_ins}}"
-Path({str(inspect_out)!r}).write_text(buf.getvalue(), encoding="utf-8")
-""",
-        encoding="utf-8",
-    )
-
-    child_env = dict(os.environ)
-    child_env.pop("PYTHONPATH", None)
-    run_proc = subprocess.run(
-        [sys.executable, "-B", str(driver)],
-        cwd=tmp_path,
-        env=child_env,
-        capture_output=True,
-        text=True,
-        timeout=240,
-    )
-    assert run_proc.returncode == 0, f"wheel CLI pipeline failed:\nSTDOUT:\n{run_proc.stdout}\nSTDERR:\n{run_proc.stderr}"
-    assert "runtime pid=" in run_proc.stderr and "elapsed=" in run_proc.stderr
-    assert len([json.loads(line) for line in run_proc.stdout.splitlines() if line.strip()]) == 2
+    installed("agent-runtime-registry", ["register-module", "--root", str(work_root), "--source", str(source_module),
+        "--version", "v1", "--preset", "file_review", "--selection-out", str(selection_path)])
+    returned, progress = installed("agent-runtime-test-run", ["--root", str(work_root), "--selection", str(selection_path),
+        "--input", str(input_path), "--transport", cfg.transport, "--model", cfg.model, "--effort", cfg.effort,
+        "--cli-path", str(cfg.program), "--material-root", str(material_root), "--all-materials",
+        "--run-timeout-seconds", "180", "--progress", "--record-out", str(record_out)])
+    assert re.search(r"runtime pid=\d+ elapsed=\d+\.\d+s stdout=\d+B stderr=\d+B state=(running|stopped)", progress)
+    assert returned == read_json(record_out)
+    inspected, _ = installed("agent-runtime-inspect", ["--record", str(record_out), "--view", "output"])
 
     record = read_json(record_out)
     evidence_recorder(f"r02_{cfg.transport}", record)
     assert_completed_record(record, transport=cfg.transport, requested_model=cfg.model)
     assert nonce in record["output"]["summary"], f"real model summary missed nonce {nonce!r}: {record['output']}"
 
-    inspected = read_json(inspect_out)
     assert inspected["outcome"] == "completed"
     assert inspected["output"] == record["output"]

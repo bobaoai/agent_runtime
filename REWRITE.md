@@ -172,3 +172,10 @@ using its current native catalogue's gemini-4-carbon-low / low passed; the test 
 now names that model. Claude/Codex installed smoke and real wheel-only CLI progress
 passed. Evidence and the initial test-venv dependency correction are retained in
 [RESULTS.md](tests/real/RESULTS.md). Later batches remain planned, not implemented.
+
+Batch 1 review follow-up: smoke pre-record exceptions and interrupts now retain the same
+result keys with unknown run fields null; cancellation is distinct from incomplete setup.
+Timeouts reject values outside 1..86400 before writes. Successful smoke removes its next
+step, and configured paths are reused. Installed tests now execute generated templates
+and actual console entry points. Validation: 174 passed / 3 PostgreSQL skips; installed
+native suite 7/7 passed with console evidence under `.scratch/real_evidence/batch1_followup/`.

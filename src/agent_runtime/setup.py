@@ -328,9 +328,11 @@ def _with_enabled_state(transport: str, name: str, entry: dict, native_disabled:
     return report
 
 
-def _next_steps(root: Path, providers: dict, connections: dict) -> list[str]:
+def _next_steps(root: Path, providers: dict, connections: dict, *, verified=()) -> list[str]:
     steps = []
     for transport, report in providers.items():
+        if transport in verified:
+            continue
         if report["started"] and report.get("login") == "not_verified":
             steps.append(f"Human: if {transport} is not signed in yet, sign in natively ({_LOGIN_COMMANDS[transport]}) "
                          "in a terminal. The CLI has no documented login-status command, so setup cannot check it; "
@@ -350,13 +352,14 @@ def _next_steps(root: Path, providers: dict, connections: dict) -> list[str]:
                              "refused. The owner may set default_tools_approval_mode=\"approve\" for this server in "
                              "the native Codex config or the project entry; setup never sets it.")
     for transport, report in providers.items():
-        if not report["started"]:
+        if not report["started"] or transport in verified:
             continue
         provider = next(name for name, values in _TRANSPORTS.items() if values == (transport,))
+        path_args = () if report["source"] == "configured" else (_PATH_FLAGS[transport], report["program"])
         steps.append(f"Agent (after any human steps above): choose model and effort, replace the placeholders, "
                      f"then verify {transport} with one real model call: " + _shell_command(
                          sys.executable, "-m", "agent_runtime.setup", "--root", str(root), "--provider", provider,
-                         _PATH_FLAGS[transport], report["program"], "--smoke", "--model", "<model>", "--effort", "<effort>"))
+                         *path_args, "--smoke", "--model", "<model>", "--effort", "<effort>"))
     steps.append("Agent: run the project's registered task (see the agent-runtime-test-run Skill): " + _shell_command(
         "agent-runtime-test-run", "--root", str(root), "--selection", "<selection file>", "--input", "<input file>")
         + "; a task that declares an MCP connection is the check that its data calls work.")
@@ -380,6 +383,11 @@ def _mcp_name(value: str) -> str:
     return value
 
 
+def _smoke_report(transport, status, *, failure_detail=None):
+    return {"status": status, "transport": transport, "run_status": None, "run_id": None,
+            "record_path": None, "failure_detail": failure_detail}
+
+
 def _smoke(root, *, transport, program, model, effort, timeout):
     """One explicit tool-free nonce check, using the ordinary run record as evidence."""
     from uuid import uuid4
@@ -395,7 +403,7 @@ def _smoke(root, *, transport, program, model, effort, timeout):
     record = run_task(root, task, {"nonce": nonce}, transport=transport, cli_path=program,
                       model=model, effort=effort, timeout=timeout)
     passed = record["status"] == "completed" and record["output"] == {"nonce": nonce}
-    return {"status": "passed" if passed else "failed", "run_status": record["status"],
+    return {"status": "passed" if passed else "cancelled" if record["status"] == "cancelled" else "failed", "run_status": record["status"],
             "transport": transport, "run_id": record["run_id"], "record_path": record["record_path"],
             "failure_detail": record["failure_detail"] if record["status"] != "completed" else
                               None if passed else {"error_type": "SmokeOutputMismatch", "message": "nonce did not match"}}
@@ -451,8 +459,8 @@ def main(argv=None):
             parser.error("--smoke needs one provider; run separate commands for Claude and Codex")
         if not args.model or not args.model.strip() or not args.effort or not args.effort.strip():
             parser.error("--smoke requires explicit --model and --effort")
-        if args.run_timeout_seconds is not None and args.run_timeout_seconds < 1:
-            parser.error("--run-timeout-seconds must be positive")
+        if args.run_timeout_seconds is not None and not 1 <= args.run_timeout_seconds <= 86400:
+            parser.error("--run-timeout-seconds must be in 1..86400")
     elif args.model is not None or args.effort is not None or args.run_timeout_seconds is not None:
         parser.error("--model, --effort and --run-timeout-seconds require --smoke")
     if args.mcp_config is not None and not args.mcp_config.is_file():
@@ -472,6 +480,8 @@ def main(argv=None):
               "missing": [], "next_steps": [],
               "note": ("Preparation only: a found program, a login status or a configured MCP connection is not "
                        "proof that a model call or an MCP data call succeeds; the next steps verify that.")}
+    if args.smoke:
+        report["smoke"] = {**_smoke_report(transports[0], "not_run"), "reason": "preparation_not_completed"}
     try:
         report["changed_paths"] = [str(path) for path in setup_runtime(root)]
         config_path = _target(root, ".runtime", "config.json")
@@ -518,24 +528,37 @@ def main(argv=None):
         report["status"] = "incomplete" if missing else "prepared"
         if args.smoke:
             report["note"] = "Smoke verifies one tool-free model call only; MCP and business task acceptance are separate."
-            report["smoke"] = {"status": "not_run", "reason": "preparation_incomplete"}
-            if not missing:
+            if missing:
+                report["smoke"]["reason"] = "preparation_incomplete"
+            else:
+                report["smoke"] = _smoke_report(transports[0], "running")
                 try:
                     report["smoke"] = _smoke(root, transport=transports[0],
                         program=report["providers"][transports[0]]["program"], model=args.model,
                         effort=args.effort, timeout=args.run_timeout_seconds or 120)
                 except Exception as exc:
-                    report["smoke"] = {"status": "failed", "error_type": type(exc).__name__, "detail": str(exc)}
-                if report["smoke"]["status"] != "passed":
-                    report["status"] = "incomplete"
+                    report["smoke"] = _smoke_report(transports[0], "failed",
+                        failure_detail={"error_type": type(exc).__name__, "message": str(exc)})
+                if report["smoke"]["status"] == "passed":
+                    report["next_steps"] = _next_steps(root, report["providers"], report["mcp_servers"], verified=transports)
+                else:
+                    report["status"] = report["smoke"]["status"]
     except KeyboardInterrupt:
-        report["error"] = {"error_type": "KeyboardInterrupt", "detail": "setup interrupted"}
+        report["status"] = "cancelled"
+        smoking = report.get("smoke", {}).get("status") == "running"
+        report["error"] = {"error_type": "KeyboardInterrupt", "detail": "smoke interrupted" if smoking else "setup interrupted"}
+        if smoking:
+            report["smoke"] = _smoke_report(transports[0], "cancelled",
+                failure_detail={"error_type": "KeyboardInterrupt", "message": "smoke interrupted before returning a record"})
+        elif report.get("smoke", {}).get("status") == "not_run":
+            report["smoke"]["reason"] = "interrupted_before_smoke"
         print(json.dumps(report, indent=2))
         return 130
     except (OSError, ValueError) as exc:
+        report["status"] = "failed"
         report["error"] = {"error_type": type(exc).__name__, "detail": str(exc)}
     print(json.dumps(report, indent=2))
-    if report.get("smoke", {}).get("run_status") == "cancelled":
+    if report["status"] == "cancelled":
         return 130
     return 0 if report["status"] == "prepared" else 1
 

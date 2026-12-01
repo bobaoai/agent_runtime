@@ -51,6 +51,12 @@ quota. Setup and smoke results are reported separately; a failed check exits non
 and cancellation exits 130. Setup's generated command templates explicitly mark
 the model/effort placeholders that must be replaced.
 
+Setup reports `incomplete` for missing preparation, `failed` for a failed smoke or
+setup error, and `cancelled` for interruption. Smoke always includes `transport`,
+`run_status`, `run_id`, `record_path` and `failure_detail`; unavailable run facts are
+null when no record was returned. A successful check is not suggested again in
+`next_steps`. Smoke timeouts accept 1 through 86400 seconds.
+
 ## Register a task
 
 The small Python API accepts a complete task definition:

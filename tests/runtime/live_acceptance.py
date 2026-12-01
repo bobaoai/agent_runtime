@@ -30,7 +30,7 @@ def main():
     args = parser.parse_args()
     transport = args.transport
     defaults = {"claude_cli": ("claude-sonnet-5-5", "high"), "codex_cli": ("gpt-6-astra", "high"),
-                "antigravity_cli": ("gemini-3.8-flash-low", "low")}
+                "antigravity_cli": ("gemini-4-carbon-low", "low")}
     base = args.root.resolve() / transport / ("case_" + uuid.uuid4().hex[:12])
     base.mkdir(parents=True)
     marker = "marker_" + uuid.uuid4().hex[:12]

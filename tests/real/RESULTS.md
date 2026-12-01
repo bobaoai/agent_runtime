@@ -4,6 +4,20 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 1 report follow-up
+
+The review correction distinguishes incomplete preparation, smoke failure and cancellation,
+keeps a consistent smoke result shape before a record exists, validates timeouts before
+setup writes, and removes redundant smoke prompts after success. Configured relative CLI
+paths remain unchanged when following the suggested command.
+
+Validation: **174 passed, 3 PostgreSQL skips** (`.scratch/runtime-batch1-followup.xml`).
+The strengthened installed/native suite passed **7/7 in 92.65 seconds**, with no retries:
+R-17 actually executes the generated shell command for all three providers; R-02 calls
+installed console executables and verifies PID/time/byte-count stderr plus standalone JSON
+stdout. Console streams, original templates and records are retained under
+`.scratch/real_evidence/batch1_followup/`. Earlier failures remain recorded below.
+
 ## Batch 1 after 77bdb0a
 
 The revised engineering decisions and later-batch gates are in
