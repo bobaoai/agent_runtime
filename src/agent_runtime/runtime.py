@@ -19,6 +19,7 @@ from .invocation.invocation_process_execution import (
 )
 from .invocation.invocation_workspace_preparation import (
     prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant, validate_project_directory,
+    AttemptWorkspaceConflictError,
 )
 from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call
 
@@ -311,7 +312,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                 try:
                     _seal_attempt_workspace_locked(attempt, attempt_id=attempt_id, effective_at_utc=utc_now_instant())
                     record["attempt_workspaces"][0]["sealed"] = True
-                except OSError as exc:
+                except (OSError, AttemptWorkspaceConflictError) as exc:
                     record["attempt_workspaces"][0]["seal_error"] = str(exc)
             # The first visible record, sealing and both final snapshots share one lease.
             snapshot = json_bytes(record)

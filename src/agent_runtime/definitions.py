@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 import errno
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,12 +26,17 @@ def digest(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-def read_json(path):
+def parse_json(body):
     def invalid(value):
         raise ValueError(f"non-finite JSON value: {value}")
-    body = Path(path).read_bytes()
-    return json.loads(body.decode("utf-16") if body.startswith((b"\xff\xfe", b"\xfe\xff")) else body.decode("utf-8-sig"),
-                      parse_constant=invalid)
+    def finite_float(value):
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else invalid(value)
+    return json.loads(body, parse_constant=invalid, parse_float=finite_float)
+
+
+def read_json(path):
+    return parse_json(Path(path).read_bytes())
 
 
 def atomic_write(path: Path, body: bytes) -> None:
@@ -45,7 +51,11 @@ def atomic_write(path: Path, body: bytes) -> None:
             os.fsync(stream.fileno())
         for attempt in range(6):
             try:
-                os.replace(temporary, path)
+                if os.name == "nt":
+                    from .invocation.invocation_windows_directory_preparation import replace_file
+                    replace_file(Path(temporary), path)
+                else:
+                    os.replace(temporary, path)
                 break
             except PermissionError:
                 if os.name != "nt" or attempt == 5:

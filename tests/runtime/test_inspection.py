@@ -38,7 +38,7 @@ def test_listing_is_read_only_and_filters_newest_records(tmp_path, task, capsys)
     assert before == {p: p.read_bytes() for p in before}
     with pytest.raises(ValueError, match="max_records"):
         list_local_runs(tmp_path, max_records=1)
-    with pytest.raises(RuntimeError, match="max_bytes"):
+    with pytest.raises(ValueError, match="max_bytes"):
         list_local_runs(tmp_path, max_bytes=10)
 
 

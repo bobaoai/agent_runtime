@@ -58,6 +58,10 @@ def _function(name, args, result):
     return function
 
 
+_seek_file = _function("SetFilePointerEx", [w.HANDLE, c.c_longlong, w.LPVOID, w.DWORD], w.BOOL)
+_read_file = _function("ReadFile", [w.HANDLE, w.LPVOID, w.DWORD, c.POINTER(w.DWORD), w.LPVOID], w.BOOL)
+
+
 _create_job = _function("CreateJobObjectW", [w.LPVOID, w.LPCWSTR], w.HANDLE)
 _assign_job = _function("AssignProcessToJobObject", [w.HANDLE, w.HANDLE], w.BOOL)
 _terminate_job = _function("TerminateJobObject", [w.HANDLE, w.UINT], w.BOOL)
@@ -228,6 +232,21 @@ class WindowsHostPlatform:
 
         os.lseek(handle.fileno(), WINDOWS_LEASE_LOCK_OFFSET, os.SEEK_SET)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def observe_lease_lock(self, handle: Any) -> str:
+        """Read the mandatory-lock byte without taking any lock, even beyond EOF."""
+        native = msvcrt.get_osfhandle(handle.fileno())
+        if not _seek_file(native, WINDOWS_LEASE_LOCK_OFFSET, None, 0):
+            raise c.WinError(c.get_last_error())
+        value, count = c.c_byte(), w.DWORD()
+        if _read_file(native, c.byref(value), 1, c.byref(count), None):
+            return "available"
+        error = c.get_last_error()
+        if error == 33:  # ERROR_LOCK_VIOLATION, not general access denial
+            return "held"
+        if error == 38:  # ERROR_HANDLE_EOF
+            return "available"
+        raise c.WinError(error)
 
     def create_private_directory(self, *, prefix, short_path=False, parent=None):
         return create_private_directory(prefix=prefix, parent=parent)

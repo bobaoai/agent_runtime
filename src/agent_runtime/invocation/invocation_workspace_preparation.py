@@ -143,18 +143,12 @@ def _observe_attempt_lease(workspace: Path) -> tuple[str, str | None]:
     """
     folder = Path(workspace).parent / _LEASE_DIRECTORY_NAME
     path = folder / (Path(workspace).name + ".lock")
-    if not _ordinary_directory(folder) or not _ordinary_file(path):
-        return "unknown", "lease_file_missing_or_not_ordinary"
     try:
-        with path.open("rb") as handle:
-            try:
-                HOST_PLATFORM.acquire_lease_lock(handle)
-            except OSError as exc:
-                if exc.errno in {errno.EACCES, errno.EAGAIN}:
-                    return "held", None
-                return "unknown", "lease_probe_failed"
-            HOST_PLATFORM.release_lease_lock(handle)
-            return "available", None
+        if _is_link(folder) or _is_link(path) or not folder.is_dir() or not path.is_file():
+            return "unknown", "lease_file_missing_or_not_ordinary"
+        with path.open("rb", buffering=0) as handle:
+            state = HOST_PLATFORM.observe_lease_lock(handle)
+            return state, "lease_observation_unsupported" if state == "unknown" else None
     except (OSError, UnsupportedHostError):
         return "unknown", "lease_unreadable_or_unsupported"
 

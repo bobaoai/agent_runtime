@@ -4,6 +4,30 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 2 concurrency and parser follow-up
+
+Windows writers now use FileRenameInfoEx POSIX replacement, in addition to shared-delete
+snapshot readers. Observation uses ReadFile on the existing mandatory-lock byte and
+never acquires a shared/exclusive lock. A shared probe alone would still conflict with
+an exclusive writer. Hosts without a non-acquiring observation primitive report unknown.
+
+Deterministic Windows checks passed: a continuously held reader retains old bytes after
+replacement; four readers coexist with 150 atomic writes; 800 concurrent unheld probes
+all return available; held probes return held; 200 real lease acquisitions succeed under
+four continuous observers. The reader keeps the requested filename rather than reopening
+an NTFS $Deleted tombstone during a replacement. Cloud hydration is not disabled by an
+OPEN_REPARSE_POINT flag; physical OneDrive remains unverified.
+
+List queries reject non-finite numbers per record, tolerate bad config for terminal rows,
+separate missing records, and sort actual timestamp instants. Seal conflicts preserve
+the terminal record with seal_error. Trace fixes cover Path targets, top-level Codex
+errors, orphan results, null denial lists, normalized IDs, Claude sessions and capture
+truncation labels. An offline audit of 120 real records had zero parser warnings.
+
+Validation: **192 passed, 3 PostgreSQL skips** in the regular suite; **3/3** real concurrent
+file-task/list/tool-view cases passed in 80.29 seconds. Evidence:
+`.scratch/runtime-batch2-followup.xml` and `.scratch/real_evidence/batch2_followup/`.
+
 ## Batch 2 local inspection after 00aee31
 
 Delivered: local run listing, non-mutating lease observation for new continuously

@@ -184,9 +184,18 @@ meaning the owner acquired the lease before the record became visible and retain
 through sealing and final publication. Their list state is `lease_held`,
 `lease_available_unknown_outcome` or `unknown`. Occupancy does not identify a process
 or prove the model is working. Old records without that scope are not lock-probed.
-Queries never repair statuses or retry tasks. Lock probes neither create nor write
-lock files. On Windows, list readers allow the file's atomic replacement while reading
-the old snapshot, using [CreateFileW sharing](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
+Queries never repair statuses or retry tasks. Windows observation reads the mandatory
+lock byte without acquiring any lock, so observers cannot block a real lease owner.
+Other hosts without a non-acquiring primitive report unknown. Cloud file tags are
+accepted for observation; symlinks/junctions remain refused. Physical OneDrive sync
+is not part of the tested host coverage.
+Windows snapshot readers share delete access and writers use
+[POSIX replacement semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
+so existing handles finish reading the old bytes. Unsupported volumes/APIs fall back
+to classic replacement, which may still report a sharing failure. Single-record
+inspection uses the same snapshot reader. Missing record files are listed separately
+under `without_record`; corrupt JSON is isolated under `unreadable`, and broken config
+only makes affected lease observations unknown. Ordering uses parsed UTC instants.
 
 The tools view, also available as `extract_tool_trace(record)`, derives one row per
 observed native call ID in its Attempt/session. It shows tool/category, abbreviated

@@ -102,6 +102,30 @@ def _check_status(value):
         raise c.WinError(value)
 
 
+def replace_file(source: Path, destination: Path) -> None:
+    """Replace an owned file while shared-delete readers finish their old snapshot."""
+    import os
+    name = str(Path(destination).absolute()).encode("utf-16-le")
+    class RenameInfo(c.Structure):
+        _fields_ = [("flags", w.DWORD), ("root", w.HANDLE), ("length", w.DWORD),
+                    ("name", c.c_byte * (len(name) + 2))]
+    handle = _create(str(Path(source).absolute()), _DELETE | _SYNCHRONIZE, 7, None, 3, 0, None)
+    if handle == c.c_void_p(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        info = RenameInfo()
+        info.flags, info.length = 3, len(name)  # REPLACE_IF_EXISTS | POSIX_SEMANTICS
+        c.memmove(info.name, name, len(name))
+        if _set_file(handle, 22, c.byref(info), c.sizeof(info)):  # FileRenameInfoEx
+            return
+        error = c.get_last_error()
+        if error not in {1, 50, 87, 120, 124}:  # unsupported API/volume, not access failures
+            raise c.WinError(error)
+    finally:
+        _close(handle)
+    os.replace(source, destination)
+
+
 def _sid_string(pointer):
     value = w.LPWSTR()
     _check(_sid_text(pointer, c.byref(value)))

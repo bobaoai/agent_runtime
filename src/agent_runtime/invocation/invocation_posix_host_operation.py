@@ -134,6 +134,10 @@ class PosixHostPlatform:
     def release_lease_lock(self, handle: Any) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
+    def observe_lease_lock(self, handle: Any) -> str:
+        # flock has no portable non-acquiring query; a shared probe still competes with writers.
+        return "unknown"
+
     def create_private_directory(self, *, prefix, short_path=False, parent=None):
         directory = parent if parent is not None else ("/tmp" if short_path else None)
         return Path(tempfile.mkdtemp(prefix=prefix, dir=directory)).resolve()

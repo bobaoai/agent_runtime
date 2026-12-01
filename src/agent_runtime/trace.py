@@ -9,7 +9,7 @@ import math
 
 
 def _text(value):
-    return value[:240] if isinstance(value, str) else None
+    return value[:240] if isinstance(value, str) and value else None
 
 
 def _category(name):
@@ -30,7 +30,7 @@ def _category(name):
 
 def _target(arguments):
     if isinstance(arguments, dict):
-        for key in ("command", "CommandLine", "file_path", "path", "AbsolutePath", "TargetFile", "skill"):
+        for key in ("command", "CommandLine", "file_path", "path", "Path", "AbsolutePath", "TargetFile", "skill"):
             if isinstance(arguments.get(key), str):
                 return _text(arguments[key])
     return None
@@ -79,6 +79,7 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
                 if stream.get("encoding") != "base64":
                     raise ValueError("unsupported raw stream encoding")
                 if len(encoded) > ((max_bytes - bytes_read + 2) // 3) * 4:
+                    source["capture"] = "raw_bytes_truncated"
                     truncated = True
                     break
                 raw = base64.b64decode(encoded, validate=True)
@@ -94,6 +95,7 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
             continue
         bytes_read += len(raw)
         if bytes_read > max_bytes:
+            source["capture"] += "_truncated"
             truncated = True
             break
         source["streams_closed"] = log.get("output_streams_closed")
@@ -104,11 +106,11 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
             if session is not None and not isinstance(session, str):
                 warning_count += 1
                 session = None
-            if not isinstance(key, (str, int)) or isinstance(key, bool):
+            if not isinstance(key, (str, int)) or isinstance(key, bool) or key == "":
                 warning_count += 1
                 native_id, key = None, ("missing", line)
             else:
-                native_id = str(key)
+                native_id = key = str(key)
             identity = (session, key)
             if identity not in pending:
                 item = {"attempt_id": attempt_id, "attempt_index": index, "call_id": native_id,
@@ -128,6 +130,8 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
 
         def add_denials(entries):
             nonlocal warning_count
+            if entries is None:
+                return
             if not isinstance(entries, list):
                 warning_count += 1
                 return
@@ -170,14 +174,19 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
                             continue
                         if block.get("type") == "tool_use":
                             item = row(block.get("id"), block.get("name") or "unknown", line_number,
-                                       observed=True, arguments=block.get("input"))
+                                       session=event.get("session_id"), observed=True, arguments=block.get("input"))
                             if item["status"] == "unknown":
                                 item["status"] = "started"
                         elif block.get("type") == "tool_result":
-                            item = row(block.get("tool_use_id"), "unknown", line_number)
+                            item = row(block.get("tool_use_id"), "unknown", line_number, session=event.get("session_id"))
                             error = block.get("is_error")
                             item.update(status="failed" if error is True else "returned",
                                         is_error=error if type(error) is bool else None)
+                elif transport == "codex_cli" and event.get("type") in {"error", "turn.failed"}:
+                    error = event.get("error")
+                    message = event.get("message") or (error.get("message") if isinstance(error, dict) else error)
+                    diagnostics.append({"attempt_id": attempt_id, "attempt_index": index, "line": line_number,
+                                        "kind": event["type"], "message": _text(message)})
                 elif transport == "codex_cli" and event.get("type") in {"item.started", "item.completed"}:
                     native = event.get("item") or {}
                     kind = native.get("type")
@@ -192,7 +201,8 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
                         continue
                     item = row(native.get("id"), kind, line_number, observed=True, arguments=native)
                     if kind == "mcp_tool_call":
-                        item["target_summary"] = _text(f"{native.get('server', '?')}.{native.get('tool', '?')}")
+                        item["target_summary"] = _text(".".join(value for value in
+                            (native.get("server"), native.get("tool")) if isinstance(value, str) and value))
                     elif kind == "file_change" and isinstance(native.get("changes"), list):
                         item["target_summary"] = _text(", ".join(change["path"] for change in native["changes"]
                             if isinstance(change, dict) and isinstance(change.get("path"), str)))
@@ -234,7 +244,7 @@ def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000)
             "interpretation_incomplete": bool(warning_count or truncated or not coverage or
                 any(source["capture"] != "raw_bytes" or not source["parsed_lines"] or
                     source.get("streams_closed") is not True for source in coverage) or
-                any(item["status"] in {"unknown", "started"} for item in calls)),
+                any(not item["call_observed"] or item["status"] in {"unknown", "started"} for item in calls)),
             "summary": {"total_calls": len(calls), "error_calls": sum(item["is_error"] is True for item in calls),
                         "unresolved_calls": sum(item["status"] in {"unknown", "started"} for item in calls),
                         "denied_action_entries": len(denials), "by_category": dict(Counter(item["category"] for item in calls))}}

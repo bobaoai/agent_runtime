@@ -200,3 +200,11 @@ Validation: 185 regular passes / 3 PostgreSQL skips; the 3 isolated PG checks pa
 by 2/2 Codex checks after fixing diagnostic classification and one unchanged MCP-timeout
 recheck. The original intermittent MCP availability failure remains visible in RESULTS.md.
 Batch 3 PG indexing and Batch 4 deliverable capture remain planned.
+
+Batch 2 review correction: Windows atomic replacement now uses FileRenameInfoEx POSIX
+semantics; observation reads the mandatory lock byte without acquiring a competing lock.
+Stress tests cover persistent readers, 150 writes, 800 concurrent observers and 200
+exclusive acquisitions. Single-record reads share the snapshot mechanism. Bad local
+records/config, timestamp ordering, sealing conflict reporting and native trace edge
+cases were corrected. Validation: 192 regular passes / 3 PG skips and 3/3 real concurrent
+inspection cases; see RESULTS.md for evidence and filesystem coverage limits.

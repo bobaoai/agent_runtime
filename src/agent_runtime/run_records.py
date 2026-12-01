@@ -16,8 +16,9 @@ import json
 import os
 from pathlib import Path
 import stat
+from datetime import datetime, timezone
 
-from .definitions import ordinary_path, read_json, safe_name
+from .definitions import ordinary_path, read_json, safe_name, parse_json
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
 TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools")
@@ -32,30 +33,36 @@ def _load(record) -> tuple[dict, str | None]:
     if not isinstance(record, (str, os.PathLike)):
         raise ValueError("record must be a Test Run record object or the path of a saved record")
     path = Path(record)
-    data = path.read_bytes()
+    data = _read_list_record(path, None)
     try:
         if data.startswith((b"\xff\xfe", b"\xfe\xff")):
             text = data.decode("utf-16")
         else:
             text = data.decode("utf-8-sig")
-        document = json.loads(text)
+        document = parse_json(text)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"saved Test Run record is not readable JSON: {path}") from exc
     if type(document) is not dict:
         raise ValueError(f"saved Test Run record is not a JSON object: {path}")
-    return document, str(path.resolve())
+    return document, str(path.absolute())
 
 
-def _read_list_record(path: Path, limit: int) -> bytes:
+def _read_list_record(path: Path, limit: int | None) -> bytes:
     """Allow atomic replacement while a Windows list reader holds the old snapshot."""
+    # Keep the requested name: resolving a concurrently replaced Windows handle
+    # can return its NTFS $Deleted tombstone, which must never be reopened.
+    path = Path(path).absolute()
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in {0xA0000003, 0xA000000C}:
+        raise ValueError("record is a symlink or junction")
     if os.name != "nt":
         with path.open("rb") as stream:
-            return stream.read(limit)
+            return stream.read(-1 if limit is None else limit)
     import ctypes
     import msvcrt
     from .invocation.invocation_windows_directory_preparation import _create, _close
-    # READ access; share READ/WRITE/DELETE; OPEN_EXISTING; open the reparse point itself.
-    handle = _create(str(path), 0x80000000, 7, None, 3, 0x00200000, None)
+    # READ access; share READ/WRITE/DELETE; OPEN_EXISTING. Allow cloud hydration.
+    handle = _create(str(path), 0x80000000, 7, None, 3, 0, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -65,8 +72,8 @@ def _read_list_record(path: Path, limit: int) -> bytes:
         raise
     try:
         body = bytearray()
-        while len(body) < limit:
-            chunk = os.read(fd, min(65536, limit - len(body)))
+        while limit is None or len(body) < limit:
+            chunk = os.read(fd, 65536 if limit is None else min(65536, limit - len(body)))
             if not chunk:
                 break
             body.extend(chunk)
@@ -223,14 +230,13 @@ def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50
     if root_info is not None and not stat.S_ISDIR(root_info.st_mode):
         raise NotADirectoryError(str(root))
     folder = root / ".runtime/runs"
-    rows, errors, scanned, bytes_read = [], [], 0, 0
+    rows, errors, without_record, scanned, bytes_read = [], [], [], 0, 0
     try:
         present = folder.lstat() is not None
     except FileNotFoundError:
         present = False
     if present:
         ordinary_path(folder, root=root)
-        workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"])
         with os.scandir(folder) as entries:
             for entry in entries:
                 scanned += 1
@@ -239,12 +245,20 @@ def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50
                 path = Path(entry.path) / "record.json"
                 try:
                     ordinary_path(Path(entry.path), root=root)
-                    ordinary_path(path, root=root)
+                    if not entry.is_dir(follow_symlinks=False):
+                        raise ValueError("not a run directory")
                     body = _read_list_record(path, max_bytes - bytes_read + 1)
-                    bytes_read += len(body)
-                    if bytes_read > max_bytes:
-                        raise RuntimeError("local run scan exceeded max_bytes")
-                    record = json.loads(body)
+                except FileNotFoundError:
+                    without_record.append(str(path))
+                    continue
+                except (OSError, ValueError) as exc:
+                    errors.append({"record_path": str(path), "live_state": "unreadable", "error": str(exc)})
+                    continue
+                bytes_read += len(body)
+                if bytes_read > max_bytes:
+                    raise ValueError("local run scan exceeded max_bytes")
+                try:
+                    record = parse_json(body)
                     if (not isinstance(record, dict) or record.get("schema_version") != "runtime_run_record_v1"
                             or record.get("run_id") != entry.name or not isinstance(record.get("status"), str)):
                         raise ValueError("not a matching local run record")
@@ -258,6 +272,7 @@ def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50
                         row["observation_reason"] = "legacy_or_unknown_lease_scope"
                         if record.get("lease_scope") == "record_lifetime":
                             try:
+                                workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"])
                                 attempt_id = safe_name(record["attempt_id"], "attempt_id")
                                 workspace = ordinary_path(workspace_root / attempt_id, root=workspace_root)
                                 marker = read_json(ordinary_path(workspace / ".agent_runtime_attempt.json", root=workspace))
@@ -269,13 +284,21 @@ def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50
                                 row["observation_reason"] = reason
                             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                                 row["observation_reason"] = "attempt_unavailable_or_ownership_unknown"
-                    rows.append(row)
-                except (OSError, ValueError, TypeError) as exc:
+                    instant = datetime.min.replace(tzinfo=timezone.utc)
+                    if row["started_at_utc"] is not None:
+                        if not isinstance(row["started_at_utc"], str):
+                            raise ValueError("run start time must be an ISO timestamp")
+                        instant = datetime.fromisoformat(row["started_at_utc"].replace("Z", "+00:00"))
+                        if instant.tzinfo is None:
+                            raise ValueError("run start time lacks a timezone")
+                        instant = instant.astimezone(timezone.utc)
+                    rows.append((instant, row))
+                except (OSError, ValueError, TypeError, OverflowError) as exc:
                     errors.append({"record_path": str(path), "live_state": "unreadable", "error": str(exc)})
-    rows.sort(key=lambda row: (str(row["started_at_utc"] or ""), row["run_id"]), reverse=True)
+    rows.sort(key=lambda item: (item[0], item[1]["run_id"]), reverse=True)
     return {"schema_version": "runtime_local_runs_v1", "root": str(root), "observed_at_utc": utc_now_instant(),
             "scanned": scanned, "matched": len(rows), "has_more": len(rows) > limit,
-            "runs": rows[:limit], "unreadable": errors}
+            "runs": [row for _, row in rows[:limit]], "unreadable": errors, "without_record": without_record}
 
 
 __all__ = ["TEST_RUN_INSPECTION_SCHEMA_VERSION", "TEST_RUN_INSPECTION_VIEWS", "inspect_test_run_record", "list_local_runs"]

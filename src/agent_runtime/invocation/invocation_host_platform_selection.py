@@ -55,6 +55,9 @@ class HostPlatform(Protocol):
     def release_lease_lock(self, handle: Any) -> None:
         """Release the lock taken by ``acquire_lease_lock`` on the same handle."""
 
+    def observe_lease_lock(self, handle: Any) -> str:
+        """Observe without acquiring a competing lock; unknown if unsupported."""
+
     def create_private_directory(self, *, prefix: str, short_path: bool = False,
                                  parent: Path | None = None) -> Path:
         """Allocate verified private state before its caller writes material."""
@@ -180,6 +183,9 @@ class UnsupportedHostPlatform:
 
     def release_lease_lock(self, handle: Any) -> None:
         raise UnsupportedHostError(_UNSUPPORTED_LEASE_MESSAGE)
+
+    def observe_lease_lock(self, handle: Any) -> str:
+        return "unknown"
 
     def create_private_directory(self, **kwargs):
         raise UnsupportedHostError("Private directories are unsupported on this host")
