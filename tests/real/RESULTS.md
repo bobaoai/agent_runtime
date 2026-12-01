@@ -4,6 +4,23 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 4 review closeout
+
+Mixed spelling of a shared parent directory (Out/a versus out/b, including nested
+prefixes) is rejected before invocation. Failed growing reads consume the attempted
+byte budget without making it negative, so a later empty file remains capturable;
+the recorded size-limit error is DeliverableSizeLimitError. Explicit null deliverables
+are treated like absence throughout CLI output, archive handoff, save and cleanup.
+Missing project directories in capture arguments and nonpositive limits return exit 2
+before task lookup. CLI outcome validation precedes stdout emission.
+
+Validation: **39 focused checks passed**, then **225 passed, 9 PostgreSQL skips** in
+39.01 seconds (`.scratch/runtime-batch4-followup.xml`), including wheel checks. Tests
+cover pre-invocation casing rejection, actual Windows capture/archive with consistent
+parents, growth followed by an empty file, null records through archive/cleanup, and
+argument ordering. No new live model or PostgreSQL run was needed for this small repair;
+the earlier R-19 evidence remains historical, not relabeled as a new run.
+
 ## Batch 4 minimal declared-output capture
 
 Delivered: Runtime Python/OS execution_host facts, a bounded flat caller-declared

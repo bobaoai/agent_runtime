@@ -1,12 +1,17 @@
 from dataclasses import replace
+from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from agent_runtime import archive, cli, inspect_test_run_record, run_task
+from agent_runtime import deliverables
+from agent_runtime.definitions import json_bytes
 from agent_runtime.deliverables import _source_file
 from archive_double import FakeDatabase
 from test_runtime import task, FakeCLI
@@ -54,7 +59,8 @@ def test_capture_context_replay_and_verified_archive_restore(tmp_path, task):
     assert source.read_bytes() == b"later project version"
 
 
-@pytest.mark.parametrize("names", [("../escape",), ("C:/escape",), ("a", "A"), ("a", "a/b"), ("a:stream",)])
+@pytest.mark.parametrize("names", [("../escape",), ("C:/escape",), ("a", "A"), ("a", "a/b"), ("a:stream",),
+                                  ("Out/a.txt", "out/b.txt"), ("out/Inner/a.txt", "out/inner/b.txt")])
 def test_invalid_declarations_fail_before_provider(tmp_path, task, names):
     runner = FakeCLI()
     with pytest.raises(ValueError):
@@ -139,3 +145,67 @@ def test_context_validation_and_old_record_inspection(tmp_path, task):
     old = {"status": "completed", "persistence": "local", "attempt_workspaces": []}
     view = inspect_test_run_record(old)
     assert view["execution_host"] is None and view["context_refs"] is None and view["deliverables"] == []
+
+
+def test_consistent_shared_parent_spelling_captures_and_archives(tmp_path, task):
+    folder = tmp_path / "project/Out"
+    folder.mkdir(parents=True)
+    for name in ("a.txt", "b.txt"):
+        (folder / name).write_bytes(name.encode())
+    record = execute(tmp_path, task, deliverables=("Out/a.txt", "Out/b.txt"))
+    assert all(row["status"] == "captured" for row in record["deliverables"])
+    store = archive.PostgresTestRunArchiveStore(FakeDatabase().connect)
+    receipt = archive.save_test_run_archive(tmp_path / "host", record, receipt_out=tmp_path / "receipt.json", store=store)
+    assert receipt["archive_status"] == "verified"
+
+
+def test_growth_exhausts_budget_without_rejecting_a_later_empty_file(tmp_path, monkeypatch):
+    project, attempt = tmp_path / "project", tmp_path / "attempt"
+    project.mkdir(); attempt.mkdir()
+    (project / "growing.txt").write_bytes(b"1234")
+    (project / "empty.txt").write_bytes(b"")
+    @contextmanager
+    def growing_source(root, parts):
+        path = root.joinpath(*parts)
+        with path.open("rb") as source:
+            class Stream:
+                def fileno(self):
+                    return source.fileno()
+                def read(self, size):
+                    if parts[-1] == "growing.txt" and source.tell() == 0:
+                        with path.open("ab") as writer:
+                            writer.write(b"5")
+                    return source.read(size)
+            yield Stream()
+    monkeypatch.setattr(deliverables, "_source_file", growing_source)
+    rows = deliverables.capture_deliverables(project, attempt, ("growing.txt", "empty.txt"), max_file_bytes=4, max_total_bytes=4)
+    assert [row["status"] for row in rows] == ["too_large", "captured"]
+    assert rows[0]["error"]["error_type"] == "DeliverableSizeLimitError"
+    assert rows[1]["size_bytes"] == 0
+    assert (attempt / rows[1]["snapshot_path"]).read_bytes() == b""
+
+
+def test_null_deliverables_support_output_archive_and_cleanup(tmp_path, task, monkeypatch, capsys):
+    record = execute(tmp_path, task)
+    record["deliverables"] = None
+    Path(record["record_path"]).write_bytes(json_bytes(record))
+    Path(record["attempt_workspaces"][0]["archive_path"]).write_bytes(json_bytes(record))
+    assert cli._perform(lambda: record) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["deliverables"] is None and not output.err
+    store = archive.PostgresTestRunArchiveStore(FakeDatabase().connect)
+    monkeypatch.setattr(archive, "open_configured_run_archive", lambda root: store)
+    args = SimpleNamespace(root=tmp_path / "host", archive_receipt_out=tmp_path / "receipt.json", archive_cleanup=True)
+    result = cli._archive_after_run(args, record)
+    assert result["status"] == "completed" and result["archive"]["scene_complete"]
+    assert result["cleanup"]["complete"]
+
+
+@pytest.mark.parametrize("flags", [["--deliverable", "a.txt"],
+    ["--deliverable", "a.txt", "--project-directory", "unused", "--max-deliverable-bytes", "0"],
+    ["--deliverable", "a.txt", "--project-directory", "unused", "--max-deliverable-total-bytes", "0"]])
+def test_invalid_capture_cli_options_are_usage_errors_before_task_lookup(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr(cli, "load_task", lambda *a, **kw: pytest.fail("task lookup preceded argument validation"))
+    with pytest.raises(SystemExit) as error:
+        cli.run_main(["--root", str(tmp_path / "absent"), "--task", "unused", "--input", "unused.json", *flags])
+    assert error.value.code == 2 and not (tmp_path / "absent").exists()

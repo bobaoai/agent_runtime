@@ -37,7 +37,7 @@ def normalize_context(values):
 def normalize_deliverables(names):
     if not isinstance(names, (list, tuple)) or len(names) > 64:
         raise ValueError("deliverables must list at most 64 relative files")
-    normalized, seen = [], set()
+    normalized, seen, directories = [], set(), {}
     for name in names:
         name = os.fspath(name).replace("\\", "/")
         parts = name.split("/")
@@ -48,6 +48,10 @@ def normalize_deliverables(names):
                     or any(ord(c) < 32 or c in '<>:"|?*' for c in part)
                     or part.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}):
                 raise ValueError("deliverable path is not a portable relative filename")
+        for depth in range(1, len(parts)):
+            prefix = "/".join(parts[:depth])
+            if directories.setdefault(prefix.casefold(), prefix) != prefix:
+                raise ValueError("deliverable parent directories use inconsistent casing")
         key = name.casefold()
         if any(key == other or key.startswith(other + "/") or other.startswith(key + "/") for other in seen):
             raise ValueError("duplicate, case-colliding or overlapping deliverable paths")
@@ -74,7 +78,7 @@ def _source_file(root, parts):
                 yield stream
 
 
-class _TooLarge(ValueError):
+class DeliverableSizeLimitError(ValueError):
     pass
 
 
@@ -104,7 +108,7 @@ def capture_deliverables(project, attempt, names, *, max_file_bytes, max_total_b
                 if not stat.S_ISREG(before.st_mode):
                     raise ValueError("deliverable is not a regular file")
                 if before.st_size > min(max_file_bytes, remaining):
-                    raise _TooLarge("deliverable exceeds the per-file or remaining total byte budget")
+                    raise DeliverableSizeLimitError("deliverable exceeds the per-file or remaining total byte budget")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 ordinary_path(target.parent, root=folder)
                 fd, temporary = tempfile.mkstemp(prefix=".capture-", dir=target.parent)
@@ -117,9 +121,10 @@ def capture_deliverables(project, attempt, names, *, max_file_bytes, max_total_b
                         if not block:
                             break
                         size += len(block)
-                        remaining -= len(block)
-                        if size > max_file_bytes or remaining < 0:
-                            raise _TooLarge("deliverable grew beyond its byte budget")
+                        over_total = len(block) > remaining
+                        remaining = max(0, remaining - len(block))
+                        if size > max_file_bytes or over_total:
+                            raise DeliverableSizeLimitError("deliverable grew beyond its byte budget")
                         output.write(block)
                         digest.update(block)
                     output.flush()
@@ -137,7 +142,7 @@ def capture_deliverables(project, attempt, names, *, max_file_bytes, max_total_b
                     pending["error"] = {"error_type": "CaptureCancelled", "message": "capture cancelled"}
             break
         except Exception as exc:
-            row.update(status="too_large" if isinstance(exc, _TooLarge) else "missing" if isinstance(exc, FileNotFoundError) else "capture_failed",
+            row.update(status="too_large" if isinstance(exc, DeliverableSizeLimitError) else "missing" if isinstance(exc, FileNotFoundError) else "capture_failed",
                        error={"error_type": type(exc).__name__, "message": str(exc)})
         finally:
             if temporary:

@@ -20,13 +20,14 @@ def _new_output(path, document):
 def _perform(operation):
     try:
         value = operation()
-        write_stdout_line(json_bytes(value).decode())
+        status = 1 if value.get("status") == "failed" else 130 if value.get("status") == "cancelled" else 0
         if value.get("schema_version") == "runtime_run_record_v1":
-            if any(row["status"] == "cancelled" for row in value.get("deliverables", [])):
-                return 130
-            if value.get("status") != "cancelled" and any(row["status"] != "captured" for row in value.get("deliverables", [])):
-                return 1
-        return 1 if value.get("status") == "failed" else 130 if value.get("status") == "cancelled" else 0
+            if any(row["status"] == "cancelled" for row in (value.get("deliverables") or [])):
+                status = 130
+            elif status != 130 and any(row["status"] != "captured" for row in (value.get("deliverables") or [])):
+                status = 1
+        write_stdout_line(json_bytes(value).decode())
+        return status
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
@@ -70,7 +71,7 @@ def _archive_after_run(args, record):
     receipt_path = (args.archive_receipt_out or Path(record["record_path"]).parent /
                     ("archive_receipt_" + uuid4().hex + ".json")).absolute()
     result = {"run": record, "archive": None, "cleanup": None, "receipt_path": None, "recovery": []}
-    capture_cancelled = any(row["status"] == "cancelled" for row in record.get("deliverables", []))
+    capture_cancelled = any(row["status"] == "cancelled" for row in (record.get("deliverables") or []))
     cancelled = record["status"] == "cancelled" or capture_cancelled
     root_args = ("--root", str(Path(args.root).resolve()))
     def save_recovery(when):
@@ -112,7 +113,7 @@ def _archive_after_run(args, record):
             result["recovery"].append({"when": "inspect cleanup blockers without deleting anything",
                 "command": _shell_command("agent-runtime-archive", "cleanup", *root_args, "--archive-id", receipt["archive_id"], "--query")})
     succeeded = record["status"] == "completed" and receipt["archive_status"] == "verified"
-    succeeded &= all(row["status"] == "captured" for row in record.get("deliverables", []))
+    succeeded &= all(row["status"] == "captured" for row in (record.get("deliverables") or []))
     succeeded &= not args.archive_cleanup or bool(result["cleanup"] and result["cleanup"]["complete"])
     result["status"] = "cancelled" if cancelled else "completed" if succeeded else "failed"
     return result
@@ -239,6 +240,10 @@ def run_main(argv=None):
         context[key] = value
     if not args.deliverable and (args.max_deliverable_bytes is not None or args.max_deliverable_total_bytes is not None):
         parser.error("deliverable byte limits require --deliverable")
+    if args.deliverable and args.project_directory is None:
+        parser.error("--deliverable requires --project-directory")
+    if any(value is not None and value < 1 for value in (args.max_deliverable_bytes, args.max_deliverable_total_bytes)):
+        parser.error("deliverable byte limits must be positive")
     if not args.archive and (args.archive_receipt_out is not None or args.archive_cleanup):
         parser.error("--archive-receipt-out and --archive-cleanup require --archive")
     if args.archive_receipt_out and (os.path.lexists(args.archive_receipt_out) or not args.archive_receipt_out.parent.is_dir()):

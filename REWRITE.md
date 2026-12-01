@@ -250,3 +250,10 @@ Validation: 217 regular passes / 9 PostgreSQL skips, 14 focused capture/wheel pa
 and a real installed native-project capture followed by real PG archive/cleanup/restore.
 The restored snapshot remained unchanged after a later edit to the source project file.
 See RESULTS.md for evidence and the remaining central-binding deployment gate.
+
+Batch 4 review closeout: shared parent-directory casing is validated before invocation;
+the attempted-copy budget is clamped at zero without hiding over-limit reads; null
+deliverables remain compatible across CLI/archive/cleanup; and capture argument errors
+are usage errors before task lookup. The size-limit diagnostic now has a semantic name.
+Validation: 39 focused checks and 225 regular passes / 9 PostgreSQL skips, including wheel
+checks. No storage or permission surface was expanded.

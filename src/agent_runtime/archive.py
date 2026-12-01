@@ -699,7 +699,7 @@ def save_test_run_archive(root: Path, record, *, receipt_out: Path, store=None) 
                "record_path": record_path, "record_sha256": _sha256(record_bytes),
                "attempt_ids": [entry["attempt_id"] for entry in attempts],
                "scene_complete": all(entry["scene"] == "complete" for entry in attempts)
-                                 and all(row["status"] == "captured" for row in document.get("deliverables", [])),
+                                 and all(row["status"] == "captured" for row in (document.get("deliverables") or [])),
                "archive_binding": manifest["archive_binding"],
                "manifest_sha256": _sha256(manifest_json.encode("utf-8")),
                "content_count": len(contents), "content_bytes": sum(map(len, contents.values()))}
@@ -905,7 +905,7 @@ def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query
                          f"in {manifest['attempt_workspace_root']}; clean it with that root")
     outcomes, facts = {}, {}
     archived_record = _record_document(bodies[_RECORD_CONTENT_PATH])
-    incomplete_deliverables = any(row["status"] != "captured" for row in archived_record.get("deliverables", []))
+    incomplete_deliverables = any(row["status"] != "captured" for row in (archived_record.get("deliverables") or []))
     for entry in manifest["attempts"]:
         attempt_id = entry["attempt_id"]
         validate_id("attempt_id", attempt_id)
