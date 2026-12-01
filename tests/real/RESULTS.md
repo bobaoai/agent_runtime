@@ -4,6 +4,23 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 3 review follow-up
+
+Static archive configuration is required before model invocation. A missing receipt file
+is reported as null, unknown storage outcomes include conditional storage-only resave
+instructions, and cancelled executions skip automatic archive and cleanup. Archive CLI
+range/ID errors return 2 before binding access. Cleanup includes reference_kind, empty
+record timestamps index as unknown, list stores validate their actual read capability,
+and exact run_id selection is pushed into latest-per-run grouping.
+
+Upgrade DDL is now one locked, atomic DO statement, with checks before and after ALTER.
+This closes partial upgrades under autocommit even if a later operation fails; simply
+moving the first check would not provide that guarantee. Nine isolated PostgreSQL tests
+passed, including both an incompatible existing column and an injected post-ALTER failure
+under autocommit, with no partial columns left behind.
+Evidence: `.scratch/runtime-batch3-followup-postgres.xml` and
+`.scratch/real_evidence/batch3_followup/`.
+
 ## Batch 3 archive catalog after cc0a51e
 
 Delivered: nullable metadata columns in the existing run_archive table; explicit owner

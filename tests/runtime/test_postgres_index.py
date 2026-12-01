@@ -9,6 +9,7 @@ import pytest
 from agent_runtime import archive, cli, register_task, run_task, runtime
 from test_postgres_archive import database, pytestmark
 from test_runtime import task, FakeCLI
+from test_archive_cli import configure_archive
 
 
 def test_archive_catalog_filters_and_deduplicates_before_time_filter(tmp_path, task, database, monkeypatch, capsys):
@@ -133,6 +134,7 @@ def test_cli_real_pg_readback_failure_recovers_without_reexecution(tmp_path, tas
         native, execute = FakeCLI(), runtime.run_task
         monkeypatch.setattr(runtime, "run_task", lambda *a, **kw: execute(*a, **kw, process_runner=native))
         register_task(tmp_path, task)
+        configure_archive(tmp_path)
         payload = tmp_path / "input.json"
         payload.write_text("{}")
         args = ["--root", str(tmp_path), "--task", task.task_id, "--input", str(payload),
@@ -156,3 +158,27 @@ def test_cli_real_pg_readback_failure_recovers_without_reexecution(tmp_path, tas
             connection.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA {schema} FROM {role}")
             connection.execute(f"REVOKE ALL ON SCHEMA {schema} FROM {role}")
             connection.execute(f"DROP ROLE {role}")
+
+
+def test_upgrade_is_atomic_even_under_autocommit_with_incompatible_existing_column(database, monkeypatch):
+    import psycopg
+    _, schema, _ = database
+    with psycopg.connect(database[0], autocommit=True) as connection:
+        for name in archive._INDEX_COLUMNS:
+            if name != "model":
+                connection.execute(f"ALTER TABLE {schema}.run_archive DROP COLUMN {name}")
+        connection.execute(f"ALTER TABLE {schema}.run_archive ALTER COLUMN model TYPE INTEGER USING NULL")
+        with pytest.raises(psycopg.errors.RaiseException, match="incompatible"):
+            for statement in archive.run_archive_upgrade_ddl(schema):
+                connection.execute(statement)
+        names = {row[0] for row in connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='run_archive'", (schema,))}
+        assert set(archive._INDEX_COLUMNS) & names == {"model"}
+        connection.execute(f"ALTER TABLE {schema}.run_archive ALTER COLUMN model TYPE TEXT USING NULL")
+        monkeypatch.setattr(archive, "_query_indexes", lambda schema: ("RAISE EXCEPTION 'after_alter'",))
+        with pytest.raises(psycopg.errors.RaiseException, match="after_alter"):
+            for statement in archive.run_archive_upgrade_ddl(schema):
+                connection.execute(statement)
+        names = {row[0] for row in connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='run_archive'", (schema,))}
+        assert set(archive._INDEX_COLUMNS) & names == {"model"}

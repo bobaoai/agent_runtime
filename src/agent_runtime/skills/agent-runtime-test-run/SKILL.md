@@ -43,6 +43,8 @@ Windows 调用自己的后台进程随调用结束，持久服务应由项目的
 拿到 archive_id 后，read/cleanup 可用 `--archive-id ID`，不依赖本地 receipt 文件。
 新查询列需要数据库 owner 执行 `run_archive_upgrade_ddl`；普通命令不执行 DDL。
 用户要求执行后归档时，在 test-run 加 `--archive`，需要清理再加 `--archive-cleanup`。
+静态 run_archive 配置缺失会在模型调用前拒绝。取消运行不自动归档或清理；要保存取消记录，
+使用 recovery 给出的独立 archive save 命令。receipt_path 为 null 时不要假定回执已落盘。
 返回的 run、archive、cleanup 分别报告，不把归档失败说成模型失败。按 recovery 中的
 纯存储命令核查；readback_failed 先读原 receipt，未知提交先按 run_id/ archive_id 查询，
 不要为了补归档重新调用模型。`--latest-per-run` 仅对已知 run_id 去重，老记录不猜身份。

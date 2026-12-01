@@ -64,9 +64,17 @@ def _archive_after_run(args, record):
     from .setup import _shell_command
     receipt_path = (args.archive_receipt_out or Path(record["record_path"]).parent /
                     ("archive_receipt_" + uuid4().hex + ".json")).absolute()
-    result = {"run": record, "archive": None, "cleanup": None, "receipt_path": str(receipt_path), "recovery": []}
+    result = {"run": record, "archive": None, "cleanup": None, "receipt_path": None, "recovery": []}
     cancelled = record["status"] == "cancelled"
     root_args = ("--root", str(Path(args.root).resolve()))
+    def save_recovery(when):
+        new_receipt = receipt_path.with_name("archive_receipt_" + uuid4().hex + ".json")
+        return {"when": when, "command": _shell_command("agent-runtime-archive", "save", *root_args,
+            "--record", record["record_path"], "--receipt-out", str(new_receipt))}
+    if cancelled:
+        result.update(status="cancelled", archive={"archive_status": "not_run", "reason": "run_cancelled"})
+        result["recovery"].append(save_recovery("only if you explicitly choose to archive the cancelled run"))
+        return result
     try:
         result["archive"] = save_test_run_archive(args.root, record["record_path"], receipt_out=receipt_path)
     except (Exception, KeyboardInterrupt) as exc:
@@ -74,17 +82,20 @@ def _archive_after_run(args, record):
         result["archive"] = {"archive_status": "unknown", "error": _safe_error(exc)}
         result["recovery"].append({"when": "locate any committed archive before saving again",
             "command": _shell_command("agent-runtime-archive", "list", *root_args, "--run-id", record["run_id"])})
+        result["recovery"].append(save_recovery("only after confirming no archive committed and repairing storage"))
+    try:
+        result["receipt_path"] = str(receipt_path) if receipt_path.is_file() else None
+    except OSError:
+        pass
     receipt = result["archive"]
     if receipt["archive_status"] == "readback_failed":
+        reference = ("--receipt", result["receipt_path"]) if result["receipt_path"] else ("--archive-id", receipt["archive_id"])
         result["recovery"].append({"when": "retry verification of this same archive",
-            "command": _shell_command("agent-runtime-archive", "read", *root_args, "--receipt", str(receipt_path))})
+            "command": _shell_command("agent-runtime-archive", "read", *root_args, *reference)})
     elif receipt["archive_status"] == "write_failed":
         result["recovery"].append({"when": "check whether the write committed despite the error",
             "command": _shell_command("agent-runtime-archive", "read", *root_args, "--archive-id", receipt["archive_id"])})
-        new_receipt = receipt_path.with_name("archive_receipt_" + uuid4().hex + ".json")
-        result["recovery"].append({"when": "only if the archive is absent and storage is repaired",
-            "command": _shell_command("agent-runtime-archive", "save", *root_args, "--record", record["record_path"],
-                                      "--receipt-out", str(new_receipt))})
+        result["recovery"].append(save_recovery("only if the archive is absent and storage is repaired"))
     if receipt["archive_status"] == "verified" and args.archive_cleanup:
         try:
             result["cleanup"] = cleanup_test_run_archive(args.root, receipt)
@@ -93,7 +104,7 @@ def _archive_after_run(args, record):
             result["cleanup"] = {"complete": False, "error": _safe_error(exc)}
         if not result["cleanup"]["complete"]:
             result["recovery"].append({"when": "inspect cleanup blockers without deleting anything",
-                "command": _shell_command("agent-runtime-archive", "cleanup", *root_args, "--receipt", str(receipt_path), "--query")})
+                "command": _shell_command("agent-runtime-archive", "cleanup", *root_args, "--archive-id", receipt["archive_id"], "--query")})
     succeeded = record["status"] == "completed" and receipt["archive_status"] == "verified"
     succeeded &= not args.archive_cleanup or bool(result["cleanup"] and result["cleanup"]["complete"])
     result["status"] = "cancelled" if cancelled else "completed" if succeeded else "failed"
@@ -218,6 +229,10 @@ def run_main(argv=None):
 
     def operation():
         from .runtime import run_task
+        if args.archive:
+            from .foundation.foundation_environment_setup import load_runtime_config
+            if load_runtime_config(args.root)["run_archive"] is None:
+                raise ValueError("--archive requires a run_archive binding in root/.runtime/config.json before execution")
         if args.record_out:
             if os.path.lexists(args.record_out):
                 raise FileExistsError("record output already exists")

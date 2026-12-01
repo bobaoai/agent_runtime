@@ -254,7 +254,8 @@ supported. Saving and independently reading back an archive do not change the ru
 The business schema and external project files remain outside Runtime cleanup ownership.
 
 The database owner upgrades an existing archive with `run_archive_upgrade_ddl(schema)`
-before using new indexed saves or lists. Apply its returned statements in one transaction;
+before using new indexed saves or lists. It returns one atomic upgrade statement, including
+under autocommit, with conflict checks before and after adding columns;
 ordinary save/list/read never run DDL. Fresh `run_archive_ddl` includes the query columns
 and indexes. Existing archives stay readable before upgrade; existing rows' added columns
 remain null, and no automatic historical backfill runs. Applications still need only
@@ -294,6 +295,9 @@ To explicitly archive after execution, add `--archive` to `agent-runtime-test-ru
 the local run record. `--archive-cleanup` additionally requests owned-Attempt cleanup.
 With these options stdout is an envelope containing `run`, `archive`, `cleanup`,
 `receipt_path`, `recovery` and overall `status`. Without --archive, output stays unchanged.
+Static archive configuration is checked before model execution, without contacting the
+database or credential service. `receipt_path` is null when no receipt file exists.
+Cancelled runs skip automatic archive and cleanup; recovery offers a separate manual save.
 The run record is never rewritten with archive results. A failed requested stage exits
 nonzero; cancellation exits 130. Failed runs can still be archived successfully.
 

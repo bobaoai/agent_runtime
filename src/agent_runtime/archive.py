@@ -106,7 +106,7 @@ def _index_values(document):
     for name, kind in _INDEX_COLUMNS.items():
         value = document.get(name)
         if kind == "TIMESTAMPTZ":
-            value = _instant(value)
+            value = _instant(None if value == "" else value)
         elif kind == "BIGINT":
             value = usage.get(name) if document.get("usage_format") == "normalized_tokens_v1" and isinstance(usage, dict) else None
             if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
@@ -124,7 +124,7 @@ def _query_indexes(schema):
 
 
 def run_archive_upgrade_ddl(schema=RUN_ARCHIVE_DEFAULT_SCHEMA) -> tuple[str, ...]:
-    """Owner-run, additive upgrade of the two-table archive. Apply as one transaction.
+    """One atomic owner-run statement, including when the caller uses autocommit.
 
     Existing index fields are checked, not silently accepted with incompatible types.
     Old rows remain NULL; no historical backfill or application-role DDL is performed.
@@ -132,15 +132,15 @@ def run_archive_upgrade_ddl(schema=RUN_ARCHIVE_DEFAULT_SCHEMA) -> tuple[str, ...
     schema = _validate_schema(schema)
     additions = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in _INDEX_COLUMNS.items())
     expected = ", ".join(f"('{name}', '{'int8' if kind == 'BIGINT' else kind.lower()}')" for name, kind in _INDEX_COLUMNS.items())
-    check = f"""DO $$ BEGIN
-        IF EXISTS (SELECT 1 FROM (VALUES {expected}) AS expected(name, kind)
+    check = f"""IF EXISTS (SELECT 1 FROM (VALUES {expected}) AS expected(name, kind)
             JOIN information_schema.columns AS actual ON actual.column_name = expected.name
             WHERE actual.table_schema = '{schema}' AND actual.table_name = 'run_archive'
             AND (actual.udt_name <> expected.kind OR actual.is_nullable <> 'YES')) THEN
             RAISE EXCEPTION 'Runtime archive index columns have incompatible types or nullability';
-        END IF;
-    END $$"""
-    return (f"ALTER TABLE {schema}.run_archive {additions}", check, *_query_indexes(schema))
+        END IF"""
+    statements = [f"LOCK TABLE {schema}.run_archive IN ACCESS EXCLUSIVE MODE", check,
+                  f"ALTER TABLE {schema}.run_archive {additions}", check, *_query_indexes(schema)]
+    return ("DO $runtime_archive_upgrade$ BEGIN\n" + ";\n".join(statements) + ";\nEND $runtime_archive_upgrade$",)
 
 
 def _sha256(body: bytes) -> str:
@@ -311,7 +311,11 @@ class PostgresTestRunArchiveStore:
         prefix = ""
         if latest_per_run:
             key = "(NULLIF(run_id, '') IS NULL), COALESCE(NULLIF(run_id, ''), archive_id)"
-            prefix = f"WITH latest AS (SELECT DISTINCT ON ({key}) {columns} FROM {source} ORDER BY {key}, archived_at_utc DESC, archive_id DESC) "
+            # An exact identity filter cannot change which row is newest within that identity.
+            inner_filter = " WHERE run_id = %s" if run_id is not None else ""
+            prefix = f"WITH latest AS (SELECT DISTINCT ON ({key}) {columns} FROM {source}{inner_filter} ORDER BY {key}, archived_at_utc DESC, archive_id DESC) "
+            if run_id is not None:
+                params.insert(0, run_id)
             source = "latest"
         sql = prefix + f"SELECT {columns} FROM {source}"
         if predicates:
@@ -738,7 +742,10 @@ def _archive_reference(receipt, archive_id):
 
 def list_test_run_archives(root, *, store=None, **filters):
     """List metadata from the root's archive binding; root is not a project filter."""
-    return _store_for(Path(root).resolve(), store).list_archives(**filters)
+    selected = open_configured_run_archive(Path(root).resolve()) if store is None else store
+    if not callable(getattr(selected, "list_archives", None)):
+        raise ValueError("store must provide list_archives")
+    return selected.list_archives(**filters)
 
 
 def _relative_parts(content_path: str) -> tuple[str, ...]:
@@ -876,6 +883,7 @@ def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query
     store = _store_for(root, store)
     intent = "query" if query else "cleanup"
     result = {"schema_version": RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION, "archive_id": archive_id,
+              "reference_kind": "receipt" if receipt is not None else "archive_id",
               "intent": intent, "archive_verified": False, "run_status": receipt.get("run_status") if receipt else None}
     try:
         manifest, _ = _verified(store.read_archive(archive_id), archive_id, manifest_sha256=expected_digest)
@@ -987,6 +995,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.command == "list" and not 1 <= args.limit <= 1000:
         parser.error("--limit must be in 1..1000")
+    if args.command == "list" and args.since and args.until and args.since >= args.until:
+        parser.error("--since must be before --until")
+    if args.command in {"read", "cleanup"} and args.archive_id is not None and not _ARCHIVE_ID.fullmatch(args.archive_id):
+        parser.error("--archive-id must be a run_archive_ identifier")
     if args.command == "save" and (os.path.lexists(args.receipt_out) or not args.receipt_out.parent.is_dir()):
         parser.error(f"--receipt-out must name a new file in an existing folder: {args.receipt_out}")
     if args.command == "read" and args.extract_to is not None and (

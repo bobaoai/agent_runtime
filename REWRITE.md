@@ -229,3 +229,9 @@ real R-13 passed including receipt loss, catalog lookup, byte restoration and cl
 The database server was stopped. Production DDL and shared installation remain separate
 deployment actions; the generated upgrade preview is under `.scratch/batch3/`.
 Batch 4 declared deliverables/context capture remains planned.
+
+Batch 3 review follow-up: static configuration is checked before a paid invocation;
+unwritten receipt paths are null, unknown writes have conditional storage-only recovery,
+and cancellation skips automatic storage/cleanup. Archive usage errors are consistently
+exit 2. Upgrade DDL is one atomic statement even under autocommit, tested with failures
+both before and after ALTER. Nine isolated PG tests passed; no production schema changed.
