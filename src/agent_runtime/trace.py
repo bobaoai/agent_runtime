@@ -37,12 +37,30 @@ def _target(arguments):
 
 
 def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000) -> dict:
-    """One row per observed call ID, scoped to its Attempt/session.
+    """Derive a read-only ``runtime_tool_trace_v1`` summary from captured native CLI streams.
 
-    Summaries may contain private commands/paths; this is an explicitly selected
-    log view, never live progress. Unobserved results/exit codes remain unknown.
-    Failures are not permission denials without a native denial field. A warning,
-    missing stream or exhausted budget prevents claiming complete interpretation.
+    Produces one deduplicated row per observed native call ID scoped to its
+    Attempt and session (Claude ``tool_use``/``tool_result``, Codex
+    ``item.started``/``item.completed``, Antigravity ``step_update``). Unobserved
+    results, exit codes, and durations remain ``None``/unknown; generic tool
+    errors are never labeled as permission denials without a native denial
+    field. Provider diagnostics and native ``denied_actions`` are listed
+    separately.
+
+    Args:
+        record: Saved local run record dict or file path.
+        max_bytes: Maximum decoded stdout bytes to scan across Attempts (default 64 MiB).
+        max_events: Maximum stdout lines to scan across Attempts (default 100,000).
+
+    Returns:
+        A ``runtime_tool_trace_v1`` dict with ``calls``, ``denied_actions``,
+        ``diagnostics``, ``parse_warnings``, ``truncated``, ``attempts``
+        (per-Attempt capture facts), ``interpretation_incomplete``, and ``summary``.
+
+    Effects:
+        Read-only; never executes a provider or modifies stored logs or records.
+        Summaries may include private commands or file paths and are never emitted
+        to live ``--progress`` output.
     """
     from .run_records import _load
     record, _ = _load(record)

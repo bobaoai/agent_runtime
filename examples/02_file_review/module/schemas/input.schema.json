@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reviewer_role"],
+  "properties": {
+    "reviewer_role": { "type": "string", "minLength": 1 }
+  }
+}

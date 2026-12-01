@@ -1,12 +1,12 @@
-"""Read-only inspection of a saved local Test Run record.
+"""Local run inspection, listing, and explicitly requested Attempt expiry.
 
-A local Test Run returns its facts and archives a copy in each Attempt folder;
-it persists nothing else (persistence is not_requested). This reader starts
-from the record code saved (agent-runtime-test-run --record-out or
-write_test_run_record) and shows its outcome, executed identity, selection,
-output or failure, execution log and Attempt folders, so no execution ID,
-content ref or internal path has to be retyped. It never registers, reruns a
-Provider, queries PostgreSQL or turns a local record into durable history.
+A local run writes its canonical record under ``root/.runtime/runs/<run_id>/record.json``
+and an identical copy inside its owned Attempt folder (``persistence="local"``;
+legacy dev24 records use ``persistence="not_requested"``). Readers here inspect
+single records or scan ``.runtime/runs/`` without setup, execution, repair, or
+PostgreSQL access.
+``discard_local_attempts`` is a separate mutating operation only when query=False;
+it keeps canonical records and does not verify an archive.
 """
 
 from __future__ import annotations
@@ -142,36 +142,36 @@ def _files(folder: Path, *, attempt_id, max_entries, max_bytes, max_depth) -> li
 
 def inspect_test_run_record(record, *, view: str = "summary", max_entries: int = 10000,
                             max_bytes: int = 256 * 1024 * 1024, max_depth: int = 64) -> dict:
-    """Show a saved local Test Run record without retyping anything from it.
+    """Inspect a saved local run record (v0.3 ``local`` or legacy dev24 ``not_requested``).
 
     Args:
-        record: The record returned by run_local_workflow_test, or the path of
-            the file agent-runtime-test-run --record-out (or write_test_run_record)
-            saved; captured stdout in UTF-8 with or without BOM, or UTF-16, is
-            also read.
-        view: summary (outcome, identity, selection, Attempt folders), output
-            (adds output and failure_detail), log (adds the execution_log
-            captured before temporary content closed) or files (adds the
-            ordinary files of each existing Attempt folder with size and
-            SHA-256; links are listed, not followed). tools derives native call
-            summaries without changing captured streams or stored records.
-        max_entries, max_bytes, max_depth: Positive files-view limits. The root
-            must carry the selected Attempt's ownership marker. Exceeding a
-            limit raises rather than returning an apparently complete listing.
+        record: Run record dict returned by ``run_task``, or path to a saved
+            record file (``root/.runtime/runs/<run_id>/record.json`` or
+            ``agent-runtime-test-run --record-out``; UTF-8 with/without BOM or
+            UTF-16).
+        view: ``summary`` (outcome, identity, usage, ``execution_host``,
+            ``context_refs``, ``deliverables``, Attempt folders), ``output``
+            (adds ``output`` and ``failure_detail``), ``log`` (adds
+            ``execution_log``), ``files`` (bounded SHA-256 listing of each
+            existing owned Attempt folder; links listed, never followed), or
+            ``tools`` (derived ``runtime_tool_trace_v1`` native call summary).
+        max_entries, max_bytes, max_depth: Positive limits for ``view="files"``.
+            Exceeding any limit raises ``ValueError`` rather than returning a
+            silently truncated listing.
+
     Returns:
-        A runtime_test_run_inspection_v1 object: view, record_path, outcome
-        (the record's status, or no_record for the error document of a run
-        that returned no record, which then carries error), persistence,
-        durable_history (not_available: a local record is evidence, not a
-        recoverable execution), identity, definition_selection and attempts
-        (each with workspace_exists and archive_exists as found on disk).
+        A ``runtime_test_run_inspection_v1`` dict with ``view``, ``record_path``,
+        ``outcome`` (or ``no_record`` for an error document), ``persistence``,
+        ``durable_history``, ``identity``, ``definition_selection``, ``attempts``,
+        ``usage``, ``usage_format``, ``execution_host``, ``context_refs``,
+        ``deliverables``, ``deliverable_limits``, and view-specific fields.
+
     Raises:
         FileNotFoundError: The saved record file is missing.
-        ValueError: Unknown view, unreadable JSON, or an object that is neither
-            a local Test Run record nor its error document.
+        ValueError: Unknown view, invalid limits, unreadable JSON, or unsupported record.
+
     Effects:
-        Reads the record and, for files, the Attempt folders. Writes nothing;
-        registers, runs, retries and connects to nothing.
+        Read-only; uses shared-delete snapshot reads on Windows and writes nothing.
     """
     if view not in TEST_RUN_INSPECTION_VIEWS:
         raise ValueError(f"view must be one of {', '.join(TEST_RUN_INSPECTION_VIEWS)}")
@@ -214,11 +214,21 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
 
 def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50,
                     max_records=10000, max_bytes=256 * 1024 * 1024) -> dict:
-    """Read the local run directory, without setup, execution, repair or a new index.
+    """List saved runs under ``root/.runtime/runs/*/record.json`` without setup or an index.
 
-    The newest matching records are returned; unreadable rows are reported separately.
-    Budgets bound the scan, not just its returned rows. Lease observations apply only
-    to records that explicitly promise continuous ownership until final publication.
+    Returns newest matching rows ordered by parsed UTC ``started_at_utc`` then
+    ``run_id``, while isolating damaged records under ``unreadable`` and
+    directories lacking ``record.json`` under ``without_record``. Non-terminal
+    records carrying ``lease_scope="record_lifetime"`` are observed without
+    acquiring any competing lock on Windows (``lease_held``,
+    ``lease_available_unknown_outcome``, or ``unknown``); older non-terminal
+    records are never probed. Budgets bound total scanned entries and bytes and
+    raise ``ValueError`` if exceeded.
+
+    Returns:
+        A ``runtime_local_runs_v1`` dict with ``root``, ``observed_at_utc``,
+        ``scanned``, ``matched``, ``has_more``, ``runs``, ``unreadable``, and
+        ``without_record``.
     """
     from .foundation.foundation_environment_setup import load_runtime_config
     from .invocation.invocation_workspace_preparation import _observe_attempt_lease, utc_now_instant

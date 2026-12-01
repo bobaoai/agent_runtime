@@ -13,6 +13,12 @@ from .invocation.invocation_workspace_preparation import utc_now_instant
 
 
 def normalize_context(values):
+    """Validate and copy a flat caller-declared non-secret ``context_refs`` mapping.
+
+    Accepts at most 32 short-keyed entries with finite JSON scalar values
+    (strings up to 1024 UTF-8 bytes without NUL), totaling at most 16 KiB JSON.
+    Refuses common literal credential key names.
+    """
     if values is None:
         return {}
     if not isinstance(values, dict) or len(values) > 32:
@@ -35,6 +41,12 @@ def normalize_context(values):
 
 
 def normalize_deliverables(names):
+    """Validate and normalize up to 64 portable project-relative deliverable paths.
+
+    Converts backslashes to ``/``, rejects drives, traversal, reserved Windows
+    device names, trailing dots/spaces, duplicate/overlapping paths, and
+    inconsistent casing across shared parent directories.
+    """
     if not isinstance(names, (list, tuple)) or len(names) > 64:
         raise ValueError("deliverables must list at most 64 relative files")
     normalized, seen, directories = [], set(), {}
@@ -79,10 +91,18 @@ def _source_file(root, parts):
 
 
 class DeliverableSizeLimitError(ValueError):
-    pass
+    """Raised when a declared deliverable exceeds its per-file or total copy byte budget."""
 
 
 def capture_deliverables(project, attempt, names, *, max_file_bytes, max_total_bytes, skip_reason=None, cancel_requested=None):
+    """Copy declared project files read-only into ``attempt/deliverables/`` after stop.
+
+    Each file is opened via handle-anchored traversal (refusing symlinks and
+    junctions), streamed in bounded chunks under ``max_file_bytes`` and
+    ``max_total_bytes`` (clamped at zero), verified for stat stability before
+    atomic rename into the Attempt, and reported independently. Capture
+    failures never overwrite the model output.
+    """
     rows = [{"declared_path": name, "snapshot_path": None, "capture_timing": "end_of_run",
              "captured_at_utc": None, "status": "not_captured", "size_bytes": None, "sha256": None,
              "error": skip_reason} for name in names]

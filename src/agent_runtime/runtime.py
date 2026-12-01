@@ -26,6 +26,15 @@ from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_cal
 
 
 def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None):
+    """Resolve effective transport, model, effort, and timeout for one task invocation.
+
+    Precedence (highest to lowest): explicit arguments,
+    ``root/.runtime/execution_parameters/workflows/<task_id>.json``,
+    ``root/.runtime/execution_parameters/workspace.json``, and compatibility
+    defaults (``claude_cli`` defaults to ``claude-opus-5[1m]`` / ``xhigh``;
+    ``codex_cli`` and ``antigravity_cli`` require explicit model and effort;
+    timeout defaults to 1200 seconds and must lie in ``1..86400``).
+    """
     layers = []
     base = Path(root) / ".runtime" / "execution_parameters"
     for path in (base / "workspace.json", base / "workflows" / (safe_name(task_id) + ".json")):
@@ -99,11 +108,54 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
              deliverables=(), context_refs=None, max_deliverable_bytes=64 * 1024 * 1024,
              max_deliverable_total_bytes=256 * 1024 * 1024,
              process_runner=run_cli_process) -> dict:
-    """Run once and return a durable local record. Repeated request IDs reuse terminal records.
+    """Execute one versioned task once and return a durable ``runtime_run_record_v1`` dict.
 
-    An existing running/uncertain request is never automatically launched again.
-    The Provider owns its tools and authentication. This function has no Workflow,
-    authorization-claim, Variant or event-ledger dependency.
+    Holds one continuous Attempt workspace lease from before the initial
+    ``running`` record is written through deliverable capture (after confirmed
+    stop), workspace sealing, and final dual-snapshot publication. All presets
+    default to no OS sandbox; the provider owns its tools, login, and service
+    authorization.
+
+    Args:
+        root: Project root holding ``.runtime/config.json``, ``.runtime/runs/``,
+            and ``.runtime/requests/``.
+        task: Validated ``TaskDefinition`` to execute.
+        input_payload: JSON object validated against ``task.input_schema``.
+        transport: Provider transport (``claude_cli``, ``codex_cli``, or
+            ``antigravity_cli``); falls back to ``execution_options``.
+        model: Explicit provider model ID.
+        effort: Explicit reasoning effort profile.
+        timeout: Wall-clock budget in seconds (``1..86400``).
+        cli_path: Optional override path to the native ``.exe`` executable.
+        project_directory: Caller-owned project directory (required for
+            ``code_change`` / ``mcp_data``; never deleted or cleaned by Runtime).
+        native_project: When True, allow the project's own instructions/Skills.
+        codex_execution_mode: ``"host"`` (default, no OS sandbox) or explicit
+            opt-in ``"configured"``.
+        command_permits: Repeatable provider-native command rules (Claude /
+            Antigravity only; unsupported by Codex).
+        material_root: Source directory for read-only material files.
+        materials: Relative material paths under ``material_root``, or None for all.
+        read_only_dependencies: Extra read-only directory paths for file/project tasks.
+        request_id: Optional idempotency key. Reusing an identical request returns
+            the saved terminal stop-confirmed record without re-invoking the CLI;
+            differing inputs/options raise ``ValueError``; running or stop-uncertain
+            records raise ``RuntimeError`` and are never auto-retried.
+        cancel_requested: Optional zero-arg callable polled for active cancellation.
+        progress_observer: Optional callback receiving ``CliProgressChannel`` snapshots.
+        deliverables: Declared project-relative file paths copied read-only into
+            ``attempt/deliverables/`` after confirmed process stop and before sealing.
+        context_refs: Optional flat map of caller-declared non-secret JSON scalars.
+        max_deliverable_bytes: Per-file byte cap for deliverable snapshots (default 64 MiB).
+        max_deliverable_total_bytes: Aggregate attempted-copy byte cap (default 256 MiB).
+        process_runner: Internal/test seam; defaults to native ``run_cli_process``.
+
+    Returns:
+        Saved ``runtime_run_record_v1`` dictionary containing ``run_id``,
+        ``status``, ``lease_scope``, ``output`` / ``failure_detail``,
+        ``usage`` (``normalized_tokens_v1``), ``execution_host``,
+        ``context_refs``, ``process``, ``execution_log``, ``attempt_workspaces``,
+        and (when declared) ``deliverables`` / ``deliverable_limits``.
     """
     from jsonschema import Draft202012Validator
     from .deliverables import normalize_context, normalize_deliverables, capture_deliverables

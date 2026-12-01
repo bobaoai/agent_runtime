@@ -124,6 +124,15 @@ def exclusive_file(path: Path, *, busy_message=None):
 
 @dataclass(frozen=True)
 class TaskDefinition:
+    """Immutable definition of one versioned task.
+
+    A definition binds prompt text, JSON Schema Draft 2020-12 input/output
+    contracts, an execution preset (``structured_output``, ``file_review``,
+    ``code_change``, or ``mcp_data``), optional MCP connection names (required
+    only for ``mcp_data``), and an output constraint mode. It never selects a
+    provider, model, effort, or host credential.
+    """
+
     task_id: str
     version: str
     prompt: str
@@ -135,6 +144,7 @@ class TaskDefinition:
     metadata: dict = field(default_factory=dict)
 
     def validate(self):
+        """Validate identifiers, preset/MCP pairing, local-only JSON Schemas, and JSON serializability."""
         from jsonschema import Draft202012Validator
         safe_name(self.task_id, "task_id")
         if not isinstance(self.version, str) or not self.version.strip() or len(self.version) > 128 or any(c in self.version for c in "\x00\r\n"):
@@ -176,6 +186,15 @@ class TaskDefinition:
 
 
 def register_task(root: Path, task: TaskDefinition) -> dict:
+    """Persist one immutable task version under ``root/.runtime/tasks/<task_id>/``.
+
+    Re-registering the exact same version and content is an idempotent no-op.
+    Changed content under an existing version raises ``ValueError``. Never
+    selects a model or starts a provider.
+
+    Returns:
+        Dict with ``task``, ``path``, and ``selection`` (``runtime_task_selection_v1``).
+    """
     task.validate()
     directory = Path(root).resolve() / ".runtime" / "tasks" / task.task_id
     with exclusive_file(directory.parent / (task.task_id + ".lock")):
@@ -194,11 +213,18 @@ def register_task(root: Path, task: TaskDefinition) -> dict:
 
 
 def task_selection(root, task):
+    """Build a ``runtime_task_selection_v1`` reference binding root, task_id, version, and definition SHA-256."""
     return {"schema_version": "runtime_task_selection_v1", "root": str(Path(root).resolve()),
             "task_id": task.task_id, "version": task.version, "definition_sha256": task.sha256}
 
 
 def load_task(root: Path, task_id: str, version: str | None = None) -> TaskDefinition:
+    """Load and hash-verify a registered task version (or the latest registered version when ``version`` is None).
+
+    Reads v0.3 tasks under ``.runtime/tasks/<task_id>/`` first, then falls back
+    read-only to frozen legacy dev24 ``.runtime/workflow`` and ``.runtime/module``
+    records without migrating them.
+    """
     safe_name(task_id, "task_id")
     if version is not None and (not isinstance(version, str) or not version or len(version) > 128):
         raise ValueError("invalid version")
@@ -224,6 +250,7 @@ def load_task(root: Path, task_id: str, version: str | None = None) -> TaskDefin
 
 
 def load_selection(root, selection):
+    """Load an exact task selection: local/legacy selections bind a root; PG selections bind a named store and hash."""
     document = read_json(selection) if not isinstance(selection, dict) else selection
     if document.get("schema_version") == "runtime_postgres_task_selection_v1":
         from .task_store import open_task_store
@@ -266,6 +293,7 @@ def load_raw_definition(root, subject_id, version=None, *, kind="task"):
 
 
 def task_from_source(source: Path, *, version: str, preset="file_review", task_id=None, mcp_connections=()):
+    """Construct and validate a ``TaskDefinition`` from a ``module_registration.json`` (v2/v3/v4) or saved definition JSON."""
     source = Path(source).resolve(strict=True)
     registration = source / "module_registration.json" if source.is_dir() else source
     document = read_json(ordinary_path(registration))

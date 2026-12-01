@@ -8,6 +8,11 @@ from .definitions import TaskDefinition, digest, json_bytes
 
 
 def read_legacy_task(document: dict) -> TaskDefinition:
+    """Convert a frozen dev24 ``local_runtime_registration_v1`` bundle into a validated ``TaskDefinition``.
+
+    Verifies every referenced release hash (workflow, module, prompt body, input/output
+    schemas) and refuses multi-node Workflows. Read-only; performs no migration.
+    """
     if document.get("schema_version") != "local_runtime_registration_v1":
         raise ValueError("unsupported legacy registration format")
     bundle = document["bundle"]

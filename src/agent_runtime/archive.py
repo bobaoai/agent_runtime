@@ -288,7 +288,21 @@ class PostgresTestRunArchiveStore:
 
     def list_archives(self, *, run_id=None, request_id=None, task_id=None, status=None, transport=None, model=None, since=None, until=None,
                       limit=50, latest_per_run=False) -> dict:
-        """Query metadata only; latest-per-run selection precedes filters. Times are archive times."""
+        """Query archive metadata rows without reading ``manifest_json`` or ``archive_content`` blobs.
+
+        When ``latest_per_run=True``, selects the newest archive per non-empty
+        ``run_id`` ordered by ``(archived_at_utc DESC, archive_id DESC)`` before
+        applying filters; legacy rows with NULL/empty ``run_id`` remain separate.
+        ``since`` (inclusive) and ``until`` (exclusive) require timezone-aware
+        ISO timestamps and filter ``archived_at_utc`` (archive time).
+
+        Returns:
+            A ``runtime_archive_list_v1`` dict with ``latest_per_run``,
+            ``has_more``, and ``archives`` (metadata dicts).
+        Raises:
+            ValueError: Invalid limit (outside ``1..1000``), filter type, or time range.
+            RunArchiveSchemaUpgradeRequired: Target table lacks indexed query columns.
+        """
         if type(limit) is not int or not 1 <= limit <= 1000 or type(latest_per_run) is not bool:
             raise ValueError("archive list limit must be 1..1000 and latest_per_run must be bool")
         since, until = _instant(since), _instant(until)
@@ -632,38 +646,34 @@ def _verified(read: dict, archive_id: str, *, manifest_sha256: str | None) -> tu
 
 
 def save_test_run_archive(root: Path, record, *, receipt_out: Path, store=None) -> dict:
-    """Save one finished Test Run to the central Runtime archive and verify it through a new connection.
+    """Save one finished run record and its owned Attempt files to PostgreSQL, then verify on a new connection.
 
     Args:
-        root: Host root that ran the Test Run; its root/.runtime/config.json
-            gives attempt_workspace_root and the run_archive binding.
-        record: The record run_local_workflow_test returned, or the file
-            agent-runtime-test-run --record-out saved. An error document
-            without status owns no Attempt and is refused.
-        receipt_out: New receipt file in an existing folder; written by code on
-            success and on failure.
-        store: Optional trusted store with write_archive and read_archive
-            (such as PostgresTestRunArchiveStore.from_dsn for an isolated
-            database); None opens the configured run_archive binding.
+        root: Project root whose ``.runtime/config.json`` supplies
+            ``attempt_workspace_root`` and (when ``store`` is None) the
+            ``run_archive`` binding.
+        record: Run record dict returned by ``run_task``, or path to a saved
+            record file (``persistence`` in ``{"local", "not_requested"}``). An
+            error document without ``status`` is refused.
+        receipt_out: New receipt file path in an existing directory; written on
+            both success and write/readback failure.
+        store: Optional trusted archive store (e.g.
+            ``PostgresTestRunArchiveStore.from_dsn``); None opens the configured
+            binding.
+
     Returns:
-        The receipt: archive_id, archive_status (verified, write_failed or
-        readback_failed) and error, beside the run's own run_status, which is
-        never changed; root, record_path, record_sha256, attempt_ids,
-        scene_complete, the binding locator (names only), manifest_sha256,
-        content_count, content_bytes and saved_at_utc.
+        A ``runtime_run_archive_receipt_v1`` dict with ``archive_id``,
+        ``archive_status`` (``verified``, ``write_failed``, or
+        ``readback_failed``), ``error``, ``run_status``, ``run_id``,
+        ``workflow_execution_id``, ``attempt_ids``, ``scene_complete`` (False if
+        any Attempt scene or declared deliverable capture is incomplete),
+        ``manifest_sha256``, ``content_count``, ``content_bytes``, and
+        ``saved_at_utc``.
+
     Raises:
-        ValueError: Not a Test Run record, an Attempt folder outside this
-            root's attempt_workspace_root, no run_archive binding, or an
-            existing receipt. Nothing is written to the database.
-    Effects:
-        Reads the record and the ordinary files of each listed Attempt folder
-        (links are not followed; Runtime marker and seal files are skipped;
-        links and special files are listed as unarchived and leave the scene
-        incomplete). Never reads the project directory, leases or credentials
-        beyond the binding's own password. Inserts one archive in one
-        transaction, then reads it back on a new connection and checks the
-        manifest, the exact file set, and every body's size and SHA-256. Writes
-        the receipt. Never changes the record or any Attempt folder.
+        ValueError: Invalid record, tampered/missing captured deliverable bytes,
+            Attempt outside ``attempt_workspace_root``, missing ``run_archive``
+            binding, or existing ``receipt_out``. Nothing is written to PG.
     """
     root = Path(root).resolve()
     receipt_out = _new_file(receipt_out, "receipt_out")
@@ -780,33 +790,32 @@ def _extract(target: Path, manifest: dict, bodies: dict[str, bytes]) -> str:
 
 def read_test_run_archive(root: Path, receipt=None, *, archive_id=None, view: str = "summary", extract_to: Path | None = None,
                           store=None) -> dict:
-    """Read a saved Test Run back from the central archive, verifying every byte again.
+    """Read and hash-verify an archive from PostgreSQL by ``receipt`` or ``archive_id``.
 
     Args:
-        root: Host root whose run_archive binding locates the archive.
-        receipt: The receipt file (or object) save_test_run_archive wrote, or None with archive_id. Only
-            its archive_id and manifest_sha256 are used; its archive_status is
-            not trusted.
-        view: summary, output or log, as inspect_test_run_record applies to the
-            archived record.
-        extract_to: Optional new folder; every archived file is written there
-            under record/ and attempts/<attempt_id>/ with its saved structure.
-        store: Optional trusted store; None opens the configured binding.
+        root: Project root whose ``run_archive`` binding locates the archive.
+        receipt: Receipt file/dict written by ``save_test_run_archive`` (checks
+            ``manifest_sha256`` in addition to stored hashes), or None when
+            ``archive_id`` is supplied.
+        archive_id: ``run_archive_<32 hex>`` identifier when reading without a
+            local receipt; mutually exclusive with ``receipt``.
+        view: ``summary``, ``output``, ``log``, or ``tools`` passed to
+            ``inspect_test_run_record`` on the verified archived record.
+        extract_to: Optional new directory to restore every verified file
+            (``record/`` and ``attempts/<attempt_id>/``, including captured
+            ``deliverables/``); never overwrites existing folders or projects.
+        store: Optional trusted archive store; None opens the configured binding.
+
     Returns:
-        runtime_run_archive_reading_v1: archive_id, verified (True),
-        archived_at_utc, run_status (the run's own), archive (run facts, record
-        entry, Attempt rows, file index, archive_host facts observed when it was
-        saved, binding locator), record_inspection (the archived record through
-        inspect_test_run_record: outcome, identity, output and failure, or the
-        complete execution_log) and extracted_to.
+        A ``runtime_run_archive_reading_v1`` dict with ``archive_id``,
+        ``reference_kind`` (``"receipt"`` or ``"archive_id"``), ``verified``
+        (True), ``archived_at_utc``, ``run_status``, ``archive``,
+        ``record_inspection``, and ``extracted_to``.
+
     Raises:
-        ValueError: Unknown view, invalid receipt, or an existing extract_to.
-        KeyError: The archive is not in the database.
-        RunArchiveVerificationError: The database content differs from its
-            manifest, sizes or hashes.
-    Effects:
-        Reads the database on a new read-only connection. Writes only the new
-        extract_to folder. Works after the Attempt folders were cleaned.
+        ValueError: Unknown view, invalid/ambiguous reference, or existing ``extract_to``.
+        KeyError: Archive ID not found in the database.
+        RunArchiveVerificationError: Manifest, content, or deliverable hashes/sizes mismatch.
     """
     if view not in RUN_ARCHIVE_VIEWS:
         raise ValueError(f"view must be one of {', '.join(RUN_ARCHIVE_VIEWS)}")
@@ -849,39 +858,19 @@ def _overlaps(target: Path, project_directory: str | None) -> bool:
 
 def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query: bool = False, retention_hold: bool = False,
                              store=None) -> dict:
-    """Remove only this run's own Attempt folders after reading its archive back from the database again.
+    """Remove only this run's owned Attempt folders after a fresh PostgreSQL verification.
 
-    Args:
-        root: The root that ran and saved the run.
-        receipt: The receipt save_test_run_archive wrote; its archive_status is
-            not trusted, the database is read again.
-        query: True reports what cleanup would do and deletes nothing.
-        retention_hold: The caller's hold (a downstream owner still uses the
-            folders); every Attempt is retained with retention_hold.
-        store: Optional trusted store; None opens the configured binding.
+    Accepts either ``receipt`` or ``archive_id`` (mutually exclusive). Verifies
+    the archive from PG, confirms ``root`` and ``attempt_workspace_root`` match
+    the manifest, and retains any Attempt whose scene or declared deliverables
+    are incomplete (``deliverable_capture_incomplete``), whose files changed
+    since archiving, or that overlaps ``project_directory``. Never deletes
+    archive rows, canonical run records, project directories, or business data.
+
     Returns:
-        runtime_run_archive_cleanup_v1: archive_id, intent, archive_verified,
-        run_status, attempts (attempt_id, workspace_path, outcome deleted,
-        cleanable, retained, deletion_failed or absent, retained_reasons,
-        failure_message) and complete (every Attempt deleted, cleanable for a
-        query, or already absent). An archive that cannot be read back and
-        verified retains every Attempt with archive_unavailable and reports
-        error.
-    Raises:
-        ValueError: Invalid receipt or flags, no run_archive binding, or an
-            archive saved for another root or attempt_workspace_root.
-    Effects:
-        Reads the archive on a new connection. Only the Attempt ids in the
-        archived manifest are considered, each exactly
-        <attempt_workspace_root>/<attempt_id>. An Attempt whose saved scene was
-        incomplete, that overlaps the recorded project directory, or whose
-        current files differ from the archived index is retained. The rest go to
-        maintain_attempt_workspaces with the archived execution facts,
-        archive_complete from this readback, the caller's hold, the host's
-        current UTC instant and retention_seconds=0; its ownership, marker,
-        seal, live-lease and identity-bound removal checks apply unchanged.
-        Never deletes archive rows, the record file, the project directory or
-        business data.
+        A ``runtime_run_archive_cleanup_v1`` dict with ``archive_id``,
+        ``reference_kind``, ``intent`` (``query`` or ``cleanup``),
+        ``archive_verified``, ``run_status``, ``attempts``, and ``complete``.
     """
     if type(query) is not bool or type(retention_hold) is not bool:
         raise ValueError("query and retention_hold must be booleans")

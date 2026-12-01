@@ -1,0 +1,28 @@
+{
+  "task_id": "example_ticket_triage",
+  "version": "v1",
+  "preset": "structured_output",
+  "output_mode": "native_structured_output",
+  "prompt": "阅读 Task input 中的中文工单标题与正文，提炼出精确的结构化分类结果。要求：\n1. category 只能从 billing、bug、access、other 中选一个；\n2. severity 只能从 low、medium、high 中选一个；\n3. ticket_id 必须原样抄写输入中的 ticket_id（纯文本，不要再套一层 JSON 字符串）；\n4. summary 用不超过 60 字的中文概括核心问题；\n5. 不要调用任何工具。",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket_id", "title", "body"],
+    "properties": {
+      "ticket_id": { "type": "string", "minLength": 1 },
+      "title": { "type": "string", "minLength": 1 },
+      "body": { "type": "string", "minLength": 1 }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket_id", "category", "severity", "summary"],
+    "properties": {
+      "ticket_id": { "type": "string", "description": "与输入完全一致的纯文本工单编号。" },
+      "category": { "type": "string", "enum": ["billing", "bug", "access", "other"] },
+      "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+      "summary": { "type": "string", "minLength": 1, "description": "不超过 60 字的中文摘要。" }
+    }
+  }
+}

@@ -1,4 +1,21 @@
-"""A small Windows task runtime. Public APIs load only when requested."""
+"""Agent Runtime Core (Windows): run one versioned CLI task and keep its evidence.
+
+Public symbols are imported lazily so ``import agent_runtime`` stays standard-library
+only until an API is accessed:
+
+- Definitions & registration: ``TaskDefinition``, ``register_task``, ``load_task``,
+  ``task_from_source``, ``task_selection``, ``load_selection``.
+- Setup & configuration: ``setup_runtime``, ``load_runtime_config``.
+- Execution: ``run_task``.
+- Local inspection & tool trace: ``inspect_test_run_record``, ``list_local_runs``,
+  ``extract_tool_trace``, ``provider_capabilities``. Explicit local expiry:
+  ``discard_local_attempts``.
+- PostgreSQL task definitions: ``PostgresTaskDefinitionStore``, ``task_definition_ddl``,
+  ``open_task_store``, ``postgres_task_selection`` (named store, exact version/hash).
+- PostgreSQL run archive: ``PostgresTestRunArchiveStore``, ``run_archive_ddl``,
+  ``run_archive_upgrade_ddl``, ``save_test_run_archive``, ``list_test_run_archives``,
+  ``read_test_run_archive``, ``cleanup_test_run_archive``.
+"""
 from importlib import import_module
 
 __version__ = "0.3.0.dev1"

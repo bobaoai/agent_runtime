@@ -1,8 +1,63 @@
 # Real CLI acceptance results
 
-Validation date: 2026-12-01, Asia/Shanghai.
+Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their original evidence.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
+
+## Documentation and runnable example review closeout (2026-12-02)
+
+Delivered the previously uncommitted Chinese architecture/navigation/runbook, five
+examples and English public API docstrings, corrected against Batch 5 `f1b8d6d`.
+All 11 changed `src` Python files have identical executable ASTs after stripping
+docstrings and empty-class pass placeholders; Runtime behavior is unchanged.
+
+The four PowerShell examples now stop immediately after a required native command
+fails. Example 03 requires a preconfigured run_archive binding before registration
+when -Archive is selected, and treats a failed Python business assertion as failure.
+Example 05 checks model output, capture status, project bytes and snapshot bytes;
+only verified archives enter the lost-receipt demonstration. Failed archive receipts
+and the isolated test schema remain available for inspection. Successful restoration
+uses exact bytes and requires a successful cleanup query before dropping its own schema.
+
+Validation:
+
+- **15 focused checks passed**: missing output file, wrong output nonce, differing file
+  bytes, write_failed/readback_failed receipt preservation, PowerShell registration /
+  replay / inspection / business assertion / Python discovery failures, and archive
+  binding preflight (`.scratch/docs-review/examples-fixed.xml`). These use explicit
+  test substitutes and do not count as live Provider acceptance.
+- **256 passed, 12 PostgreSQL skipped**, 50.72s in the regular suite, including those
+  15 checks (`.scratch/docs-review/runtime-fixed.xml`). The optional store suite was
+  not rerun; the actual isolated PG example below was run.
+- **All five examples passed** against the installed wheel in a temporary venv,
+  from temporary directories outside the repository, using real Claude
+  `claude-sonnet-5-5` / `low`. No FakeCLI or Provider mocks in these executions:
+
+| Example | Observed result | Elapsed |
+| --- | --- | --- |
+| 01 structured_output | Registered, returned valid structured output, inspected, replayed same request/run without another invocation | 10.66s |
+| 02 file_review | Read material, produced scratch checklist, files/tools inspection completed | 15.25s |
+| 03 code_change | Both deliverables captured; actual Python business check returned 17.5; local list completed | 17.62s |
+| 04 native_project MCP | Real local synthetic MCP task completed; report captured and tools view readable | 20.12s |
+| 05 Python + PG | Exact nonce output/project/snapshot; verified real PG archive, receipt deletion, ID lookup, byte-exact restore, successful cleanup query | 11.48s |
+
+Logs and work-directory locations: `.scratch/docs-review/real-installed/summary.json`
+and adjacent stdout/stderr files. Example 05 used an isolated localhost PostgreSQL
+instance, dropped only its generated test schema on success, and the harness stopped
+the server in finally. Example 03's central-binding -Archive success path and other
+Provider/example combinations were not exercised; no central DB or shared install changed.
+
+Initial harness setup stalled on inherited pg_ctl output pipes, before example execution;
+after correcting that launcher, the first install attempt exposed missing jsonschema
+because the temporary wheel was installed with --no-deps. All five then failed before
+model execution and stopped correctly (`.scratch/docs-review/real/`). Dependencies were
+installed, imports verified, and the five real examples above run explicitly. Those
+environment failures were not relabeled as passes and no automatic model retry was added.
+
+Offline example validation, all four PowerShell syntax checks, Python example compilation,
+Markdown relative-link checks and staged whitespace checks also passed. Batch 5 state,
+AGY login instructions, usage diagnostics and command-specific exit-code differences
+are reflected in the documents; fixed test-count inventories were removed.
 
 ## Batch 5 implementation and acceptance
 

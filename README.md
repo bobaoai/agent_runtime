@@ -1,5 +1,7 @@
 # Agent Runtime for Windows
 
+> 中文文档：[文档总目录](designDoc/README.md) · [架构与设计说明书](designDoc/architecture_zh.md) · [部署与运维手册（Runbook）](docs/runbook.md) · [可运行业务样例与真实测试指南](examples/README.md)
+
 `agent-runtime-core 0.3.0.dev1` runs one versioned task through Claude Code, Codex or
 Antigravity and saves its result and execution evidence. The task owner supplies
 instructions, schemas, business resources and acceptance criteria.

@@ -30,6 +30,7 @@ def task_definition_ddl(schema="runtime_definitions", *, grant_role=None):
 
 
 class PostgresTaskDefinitionStore:
+    """Register/load v0.3 task versions through a connection factory; ordinary operations perform no DDL."""
     def __init__(self, connection_factory, *, schema="runtime_definitions"):
         self._connect = connection_factory
         self._table = _identifier(schema) + ".task_definition"
@@ -79,6 +80,7 @@ class PostgresTaskDefinitionStore:
 
 
 def postgres_task_selection(store_name, task):
+    """Build a portable named-store selection pinned to one task version and content hash."""
     safe_name(store_name, "store name")
     return {"schema_version": "runtime_postgres_task_selection_v1", "store": store_name,
             "task_id": task.task_id, "version": task.version, "definition_sha256": task.sha256}

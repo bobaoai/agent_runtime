@@ -120,6 +120,7 @@ def _archive_after_run(args, record):
 
 
 def registry_main(argv=None):
+    """CLI entry point for ``agent-runtime-registry`` (register/load/select versioned tasks)."""
     parser = _parser("Register and read versioned tasks. Definitions never select a model.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("register-module", "register-reviewer"):
@@ -214,6 +215,7 @@ def registry_main(argv=None):
 
 
 def run_main(argv=None):
+    """CLI entry point for ``agent-runtime-test-run`` (execute one task, optional deliverables & archive)."""
     parser = _parser("Run one registered task through Claude, Codex or Antigravity; save a local record.")
     parser.add_argument("--root", type=Path, required=True)
     target = parser.add_mutually_exclusive_group(required=True)
@@ -309,6 +311,7 @@ def run_main(argv=None):
 
 
 def inspect_main(argv=None):
+    """CLI entry point for ``agent-runtime-inspect`` (list local runs or inspect one saved record)."""
     parser = _parser("Read saved Runtime records without running a task.")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--test-run-record", "--record", type=Path, dest="record")

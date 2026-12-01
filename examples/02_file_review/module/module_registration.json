@@ -1,0 +1,7 @@
+{
+  "schema_version": "runtime_module_registration_v4",
+  "skill_id": "example-release-review",
+  "module_id": "review_release_notes",
+  "input_schema_path": "schemas/input.schema.json",
+  "output_schema_path": "schemas/output.schema.json"
+}

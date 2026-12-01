@@ -79,6 +79,13 @@ def _toml(value):
 def prepare_call(task, *, transport, program, model, effort, cwd, materials, temporary, control,
                  prompt, native_project=False, codex_execution_mode="host", command_permits=(),
                  connections=None, dependencies=(), disabled_mcp=()):
+    """Build provider-native CLI argv, stdin payload, and effective configuration facts.
+
+    All three transports default to no OS sandbox (Claude ``sandbox.enabled=false``,
+    Codex ``host`` / ``danger-full-access``, Antigravity ``enableTerminalSandbox=false``).
+    Applies preset-specific tool rules, native structured-output schemas, MCP
+    allowlists, and ``native_project`` context loading.
+    """
     connections = connections or {}
     tools = task.preset != "structured_output"
     validate_provider_request(task, transport=transport, native_project=native_project,
@@ -230,6 +237,12 @@ def normalize_usage(transport, raw):
 
 
 def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=None, native_project=False):
+    """Parse raw native CLI stdout JSONL into ``(output_dict, normalized_usage, observed_model)``.
+
+    Verifies terminal success events, requested-vs-observed model consistency
+    (recording ``model_observation_source`` on ``provider_log``), and native
+    ``denied_actions`` diagnostics. Undecodable raw lines never fabricate events.
+    """
     events = []
     for line in raw.splitlines():
         try:
