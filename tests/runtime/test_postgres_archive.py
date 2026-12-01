@@ -38,6 +38,8 @@ def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database)
     reopened = PostgresTestRunArchiveStore.from_dsn(database[0], schema=database[1])
     restored = read_test_run_archive(tmp_path, receipt, view="output", store=reopened)
     assert restored["record_inspection"]["output"] == record["output"]
+    tools = read_test_run_archive(tmp_path, receipt, view="tools", store=reopened)
+    assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
 
 
 def test_dev24_archive_manifest_and_content_roundtrip_in_postgres(tmp_path, database):

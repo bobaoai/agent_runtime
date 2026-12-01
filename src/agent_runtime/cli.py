@@ -187,8 +187,22 @@ def run_main(argv=None):
 
 def inspect_main(argv=None):
     parser = _parser("Read saved Runtime records without running a task.")
-    parser.add_argument("--test-run-record", "--record", required=True, type=Path, dest="record")
-    parser.add_argument("--view", choices=("summary", "output", "log", "files"), default="summary")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--test-run-record", "--record", type=Path, dest="record")
+    target.add_argument("--list", action="store_true", dest="list_runs")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--task")
+    parser.add_argument("--status", choices=("running", "completed", "failed", "cancelled"))
+    parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--view", choices=("summary", "output", "log", "files", "tools"))
     args = parser.parse_args(argv)
-    from .run_records import inspect_test_run_record
-    return _perform(lambda: inspect_test_run_record(args.record, view=args.view))
+    from .run_records import inspect_test_run_record, list_local_runs
+    if args.list_runs:
+        if args.root is None or args.view is not None or (args.limit is not None and args.limit < 1):
+            parser.error("--list requires --root, a positive --limit, and no --view")
+        return _perform(lambda: list_local_runs(args.root, task_id=args.task, status=args.status,
+                                                transport=args.transport, limit=args.limit or 50))
+    if any(value is not None for value in (args.root, args.task, args.status, args.transport, args.limit)):
+        parser.error("--root and list filters require --list")
+    return _perform(lambda: inspect_test_run_record(args.record, view=args.view or "summary"))

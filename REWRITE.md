@@ -171,7 +171,7 @@ because the former Antigravity model/effort selection was rejected. A separate s
 using its current native catalogue's gemini-4-carbon-low / low passed; the test default
 now names that model. Claude/Codex installed smoke and real wheel-only CLI progress
 passed. Evidence and the initial test-venv dependency correction are retained in
-[RESULTS.md](tests/real/RESULTS.md). Later batches remain planned, not implemented.
+[RESULTS.md](tests/real/RESULTS.md). Subsequent delivery is recorded below.
 
 Batch 1 review follow-up: smoke pre-record exceptions and interrupts now retain the same
 result keys with unknown run fields null; cancellation is distinct from incomplete setup.
@@ -179,3 +179,24 @@ Timeouts reject values outside 1..86400 before writes. Successful smoke removes 
 step, and configured paths are reused. Installed tests now execute generated templates
 and actual console entry points. Validation: 174 passed / 3 PostgreSQL skips; installed
 native suite 7/7 passed with console evidence under `.scratch/real_evidence/batch1_followup/`.
+
+## Batch 2 local run and tool inspection
+
+`inspect --list --root` lists existing local runs with filters, bounded scanning and
+separate unreadable rows. New executions hold one lease before publishing their first
+record through sealing and final snapshot publication. Their lease_scope marks that
+contract; older nonterminal records are not lock-probed. Queries observe occupancy only,
+never infer process identity, repair a status, create a lease or retry a task. Windows
+list reads permit atomic record replacement, including under concurrent readers.
+
+`inspect --view tools` and `archive read --view tools` derive call rows from retained
+native streams through trace.py. Repeated start/completion events share one row; missing
+facts stay null. Confirmed denial entries and provider diagnostics are separate from
+tool failures. Unsupported/truncated evidence is visible and raw bytes stay unchanged.
+The Python exports are list_local_runs and extract_tool_trace.
+
+Validation: 185 regular passes / 3 PostgreSQL skips; the 3 isolated PG checks passed;
+14 final focused inspection/wheel checks passed. Native batch: 6/8 initially, followed
+by 2/2 Codex checks after fixing diagnostic classification and one unchanged MCP-timeout
+recheck. The original intermittent MCP availability failure remains visible in RESULTS.md.
+Batch 3 PG indexing and Batch 4 deliverable capture remain planned.

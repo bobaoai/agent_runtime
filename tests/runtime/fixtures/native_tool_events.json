@@ -1,0 +1,266 @@
+{
+  "claude_cli": [
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_01GpydNkQBWGvvE5161fPZcC",
+            "name": "Skill",
+            "input": {
+              "skill": "fixture"
+            },
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01GpydNkQBWGvvE5161fPZcC",
+            "content": "fixture result"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_01WpyN34s5ZTofQvkuKh9JwT",
+            "name": "ToolSearch",
+            "input": {
+              "query": "fixture"
+            },
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01WpyN34s5ZTofQvkuKh9JwT",
+            "content": "fixture result"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_013zziwkQ4MPBQSFXKCMLWWt",
+            "name": "mcp__probe__read_marker",
+            "input": {},
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "content": [
+          {
+            "tool_use_id": "toolu_013zziwkQ4MPBQSFXKCMLWWt",
+            "type": "tool_result",
+            "content": "fixture result"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_0194tzfCePBaHKocj4iDXKbb",
+            "name": "Bash",
+            "input": {
+              "command": "fixture"
+            },
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "content": [
+          {
+            "tool_use_id": "toolu_0194tzfCePBaHKocj4iDXKbb",
+            "type": "tool_result",
+            "content": "fixture result",
+            "is_error": false
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_01Sbif8c81j5KEQVDFHkEfx7",
+            "name": "StructuredOutput",
+            "input": {
+              "combined_token": "fixture",
+              "proof_relative_path": "fixture"
+            },
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "content": [
+          {
+            "tool_use_id": "toolu_01Sbif8c81j5KEQVDFHkEfx7",
+            "type": "tool_result",
+            "content": "fixture result"
+          }
+        ]
+      }
+    }
+  ],
+  "codex_cli": [
+    {
+      "type": "item.started",
+      "item": {
+        "id": "item_1",
+        "type": "command_execution",
+        "command": "fixture",
+        "aggregated_output": "fixture",
+        "exit_code": null,
+        "status": "in_progress"
+      }
+    },
+    {
+      "type": "item.completed",
+      "item": {
+        "id": "item_1",
+        "type": "command_execution",
+        "command": "fixture",
+        "aggregated_output": "fixture",
+        "exit_code": 0,
+        "status": "completed"
+      }
+    },
+    {
+      "type": "item.started",
+      "item": {
+        "id": "item_2",
+        "type": "mcp_tool_call",
+        "server": "probe",
+        "tool": "read_marker",
+        "arguments": "fixture",
+        "result": {
+          "content": []
+        },
+        "error": null,
+        "status": "in_progress"
+      }
+    },
+    {
+      "type": "item.completed",
+      "item": {
+        "id": "item_2",
+        "type": "mcp_tool_call",
+        "server": "probe",
+        "tool": "read_marker",
+        "arguments": "fixture",
+        "result": {
+          "content": []
+        },
+        "error": null,
+        "status": "completed"
+      }
+    },
+    {
+      "type": "item.started",
+      "item": {
+        "id": "item_3",
+        "type": "command_execution",
+        "command": "fixture",
+        "aggregated_output": "fixture",
+        "exit_code": null,
+        "status": "in_progress"
+      }
+    },
+    {
+      "type": "item.completed",
+      "item": {
+        "id": "item_3",
+        "type": "command_execution",
+        "command": "fixture",
+        "aggregated_output": "fixture",
+        "exit_code": 0,
+        "status": "completed"
+      }
+    }
+  ],
+  "antigravity_cli": [
+    {
+      "event": "step_update",
+      "step_update": {
+        "conversation_id": "69f999af-6d53-4fac-ad37-841b8996c718",
+        "step_index": 2,
+        "state": "ACTIVE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "tool_info": {
+          "name": "run_command",
+          "parameters": {
+            "CommandLine": "fixture"
+          }
+        }
+      }
+    },
+    {
+      "event": "step_update",
+      "step_update": {
+        "conversation_id": "69f999af-6d53-4fac-ad37-841b8996c718",
+        "step_index": 2,
+        "state": "DONE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "duration_seconds": 0.6276581,
+        "tool_info": {
+          "name": "run_command",
+          "parameters": {
+            "CommandLine": "fixture"
+          },
+          "output": "fixture result"
+        }
+      }
+    }
+  ]
+}

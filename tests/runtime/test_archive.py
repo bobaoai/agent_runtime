@@ -38,6 +38,8 @@ def test_new_run_archives_and_reads_back_without_ledger(tmp_path, task):
     assert receipt["archive_status"] == "verified", receipt
     result = read_test_run_archive(tmp_path, receipt, view="output", store=store)
     assert result["verified"] and result["record_inspection"]["output"] == {"value": "done"}
+    tools = read_test_run_archive(tmp_path, receipt, view="tools", store=store)
+    assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
     assert len(db.connections) >= 3
     cleanup = cleanup_test_run_archive(tmp_path, receipt, query=True, store=store)
     assert cleanup["complete"] is True

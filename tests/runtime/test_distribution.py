@@ -57,10 +57,13 @@ import sys,json
 from pathlib import Path
 sys.path.insert(0,{str(site)!r})
 from agent_runtime.legacy import read_legacy_task
-from agent_runtime import inspect_test_run_record,setup_runtime
+from agent_runtime import inspect_test_run_record,setup_runtime,list_local_runs,extract_tool_trace
 task=read_legacy_task(json.loads(Path({str(fixture/'definition_dev24.json')!r}).read_text(encoding="utf-8")))
 assert task.task_id=="single_module"
 assert inspect_test_run_record({str(fixture/'record_dev24.json')!r},view="output")["output"]["verdict"]=="passed"
+assert extract_tool_trace({str(fixture/'record_dev24.json')!r})["schema_version"]=="runtime_tool_trace_v1"
+assert list_local_runs(Path({str(tmp_path/'absent')!r}))["runs"]==[]
+assert not Path({str(tmp_path/'absent')!r}).exists()
 setup_runtime(Path({str(tmp_path/'project')!r}))
 assert (Path({str(tmp_path/'project')!r})/".agents/skills/agent-runtime-usage/SKILL.md").is_file()
 print("installed compatibility and setup passed")

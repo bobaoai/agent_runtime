@@ -27,6 +27,10 @@ metadata:
 只有用户意图明确需要重新执行时才用新请求，不能为了让命令成功而换 ID。
 
 检查：`agent-runtime-inspect --test-run-record RECORD --view output` 或 `--view log`。
+找已有运行：`agent-runtime-inspect --list --root ROOT --task TASK --limit 20`。
+看原生工具调用：`agent-runtime-inspect --record RECORD --view tools`；归档 read 也支持 `--view tools`。
+列表不修改状态。`lease_held` 只表示租约被占用；`lease_available_unknown_outcome` 仍是结果未知，
+不能据此重跑。旧记录不探测租约。工具错误不等于权限拒绝，缺失或截断证据按视图标记报告。
 报告实际技术状态、输出和已知日志缺口，业务质量按任务所属标准判断。
 Windows 调用自己的后台进程随调用结束，持久服务应由项目的宿主设施维护。
 

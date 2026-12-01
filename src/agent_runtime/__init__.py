@@ -6,6 +6,7 @@ _EXPORTS = {
     "TaskDefinition": "definitions", "register_task": "definitions", "load_task": "definitions",
     "task_from_source": "definitions", "load_selection": "definitions", "task_selection": "definitions",
     "run_task": "runtime", "inspect_test_run_record": "run_records",
+    "list_local_runs": "run_records", "extract_tool_trace": "trace",
     "setup_runtime": "foundation.foundation_environment_setup", "load_runtime_config": "foundation.foundation_environment_setup",
     "PostgresTestRunArchiveStore": "archive", "save_test_run_archive": "archive", "read_test_run_archive": "archive",
     "cleanup_test_run_archive": "archive", "run_archive_ddl": "archive",

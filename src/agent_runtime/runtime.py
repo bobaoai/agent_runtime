@@ -18,7 +18,7 @@ from .invocation.invocation_process_execution import (
     run_cli_process, CliProcessInterrupted, CliProgressChannel, CliProcessStartupError, CliProcessError,
 )
 from .invocation.invocation_workspace_preparation import (
-    prepare_attempt_workspace, lease_attempt_workspace, seal_attempt_workspace, utc_now_instant, validate_project_directory, _hold_lease,
+    prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant, validate_project_directory,
 )
 from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call
 
@@ -155,31 +155,31 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
         archive_path = attempt / "archive" / "execution_record.json"
         record = {"schema_version": "runtime_run_record_v1", "run_id": run_id, "task_id": task.task_id,
                   "task_version": task.version, "definition_sha256": task.sha256, "request_id": requested,
-                  "status": "running", "persistence": "local", "started_at_utc": utc_now_instant(),
+                  "status": "running", "persistence": "local", "lease_scope": "record_lifetime", "started_at_utc": utc_now_instant(),
                   "model": options["model_id"], "effort": options["reasoning_profile"], "transport": transport,
                   "runtime_version": __version__, "attempt_id": attempt_id, "record_path": str(run_path),
                   "process": {"stop_confirmed": False}, "output": None, "failure_detail": None,
                   "attempt_workspaces": [{"attempt_id": attempt_id, "workspace_path": str(attempt), "archive_path": str(archive_path), "sealed": False,
                                            "project_directory": str(project) if project else None}]}
-        atomic_write(run_path, json_bytes(record))
-        atomic_write(request_path, json_bytes({"request": identity, "record_path": str(run_path)}))
-        log = {"transport": transport, "stop_confirmed": True}
-        outcome = None
-        def owned_process(**kwargs):
-            try:
-                return process_runner(**kwargs)
-            except BaseException as exc:
-                if hasattr(exc, "stdout_bytes"):
-                    log.update(captured_cli_streams(exc))
-                known = isinstance(exc, (CliProcessStartupError, CliProcessError, subprocess.TimeoutExpired, CliProcessInterrupted))
-                log["stop_confirmed"] = known and getattr(exc, "cleanup_error", None) is None
-                log["cleanup_error"] = getattr(exc, "cleanup_error", None)
-                log["exit_code"] = getattr(exc, "returncode", None)
-                log["stop_reason"] = getattr(exc, "stop_reason", None)
-                if isinstance(exc, (KeyboardInterrupt, CliProcessInterrupted)):
-                    record["status"] = "cancelled"
-                raise
         with lease_attempt_workspace(attempt):
+            atomic_write(run_path, json_bytes(record))
+            atomic_write(request_path, json_bytes({"request": identity, "record_path": str(run_path)}))
+            log = {"transport": transport, "stop_confirmed": True}
+            outcome = None
+            def owned_process(**kwargs):
+                try:
+                    return process_runner(**kwargs)
+                except BaseException as exc:
+                    if hasattr(exc, "stdout_bytes"):
+                        log.update(captured_cli_streams(exc))
+                    known = isinstance(exc, (CliProcessStartupError, CliProcessError, subprocess.TimeoutExpired, CliProcessInterrupted))
+                    log["stop_confirmed"] = known and getattr(exc, "cleanup_error", None) is None
+                    log["cleanup_error"] = getattr(exc, "cleanup_error", None)
+                    log["exit_code"] = getattr(exc, "returncode", None)
+                    log["stop_reason"] = getattr(exc, "stop_reason", None)
+                    if isinstance(exc, (KeyboardInterrupt, CliProcessInterrupted)):
+                        record["status"] = "cancelled"
+                    raise
             try:
                 with ExitStack() as resources:
                     temporary = resources.enter_context(private_temporary_directory(prefix="runtime_cli_", clear_read_only=True,
@@ -307,18 +307,14 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             record["process"] = {key: log.get(key) for key in ("stop_confirmed", "exit_code", "cleanup_error", "output_streams_closed")}
             record["execution_log"] = {"attempts": [{"attempt_id": attempt_id, "provider_log": log,
                                                        "failure_detail": record["failure_detail"]}]}
-            atomic_write(run_path, json_bytes(record))
-            atomic_write(archive_path, json_bytes(record))
-        if log["stop_confirmed"]:
-            try:
-                seal_attempt_workspace(workspace_root=workspace_root, attempt_id=attempt_id, effective_at_utc=utc_now_instant())
-                record["attempt_workspaces"][0]["sealed"] = True
-            except OSError as exc:
-                record["attempt_workspaces"][0]["seal_error"] = str(exc)
-        # Publish identical final snapshots while holding the sealed workspace's
-        # lease; the canonical record is published last.
-        with _hold_lease(attempt):
+            if log["stop_confirmed"]:
+                try:
+                    _seal_attempt_workspace_locked(attempt, attempt_id=attempt_id, effective_at_utc=utc_now_instant())
+                    record["attempt_workspaces"][0]["sealed"] = True
+                except OSError as exc:
+                    record["attempt_workspaces"][0]["seal_error"] = str(exc)
+            # The first visible record, sealing and both final snapshots share one lease.
             snapshot = json_bytes(record)
             atomic_write(archive_path, snapshot)
             atomic_write(run_path, snapshot)
-        return record
+            return record

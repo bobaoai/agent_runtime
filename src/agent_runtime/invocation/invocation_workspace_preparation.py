@@ -135,6 +135,30 @@ def lease_attempt_workspace(workspace: Path) -> Iterator[Path]:
         yield held
 
 
+def _observe_attempt_lease(workspace: Path) -> tuple[str, str | None]:
+    """Probe an existing lock without creating/truncating/writing its file.
+
+    This reports lock occupancy, not process identity or CLI liveness. Callers
+    must only probe records with a continuous record-lifetime lease contract.
+    """
+    folder = Path(workspace).parent / _LEASE_DIRECTORY_NAME
+    path = folder / (Path(workspace).name + ".lock")
+    if not _ordinary_directory(folder) or not _ordinary_file(path):
+        return "unknown", "lease_file_missing_or_not_ordinary"
+    try:
+        with path.open("rb") as handle:
+            try:
+                HOST_PLATFORM.acquire_lease_lock(handle)
+            except OSError as exc:
+                if exc.errno in {errno.EACCES, errno.EAGAIN}:
+                    return "held", None
+                return "unknown", "lease_probe_failed"
+            HOST_PLATFORM.release_lease_lock(handle)
+            return "available", None
+    except (OSError, UnsupportedHostError):
+        return "unknown", "lease_unreadable_or_unsupported"
+
+
 def prepare_attempt_workspace(
     *,
     workspace_root: Path,
@@ -285,19 +309,24 @@ def seal_attempt_workspace(*, workspace_root: Path, attempt_id: str, effective_a
     _parse_utc_instant("effective_at_utc", effective_at_utc)
     workspace = Path(workspace_root).resolve() / attempt_id
     with _hold_lease(workspace):
-        if not _ordinary_directory(workspace):
-            raise AttemptWorkspaceConflictError("Attempt workspace to seal is not an ordinary directory")
-        marker = _read_record(workspace / _MARKER_NAME)
-        if marker is None or marker.get("attempt_id") != attempt_id:
-            raise AttemptWorkspaceConflictError("Attempt workspace marker does not name this Attempt")
-        record = {"attempt_id": attempt_id, "effective_at_utc": effective_at_utc}
-        seal = workspace / _SEAL_NAME
-        if seal.exists() or seal.is_symlink():
-            if _read_record(seal) != record:
-                raise AttemptWorkspaceConflictError("Attempt workspace already has a different seal")
-            return workspace
-        with open(seal, "x", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, sort_keys=True, separators=(",", ":")))
+        return _seal_attempt_workspace_locked(workspace, attempt_id=attempt_id, effective_at_utc=effective_at_utc)
+
+
+def _seal_attempt_workspace_locked(workspace: Path, *, attempt_id: str, effective_at_utc: str) -> Path:
+    """Seal under the caller's existing lease, without releasing/reacquiring it."""
+    if not _ordinary_directory(workspace):
+        raise AttemptWorkspaceConflictError("Attempt workspace to seal is not an ordinary directory")
+    marker = _read_record(workspace / _MARKER_NAME)
+    if marker is None or marker.get("attempt_id") != attempt_id:
+        raise AttemptWorkspaceConflictError("Attempt workspace marker does not name this Attempt")
+    record = {"attempt_id": attempt_id, "effective_at_utc": effective_at_utc}
+    seal = workspace / _SEAL_NAME
+    if seal.exists() or seal.is_symlink():
+        if _read_record(seal) != record:
+            raise AttemptWorkspaceConflictError("Attempt workspace already has a different seal")
+        return workspace
+    with open(seal, "x", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, sort_keys=True, separators=(",", ":")))
     return workspace
 
 

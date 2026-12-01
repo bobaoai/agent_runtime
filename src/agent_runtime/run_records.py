@@ -17,10 +17,10 @@ import os
 from pathlib import Path
 import stat
 
-from .definitions import ordinary_path, read_json
+from .definitions import ordinary_path, read_json, safe_name
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
-TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files")
+TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools")
 _IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
              "execution_profile_ref", "execution_profile_sha256", "workflow_execution_id", "module_run_id",
              "attempt_id", "model", "effort", "runtime_version")
@@ -44,6 +44,35 @@ def _load(record) -> tuple[dict, str | None]:
     if type(document) is not dict:
         raise ValueError(f"saved Test Run record is not a JSON object: {path}")
     return document, str(path.resolve())
+
+
+def _read_list_record(path: Path, limit: int) -> bytes:
+    """Allow atomic replacement while a Windows list reader holds the old snapshot."""
+    if os.name != "nt":
+        with path.open("rb") as stream:
+            return stream.read(limit)
+    import ctypes
+    import msvcrt
+    from .invocation.invocation_windows_directory_preparation import _create, _close
+    # READ access; share READ/WRITE/DELETE; OPEN_EXISTING; open the reparse point itself.
+    handle = _create(str(path), 0x80000000, 7, None, 3, 0x00200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        _close(handle)
+        raise
+    try:
+        body = bytearray()
+        while len(body) < limit:
+            chunk = os.read(fd, min(65536, limit - len(body)))
+            if not chunk:
+                break
+            body.extend(chunk)
+        return bytes(body)
+    finally:
+        os.close(fd)
 
 
 def _attempts(record: dict) -> list[dict]:
@@ -117,7 +146,8 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
             (adds output and failure_detail), log (adds the execution_log
             captured before temporary content closed) or files (adds the
             ordinary files of each existing Attempt folder with size and
-            SHA-256; links are listed, not followed).
+            SHA-256; links are listed, not followed). tools derives native call
+            summaries without changing captured streams or stored records.
         max_entries, max_bytes, max_depth: Positive files-view limits. The root
             must carry the selected Attempt's ownership marker. Exceeding a
             limit raises rather than returning an apparently complete listing.
@@ -167,10 +197,88 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
         for row in attempts:
             row["files"] = _files(Path(row["workspace_path"]), attempt_id=row["attempt_id"],
                 max_entries=max_entries, max_bytes=max_bytes, max_depth=max_depth) if row["workspace_exists"] else None
+    elif view == "tools":
+        from .trace import extract_tool_trace
+        result["tools"] = extract_tool_trace(document)
     return result
 
 
-__all__ = ["TEST_RUN_INSPECTION_SCHEMA_VERSION", "TEST_RUN_INSPECTION_VIEWS", "inspect_test_run_record"]
+def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50,
+                    max_records=10000, max_bytes=256 * 1024 * 1024) -> dict:
+    """Read the local run directory, without setup, execution, repair or a new index.
+
+    The newest matching records are returned; unreadable rows are reported separately.
+    Budgets bound the scan, not just its returned rows. Lease observations apply only
+    to records that explicitly promise continuous ownership until final publication.
+    """
+    from .foundation.foundation_environment_setup import load_runtime_config
+    from .invocation.invocation_workspace_preparation import _observe_attempt_lease, utc_now_instant
+    if any(type(v) is not int or v < 1 for v in (limit, max_records, max_bytes)):
+        raise ValueError("list limits must be positive integers")
+    root = Path(root).resolve()
+    try:
+        root_info = root.stat()
+    except FileNotFoundError:
+        root_info = None
+    if root_info is not None and not stat.S_ISDIR(root_info.st_mode):
+        raise NotADirectoryError(str(root))
+    folder = root / ".runtime/runs"
+    rows, errors, scanned, bytes_read = [], [], 0, 0
+    try:
+        present = folder.lstat() is not None
+    except FileNotFoundError:
+        present = False
+    if present:
+        ordinary_path(folder, root=root)
+        workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"])
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                scanned += 1
+                if scanned > max_records:
+                    raise ValueError("local run scan exceeded max_records")
+                path = Path(entry.path) / "record.json"
+                try:
+                    ordinary_path(Path(entry.path), root=root)
+                    ordinary_path(path, root=root)
+                    body = _read_list_record(path, max_bytes - bytes_read + 1)
+                    bytes_read += len(body)
+                    if bytes_read > max_bytes:
+                        raise RuntimeError("local run scan exceeded max_bytes")
+                    record = json.loads(body)
+                    if (not isinstance(record, dict) or record.get("schema_version") != "runtime_run_record_v1"
+                            or record.get("run_id") != entry.name or not isinstance(record.get("status"), str)):
+                        raise ValueError("not a matching local run record")
+                    if any(value is not None and record.get(key) != value for key, value in
+                           (("task_id", task_id), ("status", status), ("transport", transport))):
+                        continue
+                    row = {key: record.get(key) for key in ("run_id", "task_id", "task_version", "request_id",
+                        "status", "transport", "model", "started_at_utc", "ended_at_utc")}
+                    row.update(record_path=str(path), live_state="terminal" if record["status"] in _TERMINAL_STATUSES else "unknown")
+                    if row["live_state"] == "unknown":
+                        row["observation_reason"] = "legacy_or_unknown_lease_scope"
+                        if record.get("lease_scope") == "record_lifetime":
+                            try:
+                                attempt_id = safe_name(record["attempt_id"], "attempt_id")
+                                workspace = ordinary_path(workspace_root / attempt_id, root=workspace_root)
+                                marker = read_json(ordinary_path(workspace / ".agent_runtime_attempt.json", root=workspace))
+                                if marker.get("attempt_id") != attempt_id or marker.get("run_id") != record["run_id"]:
+                                    raise ValueError("Attempt ownership mismatch")
+                                state, reason = _observe_attempt_lease(workspace)
+                                row["live_state"] = {"held": "lease_held", "available": "lease_available_unknown_outcome",
+                                                     "unknown": "unknown"}[state]
+                                row["observation_reason"] = reason
+                            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                                row["observation_reason"] = "attempt_unavailable_or_ownership_unknown"
+                    rows.append(row)
+                except (OSError, ValueError, TypeError) as exc:
+                    errors.append({"record_path": str(path), "live_state": "unreadable", "error": str(exc)})
+    rows.sort(key=lambda row: (str(row["started_at_utc"] or ""), row["run_id"]), reverse=True)
+    return {"schema_version": "runtime_local_runs_v1", "root": str(root), "observed_at_utc": utc_now_instant(),
+            "scanned": scanned, "matched": len(rows), "has_more": len(rows) > limit,
+            "runs": rows[:limit], "unreadable": errors}
+
+
+__all__ = ["TEST_RUN_INSPECTION_SCHEMA_VERSION", "TEST_RUN_INSPECTION_VIEWS", "inspect_test_run_record", "list_local_runs"]
 
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})

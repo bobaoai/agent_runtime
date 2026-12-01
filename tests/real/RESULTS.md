@@ -4,6 +4,51 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 2 local inspection after 00aee31
+
+Delivered: local run listing, non-mutating lease observation for new continuously
+leased records, and native tool views for local records and archive reads. Old
+nonterminal records without the new lease_scope are reported unknown without probing.
+No statuses are repaired and no model is restarted by inspection.
+
+Validation:
+- Regular suite: **185 passed, 3 PostgreSQL skips** in 34.00 seconds
+  (`.scratch/runtime-batch2-final.xml`).
+- Isolated PostgreSQL suite: **3 passed**, including tools view through an independent
+  archive read (`.scratch/runtime-batch2-postgres.xml`). The test server was stopped.
+- Final focused inspection and rebuilt-wheel checks: **14 passed**, including public
+  list/trace imports from the installed wheel (`.scratch/runtime-batch2-focused-final.xml`).
+- An offline audit of **23 historical native records** produced zero parse warnings
+  after the Codex diagnostic fix; original files were unchanged. Native event-shape
+  fixtures with synthetic arguments/bodies are included in tests/runtime/fixtures.
+
+The eight-case native run was **6 passed, 2 failed**, not a clean eight-case pass.
+All three R-18 model/file tasks completed with exact file proof while list queries ran
+concurrently. Codex R-18 then failed its view assertion because the first parser treated
+an item-level startup diagnostic as an unknown event. The parser now preserves these
+under diagnostics without counting a tool or denial; its follow-up real R-18 passed.
+
+Codex R-08 also failed once: the MCP server process started, but no grandchild was
+created and the model returned that the tool was unavailable. One unchanged diagnostic
+rerun did call the slow tool, reached the timeout, and confirmed CLI/server/grandchild
+termination. This intermittent tool-availability outcome remains recorded; no retry or
+permission widening was added. Claude R-08, both active-cancellation cases and real PG
+archive/readback/cleanup passed in the original run. The two Codex follow-up cases both
+passed in 39.76 seconds. Native versions/models match the Batch 1 follow-up selection.
+
+Concurrent deterministic tests also exposed Windows read handles blocking record
+replacement; local-list reads now share delete/rename access and read a bounded snapshot.
+Four concurrent readers complete alongside a run; initial publication, sealing and final
+publication are all checked under one lease. Killing a synthetic holder releases its
+kernel lock, while the query retains the recorded unknown outcome. Queries leave record
+bytes and lease content/mtime unchanged. This does not claim that a held lease proves
+the model is actively working.
+
+Evidence: `.scratch/real_evidence/batch2/` holds the original eight-case run, records,
+PG logs and `historical_trace_audit.json`; `.scratch/real_evidence/batch2_codex_followup/`
+holds the two follow-up records, XML and summary. These are focused checks, not a rerun
+of the now 44-case full real suite. No shared package install or production DB was changed.
+
 ## Batch 1 report follow-up
 
 The review correction distinguishes incomplete preparation, smoke failure and cancellation,

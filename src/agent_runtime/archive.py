@@ -51,7 +51,7 @@ RUN_ARCHIVE_RECEIPT_SCHEMA_VERSION = "runtime_run_archive_receipt_v1"
 RUN_ARCHIVE_READING_SCHEMA_VERSION = "runtime_run_archive_reading_v1"
 RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION = "runtime_run_archive_cleanup_v1"
 RUN_ARCHIVE_DEFAULT_SCHEMA = "runtime_archive"
-RUN_ARCHIVE_VIEWS = ("summary", "output", "log")
+RUN_ARCHIVE_VIEWS = ("summary", "output", "log", "tools")
 
 _SCHEMA = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _ARCHIVE_ID = re.compile(r"^run_archive_[0-9a-f]{32}$")
@@ -810,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     read.add_argument("--root", type=Path, required=True)
     read.add_argument("--receipt", type=Path, required=True)
     read.add_argument("--view", choices=RUN_ARCHIVE_VIEWS, default="summary",
-                      help="summary, output (adds output and failure_detail) or log (adds the execution_log).")
+                      help="summary, output (result/failure), log (raw execution_log), or tools (derived native calls).")
     read.add_argument("--extract-to", type=Path, help="New folder to restore every archived file into.")
     cleanup = commands.add_parser("cleanup", help="Clean this run's own Attempt folders after a fresh readback.")
     cleanup.add_argument("--root", type=Path, required=True)

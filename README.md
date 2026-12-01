@@ -163,6 +163,43 @@ structured output is recorded as a failure with the native `denied_actions` deta
 The Python entry is `run_task(root, task, input_payload, ...)`. It returns the same record
 shape as the CLI. `cancel_requested` and `progress_observer` are optional local callbacks.
 
+## Find local runs and inspect tool activity
+
+```powershell
+agent-runtime-inspect --list --root C:\work\my_project --task summarize_note --limit 20
+agent-runtime-inspect --record C:\work\run.json --view tools
+agent-runtime-archive read --root C:\work\my_project --receipt C:\work\receipt.json --view tools
+```
+
+The local list reads existing `.runtime/runs/*/record.json` files without setup or a
+new index. Optional filters are `--task`, `--status` and `--transport`. It returns
+newest matching rows, `has_more`, and a separate `unreadable` list. Python
+`list_local_runs(root, ...)` defaults to a 10,000-entry / 256 MiB total read budget;
+exceeding either fails explicitly. The list covers the new local run directory;
+legacy records at other locations remain accessible through `--record`.
+
+`live_state=terminal` means the saved status is terminal; it is not an independent
+process-stop check. Nonterminal new records carry `lease_scope=record_lifetime`,
+meaning the owner acquired the lease before the record became visible and retains it
+through sealing and final publication. Their list state is `lease_held`,
+`lease_available_unknown_outcome` or `unknown`. Occupancy does not identify a process
+or prove the model is working. Old records without that scope are not lock-probed.
+Queries never repair statuses or retry tasks. Lock probes neither create nor write
+lock files. On Windows, list readers allow the file's atomic replacement while reading
+the old snapshot, using [CreateFileW sharing](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
+
+The tools view, also available as `extract_tool_trace(record)`, derives one row per
+observed native call ID in its Attempt/session. It shows tool/category, abbreviated
+command or file target, native result facts and source line positions. Full bodies
+remain in the raw log. Missing results, exit codes and durations stay unknown; generic
+tool failures are not counted as permission denials. Native denial entries and provider
+diagnostics are separate. An empty list means no calls were observed in the available
+events, not proof that no hidden tools executed. `interpretation_incomplete`,
+`parse_warnings`, `truncated` and per-Attempt capture facts expose missing or unsupported
+evidence. Default trace budgets are 64 MiB decoded stdout and 100,000 input lines.
+This view writes nothing and leaves raw bytes unchanged; live `--progress` still
+prints only process facts, never these command/argument summaries.
+
 ## Results, failures and repeat requests
 
 Each invocation records its start under `.runtime/runs/<run_id>/record.json` before the
