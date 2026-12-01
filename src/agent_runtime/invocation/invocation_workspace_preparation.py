@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import errno
 import json
 import os
@@ -439,6 +439,7 @@ def maintain_attempt_workspaces(
     retention_seconds: int | None,
     observed_at_utc: str,
     intent: str,
+    discard_unarchived: bool = False,
 ) -> tuple[AttemptWorkspaceMaintenanceResult, ...]:
     """Query or clean expired, owned, sealed Attempt folders under host policy.
 
@@ -452,6 +453,8 @@ def maintain_attempt_workspaces(
     using the seal's ``effective_at_utc`` and the host's ``observed_at_utc``, both
     RFC 3339 UTC instants from the host clock; an observed instant before the
     seal is still retained as inconsistent time evidence.
+    ``discard_unarchived=True`` is the explicit local expiry policy: it requires
+    a positive retention period and waives only the archive-complete prerequisite.
     With intent ``cleanup`` and no retained reason, the folder is removed through
     the host disposal bound to the captured identity, lifting read-only state
     only inside the owned tree; a replaced folder is never deleted. A disposal
@@ -465,6 +468,8 @@ def maintain_attempt_workspaces(
         raise ValueError("intent must be query or cleanup")
     if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds < 0):
         raise ValueError("retention_seconds must be a non-negative integer or None")
+    if type(discard_unarchived) is not bool or (discard_unarchived and (retention_seconds is None or retention_seconds < 1)):
+        raise ValueError("unarchived discard requires an explicit positive retention period")
     observed = _parse_utc_instant("observed_at_utc", observed_at_utc)
     if not isinstance(facts, Mapping):
         raise ValueError("facts must map Attempt ids to AttemptWorkspaceRetentionFacts")
@@ -480,14 +485,15 @@ def maintain_attempt_workspaces(
         workspace = root / attempt_id
         try:
             with _hold_lease(workspace):
-                results.append(_maintain_one(workspace, attempt_id, fact, retention_seconds, observed, intent))
+                results.append(_maintain_one(workspace, attempt_id, fact, retention_seconds, observed, intent, discard_unarchived))
         except AttemptWorkspaceConflictError:
             results.append(AttemptWorkspaceMaintenanceResult(attempt_id, "retained", ("lease_active",)))
     return tuple(results)
 
 
 def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetentionFacts,
-                  retention_seconds: int | None, observed: datetime, intent: str) -> AttemptWorkspaceMaintenanceResult:
+                  retention_seconds: int | None, observed: datetime, intent: str,
+                  discard_unarchived: bool = False) -> AttemptWorkspaceMaintenanceResult:
     if not _ordinary_directory(workspace):
         return AttemptWorkspaceMaintenanceResult(attempt_id, "retained", ("ownership_unconfirmed",))
     try:
@@ -511,7 +517,7 @@ def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetent
         reasons.append("execution_not_ended")
     if not fact.process_stop_confirmed:
         reasons.append("process_stop_unconfirmed")
-    if not fact.archive_complete:
+    if not fact.archive_complete and not discard_unarchived:
         reasons.append("archive_incomplete")
     if fact.retention_hold:
         reasons.append("retention_hold")
@@ -519,7 +525,7 @@ def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetent
         reasons.append("retention_policy_absent")
     elif observed < sealed_at:
         reasons.append("time_evidence_inconsistent")
-    elif observed < sealed_at + timedelta(seconds=retention_seconds):
+    elif (observed - sealed_at).total_seconds() < retention_seconds:
         reasons.append("retention_not_expired")
     if reasons:
         return AttemptWorkspaceMaintenanceResult(attempt_id, "retained", tuple(reasons))

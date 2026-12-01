@@ -31,12 +31,17 @@ Codex 和 Antigravity 要求明确模型及 effort。不要从任务名称猜测
 `native_project` 负责加载项目上下文，不是默认退出 sandbox 的开关；仅明确传 configured 才选择 Codex sandbox。
 业务解释器由项目指令指定；Runtime 不安装业务依赖，不接管业务数据库。
 
+先用 `agent-runtime-inspect --providers` 看 Runtime 支持范围。三家许可语法不互相转换。
+AGY 支持 code_change + native_project；命令须显式给原生规则，如
+`--command-permit 'regex:^python make_proof\.py$'`。没有 permit 仍拒绝命令。
+AGY mcp_data 尚未支持，不能为了接入而修改全局或业务项目的 MCP 配置。
+
 普通 setup 不调用模型。用户要求验证已登录 CLI 时，用
 `agent-runtime-setup --root ROOT --provider PROVIDER --smoke --model MODEL --effort EFFORT`，
 一次选一家 Provider，使用已选定的模型；这会消耗一次真实模型调用并保留运行记录。
 检查报告中的 `smoke.status` 和 `smoke.record_path`；烟测不证明 MCP 或业务验收通过。
 
-已有 MCP 连接通过 `agent-runtime-setup --root ROOT --provider PROVIDER --mcp NAME` 导入，
+Claude/Codex 已有 MCP 连接通过 `agent-runtime-setup --root ROOT --provider PROVIDER --mcp NAME` 导入，
 任务注册时以 `--mcp-connection NAME` 选择。只传选定连接，不检查 MCP 内部授权或登录文件。
 
 保存返回的 record_path 或 --record-out。用 inspect 的 summary/output/log 查看真实执行结果。

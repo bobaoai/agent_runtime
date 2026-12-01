@@ -225,6 +225,12 @@ def load_task(root: Path, task_id: str, version: str | None = None) -> TaskDefin
 
 def load_selection(root, selection):
     document = read_json(selection) if not isinstance(selection, dict) else selection
+    if document.get("schema_version") == "runtime_postgres_task_selection_v1":
+        from .task_store import open_task_store
+        task = open_task_store(root, document["store"]).load(document["task_id"], document["version"])
+        if task.sha256 != document["definition_sha256"]:
+            raise ValueError("selected task definition differs from stored content")
+        return task
     if os.path.normcase(document["root"]) != os.path.normcase(str(Path(root).resolve())):
         raise ValueError("definition selection belongs to another root")
     if document["schema_version"] == "runtime_task_selection_v1":

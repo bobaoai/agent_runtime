@@ -27,3 +27,8 @@ MCP 任务用 mcp_data，并重复 `--mcp-connection NAME` 声明所需连接。
 
 选择文件由代码生成，不手写或修补 hash/ref。现有 dev24 选择文件继续可读。
 多节点 Workflow 和自动重试已退役；不要删除原数据或假装完成了迁移。
+
+需要共享 v0.3 定义时，register/load/select 加 `--store NAME`，使用现有 release_stores 绑定。
+先由 owner 执行 task_definition_ddl；普通注册只 INSERT，不执行 DDL 或写本地镜像。
+生成的 PG selection 可供具有同名绑定的其他项目使用，读取仍核验版本内容摘要。
+执行可用该 selection，或 `--task TASK --definition-store NAME --version VERSION`。

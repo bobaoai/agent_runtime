@@ -22,7 +22,7 @@ from .invocation.invocation_workspace_preparation import (
     prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant, validate_project_directory,
     AttemptWorkspaceConflictError,
 )
-from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call
+from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call, validate_provider_request
 
 
 def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None):
@@ -119,6 +119,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
     root = Path(root).resolve()
     options = execution_options(root, task.task_id, transport=transport, model=model, effort=effort, timeout=timeout)
     transport = options["transport_kind"]
+    validate_provider_request(task, transport=transport, native_project=native_project,
+        codex_execution_mode=codex_execution_mode, command_permits=command_permits, dependencies=read_only_dependencies)
     budget_start = time.monotonic()
     deadline = budget_start + options["run_timeout_seconds"]
     if task.preset in {"code_change", "mcp_data"} and project_directory is None:
@@ -305,7 +307,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     if HOST_PLATFORM.material_tree_state(material_dir) != before_materials:
                         raise ValueError("read-only material bytes or attributes changed")
                     output, usage, observed = parse_response(transport, outcome.stdout_bytes,
-                        model=options["model_id"], output_mode=task.output_mode, provider_log=log)
+                        model=options["model_id"], output_mode=task.output_mode, provider_log=log, native_project=native_project)
                     if transport == "codex_cli":
                         from .invocation.invocation_schema_projection import normalize_codex_native_output
                         output = normalize_codex_native_output(payload=output, canonical_schema=task.output_schema)

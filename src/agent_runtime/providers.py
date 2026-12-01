@@ -15,6 +15,46 @@ ENVIRONMENT_KEYS = frozenset({"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL
     "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLAUDE_CODE_GIT_BASH_PATH"})
 
 
+def provider_capabilities():
+    """Runtime-supported combinations, also consumed by preflight; no native permission translation."""
+    return {
+        "claude_cli": {"presets": ["structured_output", "file_review", "code_change", "mcp_data"],
+            "native_project_presets": ["code_change", "mcp_data"], "output_modes": ["native_structured_output", "prompt_only_json"],
+            "command_permit_syntax": "Claude Bash rule, e.g. python *", "sandbox_default": False},
+        "codex_cli": {"presets": ["structured_output", "file_review", "code_change", "mcp_data"],
+            "native_project_presets": ["code_change", "mcp_data"], "output_modes": ["native_structured_output"],
+            "command_permit_syntax": None, "sandbox_default": False},
+        "antigravity_cli": {"presets": ["structured_output", "file_review", "code_change"],
+            "native_project_presets": ["code_change"], "output_modes": ["native_structured_output"],
+            "command_permit_syntax": "Antigravity native rule, e.g. regex:^python script\\.py$", "sandbox_default": False,
+            "limitations": ["code_change requires native_project", "MCP selection is not supported"]}}
+
+
+def validate_provider_request(task, *, transport, native_project=False, codex_execution_mode="host",
+                              command_permits=(), dependencies=()):
+    capabilities = provider_capabilities().get(transport)
+    if capabilities is None:
+        raise ValueError("unsupported transport")
+    if task.preset not in capabilities["presets"]:
+        raise ValueError(f"{transport} does not support preset {task.preset}; see agent-runtime-inspect --providers")
+    if task.output_mode not in capabilities["output_modes"]:
+        raise ValueError(f"{transport} requires native_structured_output")
+    if native_project and (task.preset not in capabilities["native_project_presets"] or dependencies
+                           or (command_permits and transport != "antigravity_cli")):
+        raise ValueError("native project requires a supported project preset without extra dependencies; only Antigravity accepts native project command permits")
+    if transport == "antigravity_cli" and task.preset == "code_change" and not native_project:
+        raise ValueError("Antigravity code_change requires native_project")
+    if command_permits and (task.preset == "structured_output" or capabilities["command_permit_syntax"] is None):
+        raise ValueError("this provider/preset does not support per-call command permits")
+    for permit in command_permits:
+        if not isinstance(permit, str) or not permit.strip() or re.search(r"[\r\n\x00]", permit) or (transport == "claude_cli" and ")" in permit):
+            raise ValueError(f"invalid {transport} command permit")
+    if codex_execution_mode not in {"configured", "host"}:
+        raise ValueError("invalid Codex execution mode")
+    if transport == "codex_cli" and native_project and codex_execution_mode != "host":
+        raise ValueError("Codex native project requires host execution mode")
+
+
 @dataclass
 class PreparedCall:
     argv: list[str]
@@ -41,14 +81,8 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
                  connections=None, dependencies=(), disabled_mcp=()):
     connections = connections or {}
     tools = task.preset != "structured_output"
-    if native_project and (task.preset not in {"code_change", "mcp_data"} or command_permits or dependencies):
-        raise ValueError("native project requires a project preset without command permits or extra dependencies")
-    if transport == "antigravity_cli" and (task.preset not in {"structured_output", "file_review"} or native_project):
-        raise ValueError("Antigravity supports structured_output and file_review only")
-    if transport != "claude_cli" and task.output_mode != "native_structured_output":
-        raise ValueError("this CLI requires native_structured_output")
-    if transport == "codex_cli" and command_permits:
-        raise ValueError("Codex uses host execpolicy; per-call command permits are not supported")
+    validate_provider_request(task, transport=transport, native_project=native_project,
+        codex_execution_mode=codex_execution_mode, command_permits=command_permits, dependencies=dependencies)
     write_roots = [str(cwd)] if tools else []
     reads = [str(materials), *map(str, dependencies)] if tools else []
     config = {"transport": transport, "model": model, "effort": effort, "preset": task.preset,
@@ -69,8 +103,6 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
         if tools:
             allowed.append("Edit(./**)")
         for permit in command_permits:
-            if not isinstance(permit, str) or re.search(r"[)\r\n\x00]", permit):
-                raise ValueError("invalid Claude command permit")
             allowed.append(f"Bash({permit})")
         allowed += ["mcp__" + name for name in connections]
         settings = {"autoMemoryEnabled": False, "disableAllHooks": True, "sandbox": {"enabled": False}}
@@ -96,10 +128,6 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
     schema_path = control / "schema.json"
     schema_path.write_bytes(json_bytes(codex_native_output_schema(schema) if transport == "codex_cli" else schema))
     if transport == "codex_cli":
-        if codex_execution_mode not in {"configured", "host"}:
-            raise ValueError("invalid Codex execution mode")
-        if native_project and codex_execution_mode != "host":
-            raise ValueError("Codex native project requires host execution mode")
         options = ['approval_policy="never"', 'web_search="disabled"', "agents.enabled=false",
                    "features.shell_tool=" + str(tools).lower(), "allow_login_shell=false",
                    'features.code_mode.excluded_tool_namespaces=' + ('["collaboration","clock"]' if tools else '["functions","collaboration","clock"]')]
@@ -139,21 +167,20 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
     if commands_enabled:
         agent_tools += ["run_command", "command_status"]
     folder = cwd / ".agents" / "agents"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "agent-runtime-task.md").write_text("\n".join([
+    if not native_project:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "agent-runtime-task.md").write_text("\n".join([
         "---", "name: agent-runtime-task", "description: Execute the selected Runtime task.", "mainAgent: true", "subagent: false",
         "tools:", *("  - " + tool for tool in agent_tools), "mcpServers: []", "skills: []", "plugins: []",
         'commandExecutionPolicy: "auto"' if commands_enabled else 'commandExecutionPolicy: "off"', "---",
         "Complete the supplied task and return its result through native structured output.",
-        "No command execution is permitted. Use native file read/write tools directly; do not run shell commands."
-        if tools and not commands_enabled else "", ""]), encoding="utf-8")
+            "No command execution is permitted. Use native file read/write tools directly; do not run shell commands."
+            if tools and not commands_enabled else "", ""]), encoding="utf-8")
     deny = ["mcp(*)", "read_url(*)", "execute_url(*)"]
     # Native tool frontmatter alone does not suppress command exposure in agy.
     if not commands_enabled:
         deny.append("command(*)")
     if tools:
-        if any(re.search(r"[\r\n\x00]", permit) for permit in command_permits):
-            raise ValueError("invalid Antigravity command permit")
         permissions = {"allow": [*(f"read_file({Path(p).as_posix()})" for p in [str(cwd), *reads]),
                                   *(f"command({permit})" for permit in command_permits)],
                        "deny": [f"write_file({materials.as_posix()})", f"write_file({folder.parent.as_posix()})", *deny]}
@@ -163,10 +190,10 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
                 "agentMode": "accept-edits" if tools else "", "permissions": permissions}
     settings_path = control / "settings.json"
     settings_path.write_bytes(json_bytes(settings))
-    config["settings"] = settings
+    config.update(settings=settings, command_permits=list(command_permits))
     return PreparedCall([str(program), "--input-format", "stream-json", "--output-format", "stream-json",
-        "--json-schema", str(schema_path), "--agent", "agent-runtime-task", "--model", model,
-        "--effort", effort, "--settings", str(settings_path), "--disable-slash-commands"],
+        "--json-schema", str(schema_path), *([] if native_project else ["--agent", "agent-runtime-task"]), "--model", model,
+        "--effort", effort, "--settings", str(settings_path), *([] if native_project else ["--disable-slash-commands"])],
         json_bytes({"event": "user", "message": {"content": prompt}}).decode() + "\n", config)
 
 
@@ -190,6 +217,10 @@ def normalize_usage(transport, raw):
     elif transport == "antigravity_cli":
         read, created = count("cache_read_tokens"), None
         ordinary = total - read if total is not None and read is not None else None
+        # Observed in AGY 1.5.21: cache_read_tokens can exceed input_tokens.
+        # Preserve raw usage in the log; these input counters cannot be normalized.
+        if ordinary is not None and ordinary < 0:
+            total, read, ordinary = None, None, None
     else:
         raise ValueError("unsupported usage transport")
     if ordinary is not None and ordinary < 0:
@@ -198,7 +229,7 @@ def normalize_usage(transport, raw):
                 cache_creation_tokens=created, output_tokens=output)
 
 
-def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=None):
+def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=None, native_project=False):
     events = []
     for line in raw.splitlines():
         try:
@@ -238,10 +269,12 @@ def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=No
     else:
         initial = [e.get("init") for e in events if e.get("event") == "init"]
         final = [e.get("result") for e in events if e.get("event") == "result"]
-        if len(initial) != 1 or len(final) != 1 or not isinstance(final[0], dict):
+        if len(initial) != 1 or len(final) != 1 or not isinstance(final[0], dict) or not isinstance(initial[0], dict):
             raise ValueError("Antigravity init or terminal result is missing or duplicated")
-        if initial[0].get("agent") != "agent-runtime-task" or initial[0].get("model") != model:
+        if (not native_project and initial[0].get("agent") != "agent-runtime-task") or initial[0].get("model") != model:
             raise ValueError("Antigravity agent or model differs from the requested configuration")
+        if provider_log is not None:
+            provider_log["observed_agent"] = initial[0].get("agent")
         value = final[0].get("structured_output")
         if not isinstance(value, dict) and final[0].get("denied_actions"):
             raise ValueError("Antigravity returned no structured output after denied_actions: "
@@ -256,7 +289,11 @@ def parse_response(transport, raw: bytes, *, model, output_mode, provider_log=No
     json_bytes(value)
     if provider_log is not None:
         provider_log.update(raw_usage=usage, model_observation_source=model_source)
-    return value, normalize_usage(transport, usage), observed_model
+    normalized = normalize_usage(transport, usage)
+    if (provider_log is not None and transport == "antigravity_cli" and usage.get("input_tokens") is not None
+            and normalized["input_tokens"] is None):
+        provider_log["usage_diagnostics"] = ["cache_read_tokens_exceed_input_tokens; normalized input counters unavailable"]
+    return value, normalized, observed_model
 
 def installed_agy_program(environment) -> str | None:
     """The official Windows installer's fixed location of agy.exe, or None.

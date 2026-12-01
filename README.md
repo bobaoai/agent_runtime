@@ -101,7 +101,7 @@ bundle can be imported with `register --bundle FILE`.
 | --- | --- | --- |
 | `structured_output` | JSON input, no task tools | Claude, Codex, Antigravity |
 | `file_review` | Selected materials and an owned scratch directory | Claude, Codex, Antigravity |
-| `code_change` | Caller-owned project directory | Claude, Codex |
+| `code_change` | Caller-owned project directory | Claude, Codex, Antigravity (requires `--native-project`) |
 | `mcp_data` | Caller-owned project plus explicitly named MCP connections | Claude, Codex |
 
 All presets validate a structured result. `mcp_connections` belongs in the task definition
@@ -146,7 +146,7 @@ project instructions and Skills. Native tool rules differ by provider:
 | --- | --- |
 | Codex | `structured_output` disables shell tools. Other presets default to host shell permissions without interactive approval; per-call `--command-permit` is unsupported. Host execpolicy still applies. |
 | Claude | Ordinary calls use native file scope rules. Bash is exposed only with `--command-permit` or `--native-project`; without either, use file tools directly. |
-| Antigravity | `file_review` uses native file tools. Commands are off and explicitly denied unless `--command-permit` is supplied. Headless calls cannot request interactive permission. |
+| Antigravity | `file_review` and native-project `code_change` use native file tools. Commands are off and explicitly denied unless `--command-permit` is supplied. Headless calls cannot request interactive permission. |
 
 `--command-permit` is repeatable and uses the selected CLI's native rule syntax.
 Claude accepts patterns such as `--command-permit 'python *'`. For Antigravity use
@@ -355,6 +355,11 @@ record JSON and existing database archives are read without executing legacy cod
 Legacy PostgreSQL task definitions can be selected read-only using a saved definition
 selection, or `--workflow-ref`, `--workflow-sha256`, `--release-database-url-env` and
 `--release-schema`. The legacy reader takes one consistent snapshot and performs no migration.
+
+Batch 5 adds explicit local expiry discard, single-table PostgreSQL task definitions,
+AGY native-project code_change, and `agent-runtime-inspect --providers`. Usage, retention
+semantics, database setup and the remaining AGY MCP limitation are in
+[Batch 5 operations](docs/runtime_batch5.md).
 
 ## Build and verify
 

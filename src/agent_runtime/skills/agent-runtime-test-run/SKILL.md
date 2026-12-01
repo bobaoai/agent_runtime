@@ -56,3 +56,9 @@ Windows 调用自己的后台进程随调用结束，持久服务应由项目的
 
 归档和任务结果分别报告。清理仅限核验归属、停止和归档读回的 Runtime 现场；
 不删除业务项目、业务数据库或别人的运行文件。用户已明确授权的操作不重复索取确认。
+
+调用方明确接受本地现场到期丢弃时，可使用 `agent-runtime-inspect --discard-local --root ROOT
+--retention-seconds SECONDS` 预览，执行加 `--apply`，可选 `--task TASK` / `--hold`。
+此政策不查 PG、不证明已归档；只删除已停止、封存且过期的自有 Attempt，保留运行记录和项目。
+需要先验证归档时继续用 archive cleanup。Runtime 不创建后台定时任务。
+AGY 日志若有 usage_diagnostics，相关 null 输入计数表示无法可靠换算，不视为零 token。

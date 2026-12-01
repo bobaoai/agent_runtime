@@ -135,10 +135,12 @@ def registry_main(argv=None):
         command.add_argument("--mcp-connection", action="append", default=[])
         command.add_argument("--max-attempts", type=int, default=1)
         command.add_argument("--selection-out", type=Path)
+        command.add_argument("--store", help="Named PostgreSQL release_stores binding; default is local registration.")
     register = commands.add_parser("register")
     register.add_argument("--root", required=True, type=Path)
     register.add_argument("--bundle", required=True, type=Path)
     register.add_argument("--selection-out", type=Path)
+    register.add_argument("--store")
     for name in ("load", "select"):
         command = commands.add_parser(name)
         command.add_argument("--root", required=True, type=Path)
@@ -149,7 +151,17 @@ def registry_main(argv=None):
         command.add_argument("--raw", action="store_true", help="read stored definition data, including retired Workflow shapes")
         command.add_argument("--version")
         command.add_argument("--selection-out", type=Path)
+        command.add_argument("--store")
     args = parser.parse_args(argv)
+    if args.store and (getattr(args, "selection", None) or getattr(args, "raw", False) or getattr(args, "kind", "task") != "task"):
+        parser.error("--store uses a v0.3 task id/version; it cannot accompany --selection, --raw or legacy --kind")
+
+    def save(task):
+        if not args.store:
+            return register_task(args.root, task)
+        from .task_store import open_task_store, postgres_task_selection
+        open_task_store(args.root, args.store).register(task)
+        return {"task": task.as_dict(), "selection": postgres_task_selection(args.store, task)}
 
     def operation():
         if args.command.startswith("register-"):
@@ -162,7 +174,7 @@ def registry_main(argv=None):
                 source = (args.source_root or args.root) / ".claude/skills" / args.skill_id / "runtime_modules" / args.module_id
             task = task_from_source(source, version=args.version, preset=args.preset,
                                     task_id=args.workflow_id, mcp_connections=args.mcp_connection)
-            result = register_task(args.root, task)
+            result = save(task)
         elif args.command == "register":
             document = read_json(ordinary_path(args.bundle))
             if "modules" in document:
@@ -178,15 +190,24 @@ def registry_main(argv=None):
                 task = read_legacy_task(document)
             else:
                 task = TaskDefinition.from_dict(document.get("definition", document))
-            result = register_task(args.root, task)
+            result = save(task)
         else:
             if args.raw:
                 if args.selection:
                     raise ValueError("--raw uses --id/--workflow and optional --kind/--version")
                 from .definitions import load_raw_definition
                 return {"raw_definition": load_raw_definition(args.root, args.workflow or args.id, args.version, kind=args.kind)}
-            task = load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.workflow or args.id, args.version)
-            result = {"task": task.as_dict(), "selection": task_selection(args.root, task)}
+            if args.store:
+                from .task_store import open_task_store, postgres_task_selection
+                task = open_task_store(args.root, args.store).load(args.workflow or args.id, args.version)
+                selection = postgres_task_selection(args.store, task)
+            elif args.selection:
+                selection = read_json(args.selection)
+                task = load_selection(args.root, selection)
+            else:
+                task = load_task(args.root, args.workflow or args.id, args.version)
+                selection = task_selection(args.root, task)
+            result = {"task": task.as_dict(), "selection": selection}
         _new_output(args.selection_out, result["selection"])
         return result
     return _perform(operation)
@@ -202,6 +223,7 @@ def run_main(argv=None):
     parser.add_argument("--workflow-sha256")
     parser.add_argument("--release-database-url-env")
     parser.add_argument("--release-schema")
+    parser.add_argument("--definition-store", help="Load --task from this named PostgreSQL release_stores binding.")
     parser.add_argument("--version")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
@@ -232,6 +254,8 @@ def run_main(argv=None):
     parser.add_argument("--max-deliverable-bytes", type=int)
     parser.add_argument("--max-deliverable-total-bytes", type=int)
     args = parser.parse_args(argv)
+    if args.definition_store and not args.task_id:
+        parser.error("--definition-store requires --task; selections already carry their store")
     context = {}
     for item in args.context_tag:
         key, separator, value = item.partition("=")
@@ -266,6 +290,9 @@ def run_main(argv=None):
             from .legacy import load_postgres_task
             task = load_postgres_task(args.root, {"workflow_release_ref": args.workflow_ref,
                 "workflow_release_sha256": args.workflow_sha256}, database_url_env=args.release_database_url_env, schema=args.release_schema)
+        elif args.definition_store:
+            from .task_store import open_task_store
+            task = open_task_store(args.root, args.definition_store).load(args.task_id, args.version)
         else:
             task = load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.task_id, args.version)
         result = run_task(args.root, task, read_json(args.input), transport=args.transport, model=args.model, effort=args.effort,
@@ -286,14 +313,33 @@ def inspect_main(argv=None):
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--test-run-record", "--record", type=Path, dest="record")
     target.add_argument("--list", action="store_true", dest="list_runs")
+    target.add_argument("--providers", action="store_true", help="Show Runtime-supported presets, command rule syntax and sandbox defaults.")
+    target.add_argument("--discard-local", action="store_true", help="Preview expiry-based discard of owned Attempt files, without archive verification.")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--task")
     parser.add_argument("--status", choices=("running", "completed", "failed", "cancelled"))
     parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--view", choices=("summary", "output", "log", "files", "tools"))
+    parser.add_argument("--retention-seconds", type=int)
+    parser.add_argument("--apply", action="store_true", help="Execute --discard-local; otherwise it only previews.")
+    parser.add_argument("--hold", action="store_true", help="Retain local Attempts still needed by another owner.")
     args = parser.parse_args(argv)
-    from .run_records import inspect_test_run_record, list_local_runs
+    from .run_records import inspect_test_run_record, list_local_runs, discard_local_attempts
+    if args.providers:
+        if any(value is not None for value in (args.root, args.task, args.status, args.transport, args.limit, args.view, args.retention_seconds)) or args.apply or args.hold:
+            parser.error("--providers does not accept record or retention options")
+        from .providers import provider_capabilities
+        return _perform(lambda: {"providers": provider_capabilities()})
+    if args.discard_local:
+        if args.root is None or args.retention_seconds is None or args.retention_seconds < 1:
+            parser.error("--discard-local requires --root and positive --retention-seconds")
+        if any(value is not None for value in (args.view, args.status, args.transport, args.limit)):
+            parser.error("--discard-local accepts --task, not list/view filters")
+        return _perform(lambda: discard_local_attempts(args.root, retention_seconds=args.retention_seconds,
+            query=not args.apply, retention_hold=args.hold, task_id=args.task))
+    if args.retention_seconds is not None or args.apply or args.hold:
+        parser.error("retention, --apply and --hold require --discard-local")
     if args.list_runs:
         if args.root is None or args.view is not None or (args.limit is not None and args.limit < 1):
             parser.error("--list requires --root, a positive --limit, and no --view")

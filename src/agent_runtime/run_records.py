@@ -303,7 +303,76 @@ def list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50
             "runs": [row for _, row in rows[:limit]], "unreadable": errors, "without_record": without_record}
 
 
-__all__ = ["TEST_RUN_INSPECTION_SCHEMA_VERSION", "TEST_RUN_INSPECTION_VIEWS", "inspect_test_run_record", "list_local_runs"]
+def discard_local_attempts(root, *, retention_seconds, query=True, retention_hold=False, task_id=None,
+                           max_records=10000, max_bytes=256 * 1024 * 1024):
+    """Explicit expiry policy for owned Attempt files, without claiming a verified archive.
+
+    Preview is read-only. Apply reacquires the real lease and rechecks ownership,
+    stop, seal and expiry. Canonical records, definitions and project files remain.
+    The caller may schedule this command; Runtime starts no background worker.
+    """
+    from dataclasses import asdict
+    from .archive import _overlaps, _same
+    from .foundation.foundation_environment_setup import load_runtime_config
+    from .invocation.invocation_workspace_preparation import (
+        AttemptWorkspaceRetentionFacts, AttemptWorkspaceMaintenanceResult, _observe_attempt_lease,
+        _maintain_one, _parse_utc_instant, maintain_attempt_workspaces, utc_now_instant)
+    if type(retention_seconds) is not int or retention_seconds < 1 or type(query) is not bool or type(retention_hold) is not bool:
+        raise ValueError("discard needs positive retention_seconds and boolean query/hold")
+    root = Path(root).resolve()
+    listing = list_local_runs(root, task_id=task_id, limit=max_records, max_records=max_records, max_bytes=max_bytes)
+    observed_text = utc_now_instant()
+    observed = _parse_utc_instant("observed_at_utc", observed_text)
+    workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"]).resolve()
+    outcomes, seen, refreshed_bytes = [], set(), 0
+    for summary in listing["runs"]:
+        try:
+            body = _read_list_record(Path(summary["record_path"]), max(1, max_bytes - refreshed_bytes + 1))
+            refreshed_bytes += len(body)
+            if refreshed_bytes > max_bytes:
+                raise ValueError("local discard refresh exceeded max_bytes")
+            record = parse_json(body)
+            if _same(record.get("record_path")) != _same(summary["record_path"]):
+                raise ValueError("canonical record path differs")
+            for row in record.get("attempt_workspaces") or []:
+                attempt_id = safe_name(row["attempt_id"], "attempt_id")
+                target = workspace_root / attempt_id
+                if attempt_id in seen or _same(row.get("workspace_path")) != _same(target):
+                    raise ValueError("duplicate or relocated Attempt")
+                seen.add(attempt_id)
+                if _overlaps(target, row.get("project_directory")):
+                    raise ValueError("Attempt overlaps the business project")
+                if not os.path.lexists(target):
+                    result = AttemptWorkspaceMaintenanceResult(attempt_id, "absent")
+                else:
+                    ordinary_path(target, root=workspace_root)
+                    marker = read_json(ordinary_path(target / ".agent_runtime_attempt.json", root=target))
+                    if any(marker.get(key) != value for key, value in
+                           (("attempt_id", attempt_id), ("run_id", record["run_id"]), ("task_id", record["task_id"]))):
+                        raise ValueError("Attempt marker does not match this run")
+                    facts = AttemptWorkspaceRetentionFacts(record.get("status") in _TERMINAL_STATUSES,
+                        (record.get("process") or {}).get("stop_confirmed") is True, False, retention_hold)
+                    state, _ = _observe_attempt_lease(target)
+                    if state != "available":
+                        result = AttemptWorkspaceMaintenanceResult(attempt_id, "retained",
+                            ("lease_active" if state == "held" else "lease_unconfirmed",))
+                    elif query:
+                        result = _maintain_one(target, attempt_id, facts, retention_seconds, observed, "query", discard_unarchived=True)
+                    else:
+                        result = maintain_attempt_workspaces(workspace_root=workspace_root, facts={attempt_id: facts},
+                            retention_seconds=retention_seconds, observed_at_utc=observed_text, intent="cleanup",
+                            discard_unarchived=True)[0]
+                outcomes.append({"run_id": record["run_id"], "workspace_path": str(target), **asdict(result)})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            listing["unreadable"].append({"record_path": summary["record_path"], "error": str(exc)})
+    return {"schema_version": "runtime_local_discard_v1", "policy": "discard_after_retention",
+            "intent": "query" if query else "discard", "retention_seconds": retention_seconds,
+            "observed_at_utc": observed_text, "archive_check": "not_performed", "attempts": outcomes,
+            "unreadable": listing["unreadable"], "without_record": listing["without_record"],
+            "status": "failed" if listing["unreadable"] or any(row["outcome"] == "deletion_failed" for row in outcomes) else "completed"}
+
+
+__all__ = ["TEST_RUN_INSPECTION_SCHEMA_VERSION", "TEST_RUN_INSPECTION_VIEWS", "inspect_test_run_record", "list_local_runs", "discard_local_attempts"]
 
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})

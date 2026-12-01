@@ -4,6 +4,51 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 5 implementation and acceptance
+
+Implemented explicit Windows local expiry discard (preview by default), one-table PG
+task definitions, AGY native-project code_change, and `inspect --providers` backed by
+the same preflight rules used for execution. Existing permission ranges and default
+OS-sandbox-off behavior remain. Details: [Batch 5 operations](../../docs/runtime_batch5.md).
+
+Validation on 2026-12-01:
+
+- Regular suite: **241 passed, 12 PostgreSQL skipped**, 40.48s
+  (`.scratch/batch5/runtime-final.xml`). After bounding the fresh-read pass during
+  discard, **14 focused checks passed** (`.scratch/batch5/final-focused.xml`).
+- Isolated PostgreSQL + binding checks: **14 passed**, including all 12 real database
+  cases (3 new definition-store cases and 9 existing archive cases). Concurrent same
+  and conflicting registrations, exact/shared selections, hash corruption, latest
+  registration semantics, and SELECT/INSERT-only role verified
+  (`.scratch/batch5/postgres.xml`). Isolated server stopped in finally; central DB untouched.
+- R20 real AGY project Skill → explicitly permitted script → random proof file → native
+  structured result → deliverable snapshot: **1 passed**, 42.24s
+  (`.scratch/batch5/agy-project-fixed.xml`, evidence under `.scratch/batch5/real-fixed/`).
+  Project instructions/Skill unchanged and no Runtime agent file created in the project.
+- Installed-wheel R17 smoke on **Claude, Codex, AGY**, plus existing R04 AGY material
+  read/scratch write: **4 passed**, 113.93s (`.scratch/batch5/installed-real.xml`).
+  All use selected real models, nonce/file checks and native binaries; no FakeCLI.
+- Three packaged operator Skills passed quick_validate; git diff whitespace check passed.
+
+The initial R20 **failed**, despite native SUCCESS and correct proof, because AGY 1.5.21
+reported input_tokens=14507 and cache_read_tokens=16164. The raw result remains under
+`.scratch/batch5/real/` and `.scratch/batch5/agy-project.xml`. The parser now preserves
+successful output and raw usage, records usage_diagnostics and leaves contradictory
+normalized input counts null; output_tokens remains observed. Regression coverage uses
+these exact counters. No automatic model retry was added; R20 was rerun explicitly after
+the fix. The earlier direct project probe used AGY 1.5.20; suite runs observed 1.5.21.
+
+**AGY MCP remains unsupported.** A separate 1.5.21 probe rejects session `--settings`
+containing mcpServers with `unknown setting "mcpServers"`. The installed help offers no
+per-call MCP-config/strict-inventory flags. We have not established selected-only MCP
+injection without changing project/global configuration; no such writes or config
+restore framework were introduced. The unrelated `mcp list` probe in a temporary
+project returned no configured servers, which is not evidence of MCP execution support.
+
+The complete historical real suite was not rerun. Shared installation, central PG
+upgrade and the deployment-specific central-credential archive chain remain deployment
+checks; the results above do not claim those have run.
+
 ## Batch 4 review closeout
 
 Mixed spelling of a shared parent directory (Out/a versus out/b, including nested
