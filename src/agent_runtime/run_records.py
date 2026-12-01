@@ -321,12 +321,13 @@ def discard_local_attempts(root, *, retention_seconds, query=True, retention_hol
     stop, seal and expiry. Canonical records, definitions and project files remain.
     The caller may schedule this command; Runtime starts no background worker.
     """
+    from contextlib import nullcontext
     from dataclasses import asdict
     from .archive import _overlaps, _same
     from .foundation.foundation_environment_setup import load_runtime_config
     from .invocation.invocation_workspace_preparation import (
         AttemptWorkspaceRetentionFacts, AttemptWorkspaceMaintenanceResult, _observe_attempt_lease,
-        _maintain_one, _parse_utc_instant, maintain_attempt_workspaces, utc_now_instant)
+        _maintain_one, _parse_utc_instant, _hold_lease, AttemptWorkspaceConflictError, utc_now_instant)
     if type(retention_seconds) is not int or retention_seconds < 1 or type(query) is not bool or type(retention_hold) is not bool:
         raise ValueError("discard needs positive retention_seconds and boolean query/hold")
     root = Path(root).resolve()
@@ -356,22 +357,26 @@ def discard_local_attempts(root, *, retention_seconds, query=True, retention_hol
                     result = AttemptWorkspaceMaintenanceResult(attempt_id, "absent")
                 else:
                     ordinary_path(target, root=workspace_root)
-                    marker = read_json(ordinary_path(target / ".agent_runtime_attempt.json", root=target))
-                    if any(marker.get(key) != value for key, value in
-                           (("attempt_id", attempt_id), ("run_id", record["run_id"]), ("task_id", record["task_id"]))):
-                        raise ValueError("Attempt marker does not match this run")
-                    facts = AttemptWorkspaceRetentionFacts(record.get("status") in _TERMINAL_STATUSES,
-                        (record.get("process") or {}).get("stop_confirmed") is True, False, retention_hold)
                     state, _ = _observe_attempt_lease(target)
                     if state != "available":
                         result = AttemptWorkspaceMaintenanceResult(attempt_id, "retained",
                             ("lease_active" if state == "held" else "lease_unconfirmed",))
-                    elif query:
-                        result = _maintain_one(target, attempt_id, facts, retention_seconds, observed, "query", discard_unarchived=True)
                     else:
-                        result = maintain_attempt_workspaces(workspace_root=workspace_root, facts={attempt_id: facts},
-                            retention_seconds=retention_seconds, observed_at_utc=observed_text, intent="cleanup",
-                            discard_unarchived=True)[0]
+                        try:
+                            # Apply checks ownership under the same lease as disposal.
+                            # Preview must remain non-acquiring and read-only.
+                            with nullcontext() if query else _hold_lease(target):
+                                ordinary_path(target, root=workspace_root)
+                                marker = read_json(ordinary_path(target / ".agent_runtime_attempt.json", root=target))
+                                if any(marker.get(key) != value for key, value in (
+                                        ("attempt_id", attempt_id), ("run_id", record["run_id"]), ("task_id", record["task_id"]))):
+                                    raise ValueError("Attempt marker does not match this run")
+                                facts = AttemptWorkspaceRetentionFacts(record.get("status") in _TERMINAL_STATUSES,
+                                    (record.get("process") or {}).get("stop_confirmed") is True, False, retention_hold)
+                                result = _maintain_one(target, attempt_id, facts, retention_seconds, observed,
+                                    "query" if query else "cleanup", discard_unarchived=True)
+                        except AttemptWorkspaceConflictError:
+                            result = AttemptWorkspaceMaintenanceResult(attempt_id, "retained", ("lease_active",))
                 outcomes.append({"run_id": record["run_id"], "workspace_path": str(target), **asdict(result)})
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             listing["unreadable"].append({"record_path": summary["record_path"], "error": str(exc)})

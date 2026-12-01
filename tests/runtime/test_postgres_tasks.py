@@ -75,6 +75,20 @@ def test_competing_different_versions_and_corrupt_content(database, task):
         store.load(task.task_id)
 
 
+def test_latest_follows_visible_allocation_order_not_commit_order(database, task):
+    import psycopg
+    dsn, schema, role, store = database
+    later = replace(task, version="v2")
+    with psycopg.connect(dsn, user=role) as pending:
+        pending.execute(f"INSERT INTO {schema}.task_definition "
+            "(task_id, task_version, definition_json, definition_sha256) VALUES (%s,%s,%s,%s)",
+            (task.task_id, task.version, json_bytes(task.as_dict()).decode(), task.sha256))
+        store.register(later)  # Higher allocation is committed while v1 is still uncommitted.
+        assert store.load(task.task_id) == later
+    assert store.load(task.task_id) == later
+    assert store.load(task.task_id, task.version) == task
+
+
 def test_named_store_cli_selection_is_shared_without_local_mirror(tmp_path, task, database, monkeypatch, capsys):
     from psycopg.conninfo import make_conninfo
     from agent_runtime import runtime
@@ -83,16 +97,16 @@ def test_named_store_cli_selection_is_shared_without_local_mirror(tmp_path, task
     roots = [tmp_path / "one", tmp_path / "two"]
     for root in roots:
         (root / ".runtime").mkdir(parents=True)
-        (root / ".runtime/config.json").write_bytes(json_bytes({"release_stores": {"shared": {"schema": schema, "database_url_env": "TASK_TEST_DSN"}}}))
+        (root / ".runtime/config.json").write_bytes(json_bytes({"release_stores": {"aux": {"schema": schema, "database_url_env": "TASK_TEST_DSN"}}}))
     bundle = tmp_path / "task.json"
     bundle.write_bytes(json_bytes(task.as_dict()))
     selection = tmp_path / "selection.json"
-    assert cli.registry_main(["register", "--root", str(roots[0]), "--store", "shared", "--bundle", str(bundle), "--selection-out", str(selection)]) == 0
+    assert cli.registry_main(["register", "--root", str(roots[0]), "--store", "aux", "--bundle", str(bundle), "--selection-out", str(selection)]) == 0
     assert "path" not in json.loads(capsys.readouterr().out)
     assert load_selection(roots[1], selection) == task
     assert cli.registry_main(["select", "--root", str(roots[1]), "--selection", str(selection)]) == 0
-    assert json.loads(capsys.readouterr().out)["selection"] == postgres_task_selection("shared", task)
-    assert cli.registry_main(["load", "--root", str(roots[1]), "--store", "shared", "--id", task.task_id]) == 0
+    assert json.loads(capsys.readouterr().out)["selection"] == postgres_task_selection("aux", task)
+    assert cli.registry_main(["load", "--root", str(roots[1]), "--store", "aux", "--id", task.task_id]) == 0
     assert json.loads(capsys.readouterr().out)["task"] == task.as_dict()
     calls = []
     def run(root, definition, payload, **kwargs):
@@ -101,7 +115,7 @@ def test_named_store_cli_selection_is_shared_without_local_mirror(tmp_path, task
     monkeypatch.setattr(runtime, "run_task", run)
     input_path = tmp_path / "input.json"
     input_path.write_text("{}")
-    assert cli.run_main(["--root", str(roots[1]), "--task", task.task_id, "--definition-store", "shared", "--input", str(input_path)]) == 0
+    assert cli.run_main(["--root", str(roots[1]), "--task", task.task_id, "--definition-store", "aux", "--input", str(input_path)]) == 0
     capsys.readouterr()
     assert calls == [task]
     assert all(not (root / ".runtime/tasks").exists() for root in roots)

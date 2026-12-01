@@ -11,6 +11,13 @@ def _identifier(value):
     return '"' + value + '"'
 
 
+def _store_name(value):
+    # release_stores keys are logical bindings, not Windows file names.
+    if type(value) is not str or not re.fullmatch(r"[a-z0-9_-]{1,64}", value):
+        raise ValueError("invalid store name")
+    return value
+
+
 def task_definition_ddl(schema="runtime_definitions", *, grant_role=None):
     """Owner-run DDL. Application roles need schema USAGE and table SELECT/INSERT only."""
     namespace = _identifier(schema)
@@ -81,7 +88,7 @@ class PostgresTaskDefinitionStore:
 
 def postgres_task_selection(store_name, task):
     """Build a portable named-store selection pinned to one task version and content hash."""
-    safe_name(store_name, "store name")
+    _store_name(store_name)
     return {"schema_version": "runtime_postgres_task_selection_v1", "store": store_name,
             "task_id": task.task_id, "version": task.version, "definition_sha256": task.sha256}
 
@@ -91,7 +98,7 @@ def open_task_store(root, name):
     from .foundation.foundation_environment_setup import load_runtime_config
     from .providers import ENVIRONMENT_KEYS
     from .invocation.invocation_host_platform_selection import HOST_PLATFORM
-    safe_name(name, "store name")
+    _store_name(name)
     config = load_runtime_config(root)
     binding = config["release_stores"].get(name)
     if binding is None:

@@ -4,6 +4,59 @@ Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Independent Batch 5 implementation review (2026-12-02)
+
+Reviewed `f1b8d6d` separately from the documentation-only `dbfbe22`, focusing on local
+discard, PostgreSQL task definitions and AGY native-project permissions/parsing.
+Two concrete problems were reproduced and fixed:
+
+- Local discard checked the complete Attempt marker before acquiring its cleanup lease;
+  the lower-level maintenance then checked only attempt_id. A controlled interleaving
+  replaced the directory at that boundary with the same attempt_id but another run_id /
+  task_id, and the old implementation deleted its sentinel file. Apply now checks the
+  complete marker under the same exclusive lease as disposal. Preview remains read-only
+  and non-acquiring. Existing Windows handle-bound deletion is reused unchanged.
+- Task stores used the Windows-file-name validator for logical release_stores keys.
+  Valid configured names such as `aux` and `-shared` were rejected, while some names
+  that configuration cannot represent were accepted by the selection builder. Both PG
+  entry points now use the binding contract `[a-z0-9_-]{1,64}`. No table/API format changed.
+
+Evidence and verification:
+
+- Before-fix regression run: **6 failed, 3 passed**
+  (`.scratch/batch5-review-before.xml`), demonstrating the replaced-owner deletion and
+  both directions of the store-name mismatch. All filesystem mutations used owned
+  pytest temporary directories.
+- Focused local/config/provider checks after the fix: **23 passed**
+  (`.scratch/batch5-review-focused.xml`). An additional regression then verified that
+  a stale available observation cannot override an actually held kernel lease or change
+  its contents/mtime; this is included in the full suite below.
+- Real isolated PostgreSQL + binding checks: **21 passed**, 27.74s
+  (`.scratch/batch5-review-pg.xml`): 13 database checks and 8 configuration checks.
+  Covers concurrent same/different-content registration, SELECT/INSERT-only roles,
+  exact selection shared between roots under the name `aux`, and a deliberately later
+  commit of an earlier allocation. Latest stays the greatest visible registration_order,
+  as documented, rather than changing to commit-time order. Test server stopped in finally.
+- Regular suite: **264 passed, 13 PostgreSQL skipped**, 51.41s
+  (`.scratch/batch5-review-runtime.xml`). All 13 skipped database cases passed in the
+  isolated run above. No central database or shared installation changed.
+- Real AGY 1.5.21 / gemini-4-carbon-low / low: existing R20 permitted-script project
+  proof passed (26.6s); both new command-refusal cases passed on their final run
+  (**2 passed**, 27.14s, `.scratch/batch5-review-agy-denial.xml`). Each refusal verifies
+  an actual run_command attempt, native permission failure, and absence of the execution
+  sentinel. Cases cover no permit and a permit for a different command. Provider
+  configuration, response parsing and usage normalization needed no production changes.
+
+The initial AGY review run was **2 passed, 1 failed** (`.scratch/batch5-review-agy.xml`):
+the new no-permit test incorrectly required terminal denied_actions. The captured native
+tool error instead explicitly reported a configured deny rule; the command did not run
+and the model returned permitted=false. The test now distinguishes that native tool
+error from the terminal headless-Ask refusal, requiring native call evidence in both
+cases. Original evidence is retained under `.scratch/batch5-review-real/`; the explicit
+post-correction refusal rerun is under `.scratch/batch5-review-real-denial/`. No production
+denial heuristic or automatic model retry was introduced. Other live Provider suites
+were not rerun because this review changed only discard and store-name validation.
+
 ## Documentation and runnable example review closeout (2026-12-02)
 
 Delivered the previously uncommitted Chinese architecture/navigation/runbook, five

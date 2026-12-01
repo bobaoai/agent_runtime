@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 import sys
 
@@ -76,3 +77,43 @@ def test_discard_requires_explicit_positive_policy(tmp_path):
     with pytest.raises(SystemExit) as exc:
         cli.inspect_main(["--discard-local", "--root", str(tmp_path), "--apply"])
     assert exc.value.code == 2
+
+
+def test_discard_checks_owner_after_acquiring_lease(tmp_path, task, monkeypatch):
+    from agent_runtime.invocation import invocation_workspace_preparation as workspace_module
+    record, workspace = aged_run(tmp_path, task)
+    original_lease = workspace_module._hold_lease
+
+    @contextmanager
+    def replaced_before_lease_body(path):
+        with original_lease(path):
+            # A replacement becomes visible after preflight, before the cleanup lease body.
+            parked = workspace.with_name("parked_original")
+            assert workspace.is_relative_to(tmp_path) and parked.is_relative_to(tmp_path)
+            workspace.rename(parked)
+            workspace.mkdir()
+            (workspace / ".agent_runtime_attempt.json").write_bytes(json_bytes({
+                "attempt_id": record["attempt_id"], "run_id": "another_run", "task_id": "another_task"}))
+            (workspace / ".agent_runtime_attempt_seal.json").write_bytes(
+                (parked / ".agent_runtime_attempt_seal.json").read_bytes())
+            (workspace / "keep.txt").write_text("new owner")
+            yield path
+
+    monkeypatch.setattr(workspace_module, "_hold_lease", replaced_before_lease_body)
+    result = discard_local_attempts(tmp_path, retention_seconds=1, query=False)
+    assert (workspace / "keep.txt").read_text() == "new owner"
+    assert result["status"] == "failed" and result["unreadable"]
+
+
+def test_discard_rechecks_lease_after_available_observation(tmp_path, task, monkeypatch):
+    from agent_runtime.invocation import invocation_workspace_preparation as workspace_module
+    _, workspace = aged_run(tmp_path, task)
+    lease_path = workspace.parent / ".agent_runtime_attempt_leases" / (workspace.name + ".lock")
+    with _hold_lease(workspace):
+        before = lease_path.read_bytes(), lease_path.stat().st_mtime_ns
+        # A stale availability observation must never override the real kernel lock.
+        monkeypatch.setattr(workspace_module, "_observe_attempt_lease", lambda path: ("available", None))
+        result = discard_local_attempts(tmp_path, retention_seconds=1, query=False)
+        assert result["attempts"][0]["retained_reasons"] == ("lease_active",)
+        assert (lease_path.read_bytes(), lease_path.stat().st_mtime_ns) == before
+    assert workspace.exists()
