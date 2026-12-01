@@ -163,6 +163,41 @@ structured output is recorded as a failure with the native `denied_actions` deta
 The Python entry is `run_task(root, task, input_payload, ...)`. It returns the same record
 shape as the CLI. `cancel_requested` and `progress_observer` are optional local callbacks.
 
+## Keep declared project outputs
+
+For project tasks, repeat `--deliverable RELPATH` for the exact files to keep, for example
+`--deliverable out/report.md --context-tag project=research --context-tag business_schema=analysis`.
+Python callers use `deliverables=("out/report.md",)` and a flat `context_refs` map of
+nonsecret JSON scalars. CLI tag values are strings, stored verbatim; these labels do not
+configure a database, enter the model prompt, or prove a Git/schema fact. Runtime does
+not inspect business databases or run Git to infer them.
+
+After confirmed process stop and before sealing, each declared file is copied read-only
+from the project to `attempt/deliverables/<relative path>`. File handles anchor the read
+within the selected directory tree; links and path escapes are refused. Windows reads
+hold the selected source against ordinary writes/replacement during copying. Files are
+captured individually, not as an atomic project snapshot or proof that the model created
+them. Defaults: at most 64 files, 64 MiB per file and 256 MiB total attempted copy bytes.
+The two byte limits can be changed with `--max-deliverable-bytes` and
+`--max-deliverable-total-bytes`. Declared paths, limits and context participate in request
+comparison; replay returns the original capture and never recopies a changed project.
+
+Each `deliverables` row reports captured/missing/too_large/capture_failed/not_captured or
+cancelled, with actual size/hash/time only when captured. The execution `status` and
+model output stay unchanged. The CLI exits nonzero if requested captures are incomplete,
+or 130 on cancellation. Cancellation skips automatic archive/cleanup. Otherwise archive
+can retain failed-capture evidence, but incomplete declarations prevent automatic cleanup;
+a captured snapshot that was later changed or lost fails archive verification.
+
+Existing archive save/read/extract includes the snapshots without another store or table.
+Restore uses `attempts/<attempt_id>/deliverables/...` in a new extraction directory and
+never writes back to the original project. Local inspection and archive reads expose
+the capture rows and caller context. `execution_host` records Runtime's Python and OS
+at execution time, not the project's interpreter. Runtime version remains in the existing
+record field and CLI version in the existing provider log; `archive_host` separately
+describes the machine performing the save. Old records remain readable with unknown
+host/context and no declared deliverables.
+
 ## Find local runs and inspect tool activity
 
 ```powershell

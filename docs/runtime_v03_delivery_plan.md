@@ -136,3 +136,13 @@ read 和 cleanup 都支持 archive_id，避免找回档案后仍被丢失 receip
 显式 test-run --archive 只组合既有存储操作，run 与 archive/cleanup 分开返回，
 回读失败先核验原档案，未知写入先查询提交结果；存储恢复不重新执行模型。
 生产升级仍由数据库 owner 负责，本轮实现和测试只使用隔离 PostgreSQL。
+
+## Batch 4 最小交付
+
+只增加执行期 Python/OS 事实、平面的调用方 context_refs，以及明确声明文件的停止后快照。
+Runtime/CLI 版本复用已有记录字段，不扩展数据库配置、表结构或工具许可模型。
+快照复用 Attempt 与 archive/extract，逐文件记实际结果；失败不覆盖模型输出，未完成
+声明阻止自动清理，快照被改动时拒绝将其当作原交付物归档。源项目只读、恢复到新目录。
+
+当前真实验收覆盖安装态 CLI 生成/采集文件，再通过真实 PG store API 回读恢复。
+使用真实中央绑定的 `test-run --archive` 整链部署门禁仍待部署环境验收，不为测试新增配置层。

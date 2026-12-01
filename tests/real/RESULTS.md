@@ -4,6 +4,36 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 4 minimal declared-output capture
+
+Delivered: Runtime Python/OS execution_host facts, a bounded flat caller-declared
+context_refs map, and explicit project-relative deliverables copied after confirmed
+stop. Runtime/CLI versions reuse existing fields. Snapshots use the existing Attempt
+and archive format; no database table, connection configuration or permission model
+was added. Each file has its own capture result, time, size and content hash. Model
+status/output are preserved, incomplete captures fail the requested CLI operation and
+block automatic cleanup, and changed/missing captured bytes fail archive verification.
+
+Validation: **217 passed, 9 PostgreSQL skips** in the regular suite
+(`.scratch/runtime-batch4.xml`); **14 focused capture/wheel checks passed** after the
+final documentation update (`.scratch/runtime-batch4-focused.xml`). Checks include
+Unicode paths, replay without recapture, declaration/context conflicts, missing and
+oversized files, aggregate byte limits, cancellation, unconfirmed stop, junction
+refusal, held-source replacement/write refusal, tamper detection and legacy readers.
+
+Real R-19 passed using the installed CLI and a native Claude project call. A declared
+file and context were captured in a path containing Chinese characters/spaces. After
+editing the project file, a real PostgreSQL archive retained the original snapshot.
+The local receipt was removed; catalog lookup, owned-Attempt cleanup and byte-exact
+restore succeeded, preserving the later project edit and the original execution-host
+facts. Evidence is under `.scratch/real_evidence/batch4/`. The PG server was stopped.
+
+This test uses the installed test-run CLI for execution/capture and the existing public
+PG store API for storage. A real central-binding `test-run --archive` deployment gate
+has not been claimed; no extra configuration layer was added merely for that test.
+Physical OneDrive hydration remains unverified. Captures are per-file observations,
+not an atomic snapshot of an entire project or proof that the model created each file.
+
 ## Batch 3 review follow-up
 
 Static archive configuration is required before model invocation. A missing receipt file
@@ -20,6 +50,8 @@ passed, including both an incompatible existing column and an injected post-ALTE
 under autocommit, with no partial columns left behind.
 Evidence: `.scratch/runtime-batch3-followup-postgres.xml` and
 `.scratch/real_evidence/batch3_followup/`.
+The final regular regression for that correction was 206 passed / 9 PostgreSQL skips
+(`.scratch/runtime-batch3-followup-final.xml`), committed as `e6d984a`.
 
 ## Batch 3 archive catalog after cc0a51e
 

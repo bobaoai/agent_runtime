@@ -623,6 +623,11 @@ def _verified(read: dict, archive_id: str, *, manifest_sha256: str | None) -> tu
                 or _sha256(body) != sha256 or row["sha256"] != sha256):
             raise RunArchiveVerificationError(f"archived content {content_path} differs from its size or SHA-256")
         bodies[content_path] = body
+    from .deliverables import verify_deliverables
+    try:
+        verify_deliverables(_record_document(bodies[_RECORD_CONTENT_PATH]), manifest["files"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RunArchiveVerificationError("archived deliverable metadata differs from its captured bytes") from exc
     return manifest, bodies
 
 
@@ -670,6 +675,8 @@ def save_test_run_archive(root: Path, record, *, receipt_out: Path, store=None) 
         raise ValueError("the run archive covers ordinary Test Run records (persistence not_requested)")
     workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"]).resolve()
     attempts, files, contents = _capture_attempts(document, workspace_root)
+    from .deliverables import verify_deliverables
+    verify_deliverables(document, files)
     store = _store_for(root, store)
     archive_id = "run_archive_" + uuid.uuid4().hex
     failure = document.get("failure_detail")
@@ -691,7 +698,8 @@ def save_test_run_archive(root: Path, record, *, receipt_out: Path, store=None) 
                "workflow_execution_id": document.get("workflow_execution_id"), "root": str(root),
                "record_path": record_path, "record_sha256": _sha256(record_bytes),
                "attempt_ids": [entry["attempt_id"] for entry in attempts],
-               "scene_complete": all(entry["scene"] == "complete" for entry in attempts),
+               "scene_complete": all(entry["scene"] == "complete" for entry in attempts)
+                                 and all(row["status"] == "captured" for row in document.get("deliverables", [])),
                "archive_binding": manifest["archive_binding"],
                "manifest_sha256": _sha256(manifest_json.encode("utf-8")),
                "content_count": len(contents), "content_bytes": sum(map(len, contents.values()))}
@@ -886,7 +894,7 @@ def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query
               "reference_kind": "receipt" if receipt is not None else "archive_id",
               "intent": intent, "archive_verified": False, "run_status": receipt.get("run_status") if receipt else None}
     try:
-        manifest, _ = _verified(store.read_archive(archive_id), archive_id, manifest_sha256=expected_digest)
+        manifest, bodies = _verified(store.read_archive(archive_id), archive_id, manifest_sha256=expected_digest)
     except Exception as exc:
         rows = [{"attempt_id": attempt_id, "workspace_path": None, "outcome": "retained",
                  "retained_reasons": ["archive_unavailable"], "failure_message": None}
@@ -896,6 +904,8 @@ def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query
         raise ValueError(f"archive {archive_id} was saved for root {manifest['root']} with Attempt folders "
                          f"in {manifest['attempt_workspace_root']}; clean it with that root")
     outcomes, facts = {}, {}
+    archived_record = _record_document(bodies[_RECORD_CONTENT_PATH])
+    incomplete_deliverables = any(row["status"] != "captured" for row in archived_record.get("deliverables", []))
     for entry in manifest["attempts"]:
         attempt_id = entry["attempt_id"]
         validate_id("attempt_id", attempt_id)
@@ -904,6 +914,8 @@ def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query
             outcomes[attempt_id] = ("absent", [])
             continue
         reasons = []
+        if incomplete_deliverables:
+            reasons.append("deliverable_capture_incomplete")
         if entry["scene"] != "complete":
             reasons.append("scene_not_fully_archived")
         if _overlaps(target, entry.get("project_directory")):

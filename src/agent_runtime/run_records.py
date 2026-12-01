@@ -195,6 +195,8 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
               "identity": {name: document.get(name) for name in _IDENTITY},
               "definition_selection": document.get("definition_selection"), "attempts": attempts,
               "usage": document.get("usage"), "usage_format": document.get("usage_format")}
+    result.update(execution_host=document.get("execution_host"), context_refs=document.get("context_refs"),
+                  deliverables=document.get("deliverables") or [], deliverable_limits=document.get("deliverable_limits"))
     if view == "output":
         result["output"] = document.get("output")
         result["failure_detail"] = document.get("failure_detail")

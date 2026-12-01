@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -63,6 +63,7 @@ def _function(library, name, args, result):
 _create = _function(_kernel, "CreateFileW",
     [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE], w.HANDLE)
 _close = _function(_kernel, "CloseHandle", [w.HANDLE], w.BOOL)
+_reopen = _function(_kernel, "ReOpenFile", [w.HANDLE, w.DWORD, w.DWORD, w.DWORD], w.HANDLE)
 _free = _function(_kernel, "LocalFree", [w.LPVOID], w.LPVOID)
 _current = _function(_kernel, "GetCurrentProcess", [], w.HANDLE)
 _info = _function(_kernel, "GetFileInformationByHandleEx",
@@ -289,7 +290,7 @@ def held_private_directory(path: Path, identity):
         _check(_close(handle))
 
 
-def open_child(parent, name: str, *, directory: bool):
+def open_child(parent, name: str, *, directory: bool, read_only=False):
     """Open one direct child relative to a held directory handle without following reparse points.
 
     No path is resolved again: the lookup starts at the held directory object, and a
@@ -303,7 +304,7 @@ def open_child(parent, name: str, *, directory: bool):
     text = _UnicodeString(len(encoded), len(encoded) + 2, c.cast(buffer, w.LPVOID))
     attributes = _ObjectAttributes(c.sizeof(_ObjectAttributes), parent, c.pointer(text), 0x40, None, None)
     handle, status = w.HANDLE(), _IoStatus()
-    access = _DELETE | _READ_ATTRIBUTES | _SYNCHRONIZE | (_LIST if directory else 0)
+    access = _READ_ATTRIBUTES | _SYNCHRONIZE | (_LIST if directory or read_only else 0) | (0 if read_only else _DELETE)
     options = 0x200020 | (0x1 if directory else 0x40)
     result = _open_relative(c.byref(handle), access, c.byref(attributes), c.byref(status),
                             None, 0, 1, 1, options, None, 0)
@@ -312,6 +313,48 @@ def open_child(parent, name: str, *, directory: bool):
             _close(handle)
         raise c.WinError(_status_error(result))
     return handle.value
+
+
+@contextmanager
+def held_read_file(root: Path, parts):
+    """Read one named project file through held directory objects; never follow links."""
+    import os
+    import msvcrt
+    def check(handle, directory):
+        tag = _AttributeTag()
+        _check(_info(handle, 9, c.byref(tag), c.sizeof(tag)))
+        cloud = (tag.tag & ~0xF000) == 0x9000001A
+        if bool(tag.attributes & _DIRECTORY) != directory or (tag.attributes & _REPARSE and not cloud):
+            raise OSError("deliverable path contains a link, reparse point or wrong entry type")
+    with ExitStack() as held:
+        parent = _create(str(Path(root).absolute()), _LIST | _READ_ATTRIBUTES | _SYNCHRONIZE, 1, None, 3, 0x02200000, None)
+        if parent == c.c_void_p(-1).value:
+            raise c.WinError(c.get_last_error())
+        held.callback(_close, parent)
+        check(parent, True)
+        for index, part in enumerate(parts):
+            directory = index < len(parts) - 1
+            parent = open_child(parent, part, directory=directory, read_only=True)
+            held.callback(_close, parent)
+            check(parent, directory)
+        # Reopen the same checked object with normal data-filter handling (e.g. cloud hydration).
+        data = _reopen(parent, 1 | _READ_ATTRIBUTES | _SYNCHRONIZE, 1, 0)
+        if data == c.c_void_p(-1).value:
+            raise c.WinError(c.get_last_error())
+        try:
+            if _identity(data) != _identity(parent):
+                raise OSError("deliverable file identity changed")
+            fd = msvcrt.open_osfhandle(data, os.O_RDONLY | os.O_BINARY)
+        except BaseException:
+            _close(data)
+            raise
+        try:
+            stream = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            yield stream
 
 
 def dispose_entry(handle, *, ignore_read_only: bool = False) -> None:

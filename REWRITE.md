@@ -235,3 +235,18 @@ unwritten receipt paths are null, unknown writes have conditional storage-only r
 and cancellation skips automatic storage/cleanup. Archive usage errors are consistently
 exit 2. Upgrade DDL is one atomic statement even under autocommit, tested with failures
 both before and after ALTER. Nine isolated PG tests passed; no production schema changed.
+
+## Batch 4 declared project snapshots
+
+The implementation adds execution-time Runtime Python/OS facts, explicit flat context
+labels and bounded copies of declared project files after confirmed stop. Snapshots
+remain inside the existing Attempt and use the existing archive/readback/extraction
+path. It adds no database structure or connection settings. Capture failures do not
+replace model results; CLI success requires requested captures, cancellation skips
+automatic storage, incomplete captures retain the scene, and modified captured bytes
+are refused by archive verification. No whole-project or Git/environment scan occurs.
+
+Validation: 217 regular passes / 9 PostgreSQL skips, 14 focused capture/wheel passes,
+and a real installed native-project capture followed by real PG archive/cleanup/restore.
+The restored snapshot remained unchanged after a later edit to the source project file.
+See RESULTS.md for evidence and the remaining central-binding deployment gate.

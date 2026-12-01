@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import json
 import os
+import platform
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -95,6 +96,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
              timeout=None, cli_path=None, project_directory=None, native_project=False,
              codex_execution_mode="host", command_permits=(), material_root=None, materials=(),
              read_only_dependencies=(), request_id=None, cancel_requested=None, progress_observer=None,
+             deliverables=(), context_refs=None, max_deliverable_bytes=64 * 1024 * 1024,
+             max_deliverable_total_bytes=256 * 1024 * 1024,
              process_runner=run_cli_process) -> dict:
     """Run once and return a durable local record. Repeated request IDs reuse terminal records.
 
@@ -103,6 +106,13 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
     authorization-claim, Variant or event-ledger dependency.
     """
     from jsonschema import Draft202012Validator
+    from .deliverables import normalize_context, normalize_deliverables, capture_deliverables
+    declared = normalize_deliverables(deliverables)
+    context = normalize_context(context_refs)
+    if any(type(value) is not int or value < 1 for value in (max_deliverable_bytes, max_deliverable_total_bytes)):
+        raise ValueError("deliverable byte limits must be positive integers")
+    if declared and project_directory is None:
+        raise ValueError("declared deliverables require project_directory")
     task = TaskDefinition.from_dict(task.as_dict())
     Draft202012Validator(task.input_schema).validate(input_payload)
     input_bytes = json_bytes(input_payload)
@@ -135,6 +145,11 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                 "codex_execution_mode": codex_execution_mode, "command_permits": list(command_permits),
                 "material_files": [("/".join(parts), digest(body)) for parts, body, _ in material_rows],
                 "read_only_dependencies": list(map(str, dependencies)), "cli_path": str(cli_path) if cli_path else None}
+    if context:
+        identity["context_refs"] = context
+    if declared:
+        identity.update(deliverables=list(declared), deliverable_limits={"per_file_bytes": max_deliverable_bytes,
+                                                                       "total_bytes": max_deliverable_total_bytes})
     # JSON roundtrip makes repeated requests compare exactly after disk readback.
     identity = json.loads(json_bytes(identity))
     with exclusive_file(request_path.with_suffix(".lock"), busy_message=f"request_id {requested!r} is already in use"):
@@ -159,9 +174,15 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                   "status": "running", "persistence": "local", "lease_scope": "record_lifetime", "started_at_utc": utc_now_instant(),
                   "model": options["model_id"], "effort": options["reasoning_profile"], "transport": transport,
                   "runtime_version": __version__, "attempt_id": attempt_id, "record_path": str(run_path),
+                  "execution_host": {"python_executable": sys.executable, "python_version": platform.python_version(),
+                                     "os_platform": platform.platform(), "machine": platform.machine()},
+                  "context_refs": context,
                   "process": {"stop_confirmed": False}, "output": None, "failure_detail": None,
                   "attempt_workspaces": [{"attempt_id": attempt_id, "workspace_path": str(attempt), "archive_path": str(archive_path), "sealed": False,
                                            "project_directory": str(project) if project else None}]}
+        if declared:
+            record["deliverables"] = [{"declared_path": name, "status": "pending"} for name in declared]
+            record["deliverable_limits"] = identity["deliverable_limits"]
         with lease_attempt_workspace(attempt):
             atomic_write(run_path, json_bytes(record))
             atomic_write(request_path, json_bytes({"request": identity, "record_path": str(run_path)}))
@@ -308,6 +329,17 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             record["process"] = {key: log.get(key) for key in ("stop_confirmed", "exit_code", "cleanup_error", "output_streams_closed")}
             record["execution_log"] = {"attempts": [{"attempt_id": attempt_id, "provider_log": log,
                                                        "failure_detail": record["failure_detail"]}]}
+            if declared:
+                reason = ({"error_type": "RunCancelled", "message": "run cancelled"} if record["status"] == "cancelled"
+                          else {"error_type": "StopUnconfirmed", "message": "process stop is unconfirmed"} if not log["stop_confirmed"] else None)
+                try:
+                    record["deliverables"] = capture_deliverables(project, attempt, declared,
+                        max_file_bytes=max_deliverable_bytes, max_total_bytes=max_deliverable_total_bytes,
+                        skip_reason=reason, cancel_requested=cancel_requested)
+                except (Exception, KeyboardInterrupt) as exc:
+                    record["deliverables"] = [{"declared_path": name, "snapshot_path": None,
+                        "status": "cancelled" if isinstance(exc, KeyboardInterrupt) else "capture_failed",
+                        "error": {"error_type": type(exc).__name__, "message": str(exc)}} for name in declared]
             if log["stop_confirmed"]:
                 try:
                     _seal_attempt_workspace_locked(attempt, attempt_id=attempt_id, effective_at_utc=utc_now_instant())

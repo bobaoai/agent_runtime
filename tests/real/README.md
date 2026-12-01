@@ -10,7 +10,7 @@ python -B -m pytest -v -rs tests/real -m real_smoke
 python -B -m pytest -v -rs tests/real
 ```
 
-There are 21 test functions / 44 parameterized cases: 17 smoke and 27 full.
+There are 22 test functions / 45 parameterized cases: 17 smoke and 28 full.
 For a subset, set AGENT_RUNTIME_REAL_PROVIDERS to comma-separated transport names.
 AGENT_RUNTIME_REAL_EVIDENCE_DIR saves run records and real_summary.json.
 Optional native executable overrides are AGENT_RUNTIME_CLAUDE_BIN,
@@ -32,6 +32,9 @@ R-13 now deletes the local archive receipt, finds its run through PG metadata, a
 uses archive_id for verified restore and owned-Attempt cleanup. This uses a real
 native model and the public Python PostgreSQL store; CLI archive composition and
 role/failure recovery are tested separately in tests/runtime/test_postgres_index.py.
+R-19 uses the installed native-project CLI to generate and capture a declared file with
+caller context, then uses the real PG store API to archive, lose the receipt, locate the
+archive, clean the Attempt and restore the original snapshot after the project file changed.
 
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not
