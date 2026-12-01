@@ -28,6 +28,10 @@ R-18 runs a real file task while repeatedly querying the public local run list,
 then checks final sealing, strict file/output proof and native tool evidence for
 all three providers. Runtime tests separately exercise concurrent readers,
 kernel lock release after a killed holder and unchanged records/lease files.
+R-13 now deletes the local archive receipt, finds its run through PG metadata, and
+uses archive_id for verified restore and owned-Attempt cleanup. This uses a real
+native model and the public Python PostgreSQL store; CLI archive composition and
+role/failure recovery are tested separately in tests/runtime/test_postgres_index.py.
 
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not

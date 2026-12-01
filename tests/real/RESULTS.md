@@ -4,6 +4,39 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 3 archive catalog after cc0a51e
+
+Delivered: nullable metadata columns in the existing run_archive table; explicit owner
+upgrade DDL; indexed list filters and latest-per-run selection; read/cleanup by archive ID;
+and opt-in test-run --archive with separate run/archive/cleanup results and storage-only
+recovery commands. Historical rows are not automatically backfilled. Application code
+never executes DDL and does not require UPDATE/DELETE/ALTER privileges.
+
+Validation:
+- Regular suite: **199 passed, 8 PostgreSQL skips** in 39.43 seconds, including the rebuilt
+  wheel and CLI storage outcome/replay tests (`.scratch/runtime-batch3-final.xml`).
+- Isolated PostgreSQL suite: **8 passed** in 8.87 seconds. It covers new indexes, filters,
+  stable tie ordering, filtering after deduplication, unknown historical identities,
+  pre-upgrade historical reads, idempotent upgrades and incompatible-column refusal.
+  Restricted-role tests prove SELECT/INSERT is sufficient, UPDATE/DELETE/ALTER are refused,
+  and metadata listing still works without permission to read archive_content.
+- A CLI composition test used real PostgreSQL with a deterministic model runner. Revoked
+  content SELECT permission caused a genuine post-commit readback failure; restoring the
+  permission and reading the same receipt recovered without another model execution or
+  another archive insert. The local scene remained until separately verified cleanup.
+- Real R-13: **1 passed** in 13.76 seconds. A native model file task was archived to real
+  PostgreSQL, its local receipt deleted, then located via metadata. The archive ID alone
+  supported byte-exact restore, cleanup query, owned-Attempt cleanup and log readback.
+  The original material file and canonical local record were preserved.
+
+Evidence: `.scratch/runtime-batch3-postgres-final.xml`,
+`.scratch/real_evidence/batch3/` and `.scratch/batch3/runtime_archive_upgrade.sql` (generated
+SQL preview for the database owner). The test server was stopped. No production schema,
+central credential binding or shared Runtime installation was changed. The real provider
+and PG test uses the public Python store API; the CLI composition test supplies its actual
+test-database binding. This does not claim a live deployment of the workstation credential
+binding, nor a full rerun of all 44 native cases.
+
 ## Batch 2 concurrency and parser follow-up
 
 Windows writers now use FileRenameInfoEx POSIX replacement, in addition to shared-delete

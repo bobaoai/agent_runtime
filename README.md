@@ -253,11 +253,56 @@ The existing PostgreSQL `runtime_run_archive_v1` manifest/content format and rec
 supported. Saving and independently reading back an archive do not change the run's outcome.
 The business schema and external project files remain outside Runtime cleanup ownership.
 
+The database owner upgrades an existing archive with `run_archive_upgrade_ddl(schema)`
+before using new indexed saves or lists. Apply its returned statements in one transaction;
+ordinary save/list/read never run DDL. Fresh `run_archive_ddl` includes the query columns
+and indexes. Existing archives stay readable before upgrade; existing rows' added columns
+remain null, and no automatic historical backfill runs. Applications still need only
+SELECT/INSERT on the same two tables. Missing query columns produce an explicit upgrade
+error instead of silently saving an unindexed new run.
+
 ```powershell
 agent-runtime-archive save --root C:\work\my_project --record C:\work\run.json --receipt-out C:\work\receipt.json
 agent-runtime-archive read --root C:\work\my_project --receipt C:\work\receipt.json --view log
 agent-runtime-archive cleanup --root C:\work\my_project --receipt C:\work\receipt.json --query
 ```
+
+Find archives without a local receipt:
+
+```powershell
+$catalog = agent-runtime-archive list --root C:\work\my_project --task summarize_note --latest-per-run --limit 20 | ConvertFrom-Json
+agent-runtime-archive read --root C:\work\my_project --archive-id $catalog.archives[0].archive_id --view tools
+```
+
+Filters include `--run-id`, `--request-id`, `--task`, `--status`, `--transport`, `--model`,
+`--since` and `--until`. Times require an explicit timezone and refer to archive time:
+since is inclusive, until exclusive. Model is the requested model; observed-model facts
+remain in the full record. Lists query only metadata, not manifest text or content bytes.
+Token columns contain normalized totals when reported; unknown/legacy counts remain null.
+The root supplies the DB binding, not an implicit project filter or authorization boundary.
+
+`--latest-per-run` chooses the latest archive for each known run_id before applying filters,
+with archive_id breaking time ties. Old rows without run_id remain separate. This does not
+promise deduplication of unidentified historical runs. `has_more` indicates more matching
+rows beyond the limit (1..1000). `read --archive-id` verifies stored manifest/content hashes
+and sizes; `--receipt` additionally checks the receipt's manifest digest. `reference_kind`
+reports the chosen entry. Cleanup also accepts `--archive-id` and keeps all ownership,
+root, stop, seal and fresh-readback checks.
+
+To explicitly archive after execution, add `--archive` to `agent-runtime-test-run`.
+`--archive-receipt-out FILE` selects a new receipt file; by default it is created beside
+the local run record. `--archive-cleanup` additionally requests owned-Attempt cleanup.
+With these options stdout is an envelope containing `run`, `archive`, `cleanup`,
+`receipt_path`, `recovery` and overall `status`. Without --archive, output stays unchanged.
+The run record is never rewritten with archive results. A failed requested stage exits
+nonzero; cancellation exits 130. Failed runs can still be archived successfully.
+
+Recovery commands only read/save/clean storage; they never execute a model. A readback
+failure points to the original receipt. A write error first checks the generated archive
+ID because a commit may have succeeded despite a connection error. If no receipt was
+returned, the outcome is unknown and recovery lists the run's archives. Fix the storage
+problem and establish whether an archive exists before making another save. All failures
+retain the local scene unless cleanup was separately verified and completed.
 
 These commands use the root's existing `run_archive` binding. The workstation's wscred
 binding remains available for existing installations. Other hosts can supply

@@ -21,7 +21,7 @@ are insert-only and kept; nothing here deletes them.
 from __future__ import annotations
 
 import argparse
-from datetime import timezone
+from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
@@ -36,6 +36,7 @@ from typing import Any, Callable, Mapping
 import uuid
 
 from .foundation.foundation_contract_validation import validate_id
+from .definitions import parse_json
 from .foundation.foundation_environment_setup import load_runtime_config
 from .foundation.foundation_json_encoding import write_stdout_line
 from .run_records import _IDENTITY, inspect_test_run_record
@@ -52,6 +53,10 @@ RUN_ARCHIVE_READING_SCHEMA_VERSION = "runtime_run_archive_reading_v1"
 RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION = "runtime_run_archive_cleanup_v1"
 RUN_ARCHIVE_DEFAULT_SCHEMA = "runtime_archive"
 RUN_ARCHIVE_VIEWS = ("summary", "output", "log", "tools")
+_INDEX_COLUMNS = {"run_id": "TEXT", "task_id": "TEXT", "task_version": "TEXT", "request_id": "TEXT",
+                  "transport": "TEXT", "model": "TEXT", "effort": "TEXT", "started_at_utc": "TIMESTAMPTZ",
+                  "ended_at_utc": "TIMESTAMPTZ", "input_tokens": "BIGINT", "output_tokens": "BIGINT"}
+_LIST_COLUMNS = ("archive_id", "archived_at_utc", "run_status", "workflow_execution_id", *_INDEX_COLUMNS)
 
 _SCHEMA = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _ARCHIVE_ID = re.compile(r"^run_archive_[0-9a-f]{32}$")
@@ -78,6 +83,66 @@ class RunArchiveCredentialError(RuntimeError):
         super().__init__(f"central credential client failed: {error_code}")
 
 
+class RunArchiveSchemaUpgradeRequired(RuntimeError):
+    """The database owner must apply run_archive_upgrade_ddl; callers never run DDL."""
+
+
+def _instant(value):
+    if value is None:
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
+    if not isinstance(parsed, datetime) or parsed.tzinfo is None:
+        raise ValueError("archive time filters require an ISO timestamp with a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _utc_text(value):
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") if isinstance(value, datetime) else value
+
+
+def _index_values(document):
+    values = []
+    usage = document.get("usage") or {}
+    for name, kind in _INDEX_COLUMNS.items():
+        value = document.get(name)
+        if kind == "TIMESTAMPTZ":
+            value = _instant(value)
+        elif kind == "BIGINT":
+            value = usage.get(name) if document.get("usage_format") == "normalized_tokens_v1" and isinstance(usage, dict) else None
+            if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
+                raise ValueError("invalid normalized archive token count")
+        else:
+            value = value if isinstance(value, str) and value else None
+        values.append(value)
+    return values
+
+
+def _query_indexes(schema):
+    return (f"CREATE INDEX IF NOT EXISTS run_archive_task_time_idx ON {schema}.run_archive (task_id, archived_at_utc DESC, archive_id DESC)",
+            f"CREATE INDEX IF NOT EXISTS run_archive_status_time_idx ON {schema}.run_archive (run_status, archived_at_utc DESC, archive_id DESC)",
+            f"CREATE INDEX IF NOT EXISTS run_archive_run_id_idx ON {schema}.run_archive (run_id, archived_at_utc DESC, archive_id DESC)")
+
+
+def run_archive_upgrade_ddl(schema=RUN_ARCHIVE_DEFAULT_SCHEMA) -> tuple[str, ...]:
+    """Owner-run, additive upgrade of the two-table archive. Apply as one transaction.
+
+    Existing index fields are checked, not silently accepted with incompatible types.
+    Old rows remain NULL; no historical backfill or application-role DDL is performed.
+    """
+    schema = _validate_schema(schema)
+    additions = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in _INDEX_COLUMNS.items())
+    expected = ", ".join(f"('{name}', '{'int8' if kind == 'BIGINT' else kind.lower()}')" for name, kind in _INDEX_COLUMNS.items())
+    check = f"""DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM (VALUES {expected}) AS expected(name, kind)
+            JOIN information_schema.columns AS actual ON actual.column_name = expected.name
+            WHERE actual.table_schema = '{schema}' AND actual.table_name = 'run_archive'
+            AND (actual.udt_name <> expected.kind OR actual.is_nullable <> 'YES')) THEN
+            RAISE EXCEPTION 'Runtime archive index columns have incompatible types or nullability';
+        END IF;
+    END $$"""
+    return (f"ALTER TABLE {schema}.run_archive {additions}", check, *_query_indexes(schema))
+
+
 def _sha256(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
@@ -100,7 +165,7 @@ def run_archive_ddl(schema: str = RUN_ARCHIVE_DEFAULT_SCHEMA, *, grant_role: str
         CREATE SCHEMA, the run_archive table (one row per saved run: its
         manifest bytes and SHA-256, the run's own status and execution id) and
         the archive_content table (one row per saved file: path, size, SHA-256
-        and bytes), then the grants. The database owner applies them once with
+        and bytes), metadata indexes, then the grants. The database owner applies them once with
         its own administrative connection.
     Raises:
         ValueError: schema or grant_role is not a lowercase identifier.
@@ -108,6 +173,7 @@ def run_archive_ddl(schema: str = RUN_ARCHIVE_DEFAULT_SCHEMA, *, grant_role: str
         None. Saving never runs DDL.
     """
     schema = _validate_schema(schema)
+    index_columns = ", ".join(f"{name} {kind}" for name, kind in _INDEX_COLUMNS.items())
     statements = [
         f"CREATE SCHEMA {schema}",
         f"""CREATE TABLE {schema}.run_archive (
@@ -117,7 +183,8 @@ def run_archive_ddl(schema: str = RUN_ARCHIVE_DEFAULT_SCHEMA, *, grant_role: str
             run_status TEXT NOT NULL,
             workflow_execution_id TEXT,
             manifest_json TEXT NOT NULL,
-            manifest_sha256 CHAR(64) NOT NULL CHECK (manifest_sha256 ~ '^[0-9a-f]{{64}}$')
+            manifest_sha256 CHAR(64) NOT NULL CHECK (manifest_sha256 ~ '^[0-9a-f]{{64}}$'),
+            {index_columns}
         )""",
         f"""CREATE TABLE {schema}.archive_content (
             archive_id TEXT NOT NULL REFERENCES {schema}.run_archive(archive_id),
@@ -129,6 +196,7 @@ def run_archive_ddl(schema: str = RUN_ARCHIVE_DEFAULT_SCHEMA, *, grant_role: str
             CHECK (octet_length(body) = size_bytes)
         )""",
     ]
+    statements.extend(_query_indexes(schema))
     if grant_role is not None:
         if type(grant_role) is not str or not _SCHEMA.fullmatch(grant_role):
             raise ValueError("grant_role must be a lowercase PostgreSQL role name")
@@ -192,19 +260,69 @@ class PostgresTestRunArchiveStore:
             raise ValueError("archive_id must be a code-generated run_archive_ identifier")
         if type(manifest_json) is not str or any(type(body) is not bytes for body in contents.values()):
             raise ValueError("manifest_json must be text and every content body bytes")
+        document = _record_document(contents[_RECORD_CONTENT_PATH]) if _RECORD_CONTENT_PATH in contents else {}
+        index = _index_values(document)
 
         def write(cursor: Any) -> None:
             cursor.execute(
                 f"INSERT INTO {self.schema}.run_archive (archive_id, archive_format, run_status, "
-                "workflow_execution_id, manifest_json, manifest_sha256) VALUES (%s, %s, %s, %s, %s, %s)",
+                "workflow_execution_id, manifest_json, manifest_sha256, " + ", ".join(_INDEX_COLUMNS) + ") VALUES (" +
+                ", ".join(["%s"] * (6 + len(index))) + ")",
                 (archive_id, RUN_ARCHIVE_FORMAT, run_status, workflow_execution_id, manifest_json,
-                 _sha256(manifest_json.encode("utf-8"))))
+                 _sha256(manifest_json.encode("utf-8")), *index))
             for content_path, body in contents.items():
                 cursor.execute(
                     f"INSERT INTO {self.schema}.archive_content (archive_id, content_path, size_bytes, sha256, body) "
                     "VALUES (%s, %s, %s, %s, %s)", (archive_id, content_path, len(body), _sha256(body), body))
 
-        self._transaction(write)
+        self._indexed_transaction(write)
+
+    def _indexed_transaction(self, operation, *, read_only=False):
+        try:
+            return self._transaction(operation, read_only=read_only)
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) == "42703":
+                raise RunArchiveSchemaUpgradeRequired(
+                    f"Archive schema {self.schema} needs owner-applied run_archive_upgrade_ddl before indexed writes/queries") from exc
+            raise
+
+    def list_archives(self, *, run_id=None, request_id=None, task_id=None, status=None, transport=None, model=None, since=None, until=None,
+                      limit=50, latest_per_run=False) -> dict:
+        """Query metadata only; latest-per-run selection precedes filters. Times are archive times."""
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(latest_per_run) is not bool:
+            raise ValueError("archive list limit must be 1..1000 and latest_per_run must be bool")
+        since, until = _instant(since), _instant(until)
+        if since and until and since >= until:
+            raise ValueError("since must be before until (exclusive)")
+        predicates, params = [], []
+        for column, value in (("run_id", run_id), ("request_id", request_id), ("task_id", task_id),
+                              ("run_status", status), ("transport", transport), ("model", model)):
+            if value is not None:
+                if not isinstance(value, str):
+                    raise ValueError("archive filters must be strings")
+                predicates.append(column + " = %s")
+                params.append(value)
+        for predicate, value in (("archived_at_utc >= %s", since), ("archived_at_utc < %s", until)):
+            if value is not None:
+                predicates.append(predicate)
+                params.append(value)
+        columns = ", ".join(_LIST_COLUMNS)
+        source = f"{self.schema}.run_archive"
+        prefix = ""
+        if latest_per_run:
+            key = "(NULLIF(run_id, '') IS NULL), COALESCE(NULLIF(run_id, ''), archive_id)"
+            prefix = f"WITH latest AS (SELECT DISTINCT ON ({key}) {columns} FROM {source} ORDER BY {key}, archived_at_utc DESC, archive_id DESC) "
+            source = "latest"
+        sql = prefix + f"SELECT {columns} FROM {source}"
+        if predicates:
+            sql += " WHERE " + " AND ".join(predicates)
+        sql += " ORDER BY archived_at_utc DESC, archive_id DESC LIMIT %s"
+        def read(cursor):
+            cursor.execute(sql, (*params, limit + 1))
+            return [dict(zip(_LIST_COLUMNS, map(_utc_text, row))) for row in cursor.fetchall()]
+        rows = self._indexed_transaction(read, read_only=True)
+        return {"schema_version": "runtime_archive_list_v1", "latest_per_run": latest_per_run,
+                "has_more": len(rows) > limit, "archives": rows[:limit]}
 
     def read_archive(self, archive_id: str) -> dict:
         """Read one archive and every content row through a new read-only transaction.
@@ -389,7 +507,7 @@ def _owned(folder: Path, attempt_id: str) -> bool:
 
 def _record_document(data: bytes):
     """A saved record's JSON: UTF-8 with or without BOM, or captured UTF-16, as inspect_test_run_record reads."""
-    return json.loads(data.decode("utf-16") if data.startswith((b"\xff\xfe", b"\xfe\xff")) else data.decode("utf-8-sig"))
+    return parse_json(data)
 
 
 def _record_source(record) -> tuple[bytes, dict, str | None]:
@@ -476,7 +594,7 @@ def _verified(read: dict, archive_id: str, *, manifest_sha256: str | None) -> tu
     if digest != read.get("manifest_sha256") or (manifest_sha256 is not None and digest != manifest_sha256):
         raise RunArchiveVerificationError("the archived manifest differs from its recorded SHA-256")
     try:
-        manifest = json.loads(manifest_json)
+        manifest = parse_json(manifest_json)
         record = manifest["record"]
         expected = {record["content_path"]: (record["size_bytes"], record["sha256"]),
                     **{item["content_path"]: (item["size_bytes"], item["sha256"]) for item in manifest["files"]}}
@@ -565,6 +683,7 @@ def save_test_run_archive(root: Path, record, *, receipt_out: Path, store=None) 
     contents = {_RECORD_CONTENT_PATH: record_bytes, **contents}
     receipt = {"schema_version": RUN_ARCHIVE_RECEIPT_SCHEMA_VERSION, "archive_id": archive_id,
                "archive_status": None, "error": None, "run_status": document["status"],
+               "run_id": document.get("run_id"),
                "workflow_execution_id": document.get("workflow_execution_id"), "root": str(root),
                "record_path": record_path, "record_sha256": _sha256(record_bytes),
                "attempt_ids": [entry["attempt_id"] for entry in attempts],
@@ -606,6 +725,22 @@ def _read_receipt(receipt) -> dict:
     return document
 
 
+def _archive_reference(receipt, archive_id):
+    if (receipt is None) == (archive_id is None):
+        raise ValueError("supply exactly one of receipt and archive_id")
+    if receipt is not None:
+        document = _read_receipt(receipt)
+        return document["archive_id"], document["manifest_sha256"], document
+    if type(archive_id) is not str or not _ARCHIVE_ID.fullmatch(archive_id):
+        raise ValueError("archive_id must be a run_archive_ identifier")
+    return archive_id, None, None
+
+
+def list_test_run_archives(root, *, store=None, **filters):
+    """List metadata from the root's archive binding; root is not a project filter."""
+    return _store_for(Path(root).resolve(), store).list_archives(**filters)
+
+
 def _relative_parts(content_path: str) -> tuple[str, ...]:
     parts = tuple(content_path.split("/"))
     if any(part in ("", ".", "..") or any(char in part for char in ":\\\x00") for part in parts):
@@ -628,13 +763,13 @@ def _extract(target: Path, manifest: dict, bodies: dict[str, bytes]) -> str:
     return str(target.resolve())
 
 
-def read_test_run_archive(root: Path, receipt, *, view: str = "summary", extract_to: Path | None = None,
+def read_test_run_archive(root: Path, receipt=None, *, archive_id=None, view: str = "summary", extract_to: Path | None = None,
                           store=None) -> dict:
     """Read a saved Test Run back from the central archive, verifying every byte again.
 
     Args:
         root: Host root whose run_archive binding locates the archive.
-        receipt: The receipt file (or object) save_test_run_archive wrote. Only
+        receipt: The receipt file (or object) save_test_run_archive wrote, or None with archive_id. Only
             its archive_id and manifest_sha256 are used; its archive_status is
             not trusted.
         view: summary, output or log, as inspect_test_run_record applies to the
@@ -660,16 +795,17 @@ def read_test_run_archive(root: Path, receipt, *, view: str = "summary", extract
     """
     if view not in RUN_ARCHIVE_VIEWS:
         raise ValueError(f"view must be one of {', '.join(RUN_ARCHIVE_VIEWS)}")
-    receipt = _read_receipt(receipt)
+    archive_id, expected_digest, receipt = _archive_reference(receipt, archive_id)
     if extract_to is not None:
         extract_to = _new_file(extract_to, "extract_to")
     store = _store_for(Path(root).resolve(), store)
-    read = store.read_archive(receipt["archive_id"])
-    manifest, bodies = _verified(read, receipt["archive_id"], manifest_sha256=receipt["manifest_sha256"])
+    read = store.read_archive(archive_id)
+    manifest, bodies = _verified(read, archive_id, manifest_sha256=expected_digest)
     record = _record_document(bodies[_RECORD_CONTENT_PATH])
     archive ={name: manifest[name] for name in ("run", "record", "attempts", "files", "archive_host",
                                                  "archive_binding")}
-    return {"schema_version": RUN_ARCHIVE_READING_SCHEMA_VERSION, "archive_id": receipt["archive_id"],
+    return {"schema_version": RUN_ARCHIVE_READING_SCHEMA_VERSION, "archive_id": archive_id,
+            "reference_kind": "receipt" if receipt is not None else "archive_id",
             "verified": True, "archived_at_utc": read["archived_at_utc"], "run_status": read["run_status"],
             "archive": archive, "record_inspection": inspect_test_run_record(record, view=view),
             "extracted_to": None if extract_to is None else _extract(extract_to, manifest, bodies)}
@@ -696,7 +832,7 @@ def _overlaps(target: Path, project_directory: str | None) -> bool:
         first.rstrip("\\/") + os.sep)
 
 
-def cleanup_test_run_archive(root: Path, receipt, *, query: bool = False, retention_hold: bool = False,
+def cleanup_test_run_archive(root: Path, receipt=None, *, archive_id=None, query: bool = False, retention_hold: bool = False,
                              store=None) -> dict:
     """Remove only this run's own Attempt folders after reading its archive back from the database again.
 
@@ -735,22 +871,21 @@ def cleanup_test_run_archive(root: Path, receipt, *, query: bool = False, retent
     if type(query) is not bool or type(retention_hold) is not bool:
         raise ValueError("query and retention_hold must be booleans")
     root = Path(root).resolve()
-    receipt = _read_receipt(receipt)
+    archive_id, expected_digest, receipt = _archive_reference(receipt, archive_id)
     workspace_root = Path(load_runtime_config(root)["attempt_workspace_root"]).resolve()
     store = _store_for(root, store)
     intent = "query" if query else "cleanup"
-    result = {"schema_version": RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION, "archive_id": receipt["archive_id"],
-              "intent": intent, "archive_verified": False, "run_status": receipt.get("run_status")}
+    result = {"schema_version": RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION, "archive_id": archive_id,
+              "intent": intent, "archive_verified": False, "run_status": receipt.get("run_status") if receipt else None}
     try:
-        manifest, _ = _verified(store.read_archive(receipt["archive_id"]), receipt["archive_id"],
-                                manifest_sha256=receipt["manifest_sha256"])
+        manifest, _ = _verified(store.read_archive(archive_id), archive_id, manifest_sha256=expected_digest)
     except Exception as exc:
         rows = [{"attempt_id": attempt_id, "workspace_path": None, "outcome": "retained",
                  "retained_reasons": ["archive_unavailable"], "failure_message": None}
-                for attempt_id in receipt["attempt_ids"]]
+                for attempt_id in (receipt["attempt_ids"] if receipt else [])]
         return {**result, "error": _safe_error(exc), "attempts": rows, "complete": False}
     if _same(manifest["root"]) != _same(root) or _same(manifest["attempt_workspace_root"]) != _same(workspace_root):
-        raise ValueError(f"archive {receipt['archive_id']} was saved for root {manifest['root']} with Attempt folders "
+        raise ValueError(f"archive {archive_id} was saved for root {manifest['root']} with Attempt folders "
                          f"in {manifest['attempt_workspace_root']}; clean it with that root")
     outcomes, facts = {}, {}
     for entry in manifest["attempts"]:
@@ -793,7 +928,7 @@ def cleanup_test_run_archive(root: Path, receipt, *, query: bool = False, retent
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The agent-runtime-archive grammar: save, read and cleanup."""
+    """The agent-runtime-archive grammar: save, list, read and cleanup."""
     parser = argparse.ArgumentParser(
         prog="agent-runtime-archive",
         description=("Save one finished Test Run record and its own Attempt folders to the central Runtime archive "
@@ -808,15 +943,31 @@ def build_parser() -> argparse.ArgumentParser:
                       help="After a verified save, run cleanup for the same receipt.")
     read = commands.add_parser("read", help="Read and verify a saved archive from the database.")
     read.add_argument("--root", type=Path, required=True)
-    read.add_argument("--receipt", type=Path, required=True)
+    reference = read.add_mutually_exclusive_group(required=True)
+    reference.add_argument("--receipt", type=Path)
+    reference.add_argument("--archive-id")
     read.add_argument("--view", choices=RUN_ARCHIVE_VIEWS, default="summary",
                       help="summary, output (result/failure), log (raw execution_log), or tools (derived native calls).")
     read.add_argument("--extract-to", type=Path, help="New folder to restore every archived file into.")
     cleanup = commands.add_parser("cleanup", help="Clean this run's own Attempt folders after a fresh readback.")
     cleanup.add_argument("--root", type=Path, required=True)
-    cleanup.add_argument("--receipt", type=Path, required=True)
+    reference = cleanup.add_mutually_exclusive_group(required=True)
+    reference.add_argument("--receipt", type=Path)
+    reference.add_argument("--archive-id")
     cleanup.add_argument("--query", action="store_true", help="Report what would be cleaned; delete nothing.")
     cleanup.add_argument("--hold", action="store_true", help="A downstream owner still needs the folders; keep them.")
+    listing = commands.add_parser("list", help="Query archive metadata without reading content bodies.")
+    listing.add_argument("--root", type=Path, required=True, help="Root providing the archive binding, not a project filter.")
+    listing.add_argument("--task", dest="task_id")
+    listing.add_argument("--run-id")
+    listing.add_argument("--request-id")
+    listing.add_argument("--status")
+    listing.add_argument("--transport")
+    listing.add_argument("--model")
+    listing.add_argument("--since", type=_instant, help="Inclusive archive time, ISO timestamp with timezone.")
+    listing.add_argument("--until", type=_instant, help="Exclusive archive time, ISO timestamp with timezone.")
+    listing.add_argument("--limit", type=int, default=50, help="Maximum rows, 1..1000.")
+    listing.add_argument("--latest-per-run", action="store_true", help="Choose latest archive per known run_id before filters; unknown old rows remain separate.")
     return parser
 
 
@@ -834,6 +985,8 @@ def main(argv=None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.command == "list" and not 1 <= args.limit <= 1000:
+        parser.error("--limit must be in 1..1000")
     if args.command == "save" and (os.path.lexists(args.receipt_out) or not args.receipt_out.parent.is_dir()):
         parser.error(f"--receipt-out must name a new file in an existing folder: {args.receipt_out}")
     if args.command == "read" and args.extract_to is not None and (
@@ -849,10 +1002,14 @@ def main(argv=None) -> int:
                 document = {"receipt": receipt, "cleanup": cleaned}
                 status = 0 if cleaned["complete"] else 1
         elif args.command == "read":
-            document = read_test_run_archive(args.root, args.receipt, view=args.view, extract_to=args.extract_to)
+            document = read_test_run_archive(args.root, args.receipt, archive_id=args.archive_id, view=args.view, extract_to=args.extract_to)
+            status = 0
+        elif args.command == "list":
+            document = list_test_run_archives(args.root, **{name: getattr(args, name) for name in
+                ("run_id", "request_id", "task_id", "status", "transport", "model", "since", "until", "limit", "latest_per_run")})
             status = 0
         else:
-            document = cleanup_test_run_archive(args.root, args.receipt, query=args.query, retention_hold=args.hold)
+            document = cleanup_test_run_archive(args.root, args.receipt, archive_id=args.archive_id, query=args.query, retention_hold=args.hold)
             status = 0 if document["complete"] else 1
     except KeyboardInterrupt:
         print(json.dumps({"error_type": "KeyboardInterrupt", "detail": "interrupted"}), file=sys.stderr)
@@ -873,6 +1030,7 @@ __all__ = [
     "open_configured_run_archive",
     "read_test_run_archive",
     "run_archive_ddl",
+    "run_archive_upgrade_ddl", "list_test_run_archives", "RunArchiveSchemaUpgradeRequired",
     "save_test_run_archive",
 ]
 

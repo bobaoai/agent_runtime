@@ -124,3 +124,15 @@ PG list/read → 一次归档失败的纯存储恢复 → 已验证档案下清�
 本地列表不新建索引、不写回状态；Windows 读句柄允许原子替换，避免高频查询阻止写入。
 tools 视图输出按调用 ID 合并的 `calls`，另列 `denied_actions` 与 `diagnostics`，而不是
 把开始/结束事件各算一次调用。实时进度继续复用原通道，不引入完整追踪器。
+
+## Batch 3 实施说明
+
+查询列直接位于 run_archive，随内容在同一事务 INSERT；索引值由已归档的运行记录生成。
+owner 独立升级函数增加可空列并核对已有列类型/可空性，旧行不自动回填。
+list 只读取元数据，支持运行/请求/任务/状态/Provider/模型及归档时间过滤；最新归档
+去重在过滤之前完成，时间相同时按 archive_id 排序，未知旧身份按归档行分别保留。
+
+read 和 cleanup 都支持 archive_id，避免找回档案后仍被丢失 receipt 阻塞。
+显式 test-run --archive 只组合既有存储操作，run 与 archive/cleanup 分开返回，
+回读失败先核验原档案，未知写入先查询提交结果；存储恢复不重新执行模型。
+生产升级仍由数据库 owner 负责，本轮实现和测试只使用隔离 PostgreSQL。

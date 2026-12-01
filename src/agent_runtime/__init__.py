@@ -10,6 +10,7 @@ _EXPORTS = {
     "setup_runtime": "foundation.foundation_environment_setup", "load_runtime_config": "foundation.foundation_environment_setup",
     "PostgresTestRunArchiveStore": "archive", "save_test_run_archive": "archive", "read_test_run_archive": "archive",
     "cleanup_test_run_archive": "archive", "run_archive_ddl": "archive",
+    "list_test_run_archives": "archive", "run_archive_upgrade_ddl": "archive",
 }
 __all__ = list(_EXPORTS)
 

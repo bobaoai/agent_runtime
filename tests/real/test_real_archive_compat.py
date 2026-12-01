@@ -115,22 +115,31 @@ def test_r13_real_run_postgres_archive_restore_and_cleanup(
 
         # Read back and extract through a brand-new connection factory
         fresh_store = PostgresTestRunArchiveStore.from_dsn(isolated_pg_url, schema=schema)
+        receipt_path.unlink()
+        catalog = fresh_store.list_archives(task_id=task.task_id, status="completed", latest_per_run=True)
+        evidence_recorder("r13_catalog", catalog)
+        assert len(catalog["archives"]) == 1
+        indexed = catalog["archives"][0]
+        archive_id = indexed["archive_id"]
+        assert indexed["run_id"] == record["run_id"] and indexed["task_version"] == task.version
+        assert indexed["request_id"] == record["request_id"]
+        assert indexed["input_tokens"] == record["usage"]["input_tokens"]
         restore_dir = tmp_path / "restored"
-        restored = read_test_run_archive(root, receipt_path, view="output", extract_to=restore_dir, store=fresh_store)
+        restored = read_test_run_archive(root, archive_id=archive_id, view="output", extract_to=restore_dir, store=fresh_store)
         assert restored["verified"] is True
         assert restored["record_inspection"]["output"] == record["output"]
         assert (restore_dir / "attempts" / attempt_id / "scratch" / "archive_note.txt").read_bytes() == orig_scratch_bytes
         assert (restore_dir / "attempts" / attempt_id / "materials" / "source.txt").read_bytes() == source_bytes
 
         # Dry-run cleanup query must not delete anything
-        query_res = cleanup_test_run_archive(root, receipt_path, query=True, store=fresh_store)
+        query_res = cleanup_test_run_archive(root, archive_id=archive_id, query=True, store=fresh_store)
         assert query_res["archive_verified"] is True
         assert query_res["complete"] is True
         assert query_res["attempts"][0]["outcome"] == "cleanable"
         assert ws_path.is_dir()
 
         # Real cleanup deletes ONLY the Attempt workspace, preserving record_path, material_root, and restore_dir
-        cleanup_res = cleanup_test_run_archive(root, receipt_path, query=False, store=fresh_store)
+        cleanup_res = cleanup_test_run_archive(root, archive_id=archive_id, query=False, store=fresh_store)
         assert cleanup_res["archive_verified"] is True
         assert cleanup_res["complete"] is True
         assert cleanup_res["attempts"][0]["outcome"] == "deleted"
@@ -139,7 +148,7 @@ def test_r13_real_run_postgres_archive_restore_and_cleanup(
         assert (material_root / "source.txt").read_bytes() == source_bytes
 
         # Archive remains readable after local Attempt folder cleanup
-        post_cleanup = read_test_run_archive(root, receipt_path, view="log", store=fresh_store)
+        post_cleanup = read_test_run_archive(root, archive_id=archive_id, view="log", store=fresh_store)
         assert post_cleanup["verified"] is True
         assert post_cleanup["record_inspection"]["execution_log"]["attempts"]
     finally:

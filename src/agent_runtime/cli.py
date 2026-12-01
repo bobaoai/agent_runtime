@@ -57,6 +57,49 @@ def _progress_printer():
     return observe
 
 
+def _archive_after_run(args, record):
+    """Compose existing storage operations; never change or re-execute the run."""
+    from uuid import uuid4
+    from .archive import save_test_run_archive, cleanup_test_run_archive, _safe_error
+    from .setup import _shell_command
+    receipt_path = (args.archive_receipt_out or Path(record["record_path"]).parent /
+                    ("archive_receipt_" + uuid4().hex + ".json")).absolute()
+    result = {"run": record, "archive": None, "cleanup": None, "receipt_path": str(receipt_path), "recovery": []}
+    cancelled = record["status"] == "cancelled"
+    root_args = ("--root", str(Path(args.root).resolve()))
+    try:
+        result["archive"] = save_test_run_archive(args.root, record["record_path"], receipt_out=receipt_path)
+    except (Exception, KeyboardInterrupt) as exc:
+        cancelled |= isinstance(exc, KeyboardInterrupt)
+        result["archive"] = {"archive_status": "unknown", "error": _safe_error(exc)}
+        result["recovery"].append({"when": "locate any committed archive before saving again",
+            "command": _shell_command("agent-runtime-archive", "list", *root_args, "--run-id", record["run_id"])})
+    receipt = result["archive"]
+    if receipt["archive_status"] == "readback_failed":
+        result["recovery"].append({"when": "retry verification of this same archive",
+            "command": _shell_command("agent-runtime-archive", "read", *root_args, "--receipt", str(receipt_path))})
+    elif receipt["archive_status"] == "write_failed":
+        result["recovery"].append({"when": "check whether the write committed despite the error",
+            "command": _shell_command("agent-runtime-archive", "read", *root_args, "--archive-id", receipt["archive_id"])})
+        new_receipt = receipt_path.with_name("archive_receipt_" + uuid4().hex + ".json")
+        result["recovery"].append({"when": "only if the archive is absent and storage is repaired",
+            "command": _shell_command("agent-runtime-archive", "save", *root_args, "--record", record["record_path"],
+                                      "--receipt-out", str(new_receipt))})
+    if receipt["archive_status"] == "verified" and args.archive_cleanup:
+        try:
+            result["cleanup"] = cleanup_test_run_archive(args.root, receipt)
+        except (Exception, KeyboardInterrupt) as exc:
+            cancelled |= isinstance(exc, KeyboardInterrupt)
+            result["cleanup"] = {"complete": False, "error": _safe_error(exc)}
+        if not result["cleanup"]["complete"]:
+            result["recovery"].append({"when": "inspect cleanup blockers without deleting anything",
+                "command": _shell_command("agent-runtime-archive", "cleanup", *root_args, "--receipt", str(receipt_path), "--query")})
+    succeeded = record["status"] == "completed" and receipt["archive_status"] == "verified"
+    succeeded &= not args.archive_cleanup or bool(result["cleanup"] and result["cleanup"]["complete"])
+    result["status"] = "cancelled" if cancelled else "completed" if succeeded else "failed"
+    return result
+
+
 def registry_main(argv=None):
     parser = _parser("Register and read versioned tasks. Definitions never select a model.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -162,12 +205,24 @@ def run_main(argv=None):
     parser.add_argument("--record-out", type=Path)
     parser.add_argument("--progress", action="store_true",
                         help="show PID, elapsed time and output byte counts on stderr; stdout remains result JSON")
+    parser.add_argument("--archive", action="store_true", help="After execution, explicitly save and verify its archive; return separate run/archive outcomes.")
+    parser.add_argument("--archive-receipt-out", type=Path, help="New receipt path; default is a new file beside the local run record.")
+    parser.add_argument("--archive-cleanup", action="store_true", help="With --archive, clean only owned Attempts after verified readback.")
     args = parser.parse_args(argv)
+    if not args.archive and (args.archive_receipt_out is not None or args.archive_cleanup):
+        parser.error("--archive-receipt-out and --archive-cleanup require --archive")
+    if args.archive_receipt_out and (os.path.lexists(args.archive_receipt_out) or not args.archive_receipt_out.parent.is_dir()):
+        parser.error("--archive-receipt-out must be a new file in an existing directory")
+    if args.archive_receipt_out and args.record_out and args.archive_receipt_out.resolve() == args.record_out.resolve():
+        parser.error("record output and archive receipt must be different files")
 
     def operation():
         from .runtime import run_task
-        if args.record_out and os.path.lexists(args.record_out):
-            raise FileExistsError("record output already exists")
+        if args.record_out:
+            if os.path.lexists(args.record_out):
+                raise FileExistsError("record output already exists")
+            if not args.record_out.parent.is_dir():
+                raise ValueError("record output parent directory does not exist")
         if args.workflow_ref:
             from .legacy import load_postgres_task
             task = load_postgres_task(args.root, {"workflow_release_ref": args.workflow_ref,
@@ -181,7 +236,7 @@ def run_main(argv=None):
             read_only_dependencies=args.read_only_dependency, command_permits=args.command_permit, request_id=args.request_id,
             progress_observer=_progress_printer() if args.progress else None)
         _new_output(args.record_out, result)
-        return result
+        return _archive_after_run(args, result) if args.archive else result
     return _perform(operation)
 
 

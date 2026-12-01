@@ -208,3 +208,24 @@ exclusive acquisitions. Single-record reads share the snapshot mechanism. Bad lo
 records/config, timestamp ordering, sealing conflict reporting and native trace edge
 cases were corrected. Validation: 192 regular passes / 3 PG skips and 3/3 real concurrent
 inspection cases; see RESULTS.md for evidence and filesystem coverage limits.
+
+## Batch 3 archive lookup and execution handoff
+
+The existing two-table archive now stores queryable run/task/request/provider/model/time
+and normalized token metadata in the same transaction as content. Existing rows remain
+nullable until an owner chooses a separate backfill. run_archive_upgrade_ddl returns
+additive, type-checked SQL for explicit owner use; old archive reads work before upgrade,
+while new indexed writes/queries report that an upgrade is required.
+
+archive list filters metadata without reading blobs, and latest-per-run picks the newest
+known run_id before filters with stable archive_id tie ordering. read and cleanup accept
+archive_id directly while retaining content verification and cleanup ownership checks.
+test-run --archive returns separate run/archive/cleanup outcomes; readback failures retry
+the original reference, and write errors are checked for a possible committed archive
+before resaving. None of these recovery paths reruns a model or alters the run record.
+
+Validation: 199 regular passes / 8 PostgreSQL skips; all 8 isolated PostgreSQL tests passed;
+real R-13 passed including receipt loss, catalog lookup, byte restoration and cleanup.
+The database server was stopped. Production DDL and shared installation remain separate
+deployment actions; the generated upgrade preview is under `.scratch/batch3/`.
+Batch 4 declared deliverables/context capture remains planned.

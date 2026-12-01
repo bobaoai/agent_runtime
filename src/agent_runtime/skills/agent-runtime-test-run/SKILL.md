@@ -39,5 +39,13 @@ Windows 调用自己的后台进程随调用结束，持久服务应由项目的
 - `agent-runtime-archive read --root ROOT --receipt RECEIPT --view log`
 - 清理请求先用 `cleanup --root ROOT --receipt RECEIPT --query` 核对集合，再执行已获授权的清理。
 
+历史查找用 `agent-runtime-archive list --root ROOT --task TASK --latest-per-run`；
+拿到 archive_id 后，read/cleanup 可用 `--archive-id ID`，不依赖本地 receipt 文件。
+新查询列需要数据库 owner 执行 `run_archive_upgrade_ddl`；普通命令不执行 DDL。
+用户要求执行后归档时，在 test-run 加 `--archive`，需要清理再加 `--archive-cleanup`。
+返回的 run、archive、cleanup 分别报告，不把归档失败说成模型失败。按 recovery 中的
+纯存储命令核查；readback_failed 先读原 receipt，未知提交先按 run_id/ archive_id 查询，
+不要为了补归档重新调用模型。`--latest-per-run` 仅对已知 run_id 去重，老记录不猜身份。
+
 归档和任务结果分别报告。清理仅限核验归属、停止和归档读回的 Runtime 现场；
 不删除业务项目、业务数据库或别人的运行文件。用户已明确授权的操作不重复索取确认。
