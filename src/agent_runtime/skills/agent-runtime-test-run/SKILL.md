@@ -19,6 +19,9 @@ metadata:
 所有 preset 默认使用无 OS sandbox 的宿主权限；Codex 默认 host，无需额外切换。
 仅调用者明确传入 `--codex-execution-mode configured` 才选择 Codex sandbox。
 
+长任务可加 `--progress`，向 stderr 显示 PID、耗时和输出字节数；stdout 仍是结果 JSON。
+进度不包含工具参数或原始日志正文，未显示更新不代表模型没有推进；以最终记录为准。
+
 `--request-id ID` 对同一请求复用已保存的终态；改变输入或配置时不能复用该 ID。
 已有运行结果未知或停止未确认时，Runtime 会拒绝自动再执行。先用记录检查，
 只有用户意图明确需要重新执行时才用新请求，不能为了让命令成功而换 ID。

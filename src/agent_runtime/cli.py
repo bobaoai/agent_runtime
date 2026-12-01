@@ -40,6 +40,23 @@ def _parser(description):
     return parser
 
 
+def _progress_printer():
+    """Display bounded process facts on stderr; never echo provider text or arguments."""
+    last_elapsed = -float("inf")
+
+    def observe(snapshot):
+        nonlocal last_elapsed
+        if (snapshot.update_trigger not in {"process_started", "process_finished", "observation_stopped"}
+                and snapshot.elapsed_seconds - last_elapsed < 1):
+            return
+        last_elapsed = snapshot.elapsed_seconds
+        print(f"runtime pid={snapshot.process_id} elapsed={snapshot.elapsed_seconds:.1f}s "
+              f"stdout={snapshot.stdout_byte_count}B stderr={snapshot.stderr_byte_count}B "
+              f"state={'running' if snapshot.process_running else 'stopped'}", file=sys.stderr, flush=True)
+
+    return observe
+
+
 def registry_main(argv=None):
     parser = _parser("Register and read versioned tasks. Definitions never select a model.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -143,6 +160,8 @@ def run_main(argv=None):
                              "(escape regex metacharacters, not a shell glob); unsupported by Codex")
     parser.add_argument("--request-id")
     parser.add_argument("--record-out", type=Path)
+    parser.add_argument("--progress", action="store_true",
+                        help="show PID, elapsed time and output byte counts on stderr; stdout remains result JSON")
     args = parser.parse_args(argv)
 
     def operation():
@@ -159,7 +178,8 @@ def run_main(argv=None):
             timeout=args.run_timeout_seconds, cli_path=args.cli_path, project_directory=args.project_directory,
             native_project=args.native_project, codex_execution_mode=args.codex_execution_mode,
             material_root=args.material_root, materials=None if args.all_materials else args.material,
-            read_only_dependencies=args.read_only_dependency, command_permits=args.command_permit, request_id=args.request_id)
+            read_only_dependencies=args.read_only_dependency, command_permits=args.command_permit, request_id=args.request_id,
+            progress_observer=_progress_printer() if args.progress else None)
         _new_output(args.record_out, result)
         return result
     return _perform(operation)

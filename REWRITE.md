@@ -150,3 +150,25 @@ tools for Antigravity R-04/R-15, actual command execution for R-04b, and the int
 Claude Bash exposure. Antigravity still advertises all 60 tools despite its frontmatter;
 this is documented rather than treated as verified tool isolation. Details and original
 full-run evidence remain in [real acceptance results](tests/real/RESULTS.md).
+
+## Batch 1 installation and observation
+
+The framework review and D1-D4 choices are recorded in
+[the delivery plan](docs/runtime_v03_delivery_plan.md). Lease occupancy is not proof
+of a live CLI; trace failures are not automatically permission denials; latest-per-run
+deduplication must state its historical coverage; end-of-run file capture is not an
+atomic project snapshot. These corrections govern subsequent batches.
+
+Batch 1 adds explicit `agent-runtime-setup --smoke` with a caller-selected provider,
+model and effort. It makes one nonce-checked structured call through run_task and
+keeps the ordinary record, without registration or retries. Default setup remains
+model-free and now emits valid installed smoke templates. `test-run --progress` uses
+the existing channel for throttled PID/time/byte facts on stderr; stdout stays JSON.
+It does not parse or print provider tool arguments. Operator Skills and README agree.
+
+Validation: 169 passed, 3 PostgreSQL skips. Installed/native run: 6 passed, 1 failed
+because the former Antigravity model/effort selection was rejected. A separate smoke
+using its current native catalogue's gemini-4-carbon-low / low passed; the test default
+now names that model. Claude/Codex installed smoke and real wheel-only CLI progress
+passed. Evidence and the initial test-venv dependency correction are retained in
+[RESULTS.md](tests/real/RESULTS.md). Later batches remain planned, not implemented.

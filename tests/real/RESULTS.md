@@ -4,6 +4,51 @@ Validation date: 2026-12-01, Asia/Shanghai.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## Batch 1 after 77bdb0a
+
+The revised engineering decisions and later-batch gates are in
+[the delivery plan](../../docs/runtime_v03_delivery_plan.md). Batch 1 delivers
+installed `setup --smoke`, valid setup next-step templates and stderr-only
+`test-run --progress`, without a new parser or service.
+
+Regular regression: **169 passed, 3 PostgreSQL skips** in 33.04 seconds, including
+wheel packaging/compatibility, smoke mismatch/failure/cancellation, CLI progress
+throttling, and a real Windows child completing even when its progress sink fails.
+Both updated packaged operator Skills passed validation.
+
+Installed/native acceptance initially found a test-environment defect: the new venv
+used --no-deps and did not inherit jsonschema from the parent venv. Those three
+smoke failures happened before model execution. The fixture now installs the wheel
+and its declared dependencies normally into a fresh venv, with no system packages.
+
+With the correct installation, the seven-case run finished **6 passed, 1 failed**
+in 75.81 seconds. Claude/Codex installed smoke passed, all three setup/idempotence
+checks passed, and the wheel-only registry/run/inspect flow passed with real progress
+on stderr and valid JSON on stdout. Antigravity rejected the previously tested
+gemini-3.8-flash-low / low combination before generating output. Its native catalogue
+no longer listed that model; it listed gemini-4-carbon-low. An explicit separate
+installed smoke with gemini-4-carbon-low / low passed in 50.11 seconds including
+venv setup. The fixture default was updated to that verified choice; Runtime has
+no model fallback or automatic retry. The seven-case run remains recorded as 6/7.
+
+Observed native versions: Claude Code **2.1.333**, standalone Codex **0.166.0**,
+Antigravity **1.5.20**. Claude used claude-sonnet-5-5 / low and Codex gpt-6-astra / low.
+The new Antigravity model was smoke-tested; the rest of its previous preset matrix
+was not rerun for this Batch 1 change. The suite now collects 41 cases; this is not
+a new full-suite acceptance claim.
+
+Private evidence:
+- `.scratch/runtime-batch1.xml`: regular regressions.
+- `.scratch/real_evidence/batch1/`: original missing-dependency fixture failures.
+- `.scratch/real_evidence/batch1_installed/`: seven-case 6/7 run and preserved failed
+  Antigravity record `r17_antigravity_failed.json`.
+- `.scratch/real_evidence/batch1_agy_catalog/`: explicit current-model installed
+  smoke, record, XML and summary.
+
+The new smoke test preserves returned run records before asserting success, including
+future failures. No shared Runtime installation, production database, package release
+or remote branch was changed by this acceptance.
+
 ## Command-policy follow-up after f6657bc
 
 On the same date, the adapter correction passed **23 real cases, 0 failed,

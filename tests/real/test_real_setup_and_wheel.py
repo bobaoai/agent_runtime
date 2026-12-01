@@ -90,18 +90,11 @@ def test_r01_real_setup_discovers_probes_and_is_idempotent(
     assert config_path.read_bytes() == config_bytes_first
 
 
-@pytest.mark.real_full
-def test_r02_built_wheel_cli_entrypoints_execute_real_model(
-    tmp_path: Path,
-    any_primary_provider: RealProviderConfig,
-    evidence_recorder,
-) -> None:
-    """R-02: Build wheel, import ONLY from extracted wheel, run registry -> test-run -> inspect with real CLI."""
+@pytest.fixture(scope="module")
+def built_wheel(tmp_path_factory):
     if importlib.util.find_spec("build") is None:
         pytest.skip("unverified: 'build' package is not installed in this Python environment")
-
-    cfg = any_primary_provider
-    wheel_src = tmp_path / "wheel_src"
+    wheel_src = tmp_path_factory.mktemp("real_wheel") / "source"
     shutil.copytree(REPO_ROOT / "src", wheel_src / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for filename in ("pyproject.toml", "README.md", "LICENSE"):
         shutil.copyfile(REPO_ROOT / filename, wheel_src / filename)
@@ -114,10 +107,60 @@ def test_r02_built_wheel_cli_entrypoints_execute_real_model(
         timeout=120,
     )
     assert build_proc.returncode == 0, build_proc.stdout + build_proc.stderr
-    wheel_path = next((wheel_src / "dist").glob("*.whl"))
+    return next((wheel_src / "dist").glob("*.whl"))
+
+
+@pytest.fixture(scope="module")
+def installed_setup(built_wheel, tmp_path_factory):
+    folder = tmp_path_factory.mktemp("installed_runtime")
+    venv = folder / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, timeout=90)
+    scripts = venv / ("Scripts" if os.name == "nt" else "bin")
+    python = scripts / ("python.exe" if os.name == "nt" else "python")
+    result = subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", str(built_wheel)],
+                            cwd=folder, capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    check = subprocess.run([str(python), "-I", "-c", "import agent_runtime,jsonschema;print(agent_runtime.__file__)"],
+                           cwd=folder, capture_output=True, text=True, timeout=15)
+    assert check.returncode == 0 and Path(check.stdout.strip()).resolve().is_relative_to(venv.resolve()), check.stderr
+    return scripts / ("agent-runtime-setup.exe" if os.name == "nt" else "agent-runtime-setup")
+
+
+@pytest.mark.real_smoke
+@pytest.mark.parametrize("transport", ALL_PROVIDERS)
+def test_r17_installed_smoke_is_one_nonce_checked_call(tmp_path, installed_setup, provider_config, evidence_recorder, transport):
+    cfg = provider_config(transport)
+    root = tmp_path / "smoke project"
+    environment = dict(os.environ)
+    environment.pop("PYTHONPATH", None)
+    result = subprocess.run([str(installed_setup), "--root", str(root), "--provider", _SETUP_PROVIDER_ARG[transport],
+        _SETUP_PATH_FLAG[transport], str(cfg.program), "--smoke", "--model", cfg.model, "--effort", cfg.effort,
+        "--run-timeout-seconds", "120"], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=180)
+    report = json.loads(result.stdout)
+    if report.get("smoke", {}).get("record_path"):
+        evidence_recorder(f"r17_{transport}", read_json(report["smoke"]["record_path"]))
+    assert result.returncode == 0 and report["smoke"]["status"] == "passed", (report, result.stderr)
+    record = read_json(report["smoke"]["record_path"])
+    assert_completed_record(record, transport=transport, requested_model=cfg.model)
+    workspace = Path(record["attempt_workspaces"][0]["workspace_path"])
+    assert record["output"] == read_json(workspace / "input.json")
+    assert len(list((root / ".runtime/runs").glob("*/record.json"))) == 1
+    assert not (root / ".runtime/tasks").exists()
+    assert not any("conformance_pattern_examples" in step for step in report["next_steps"])
+
+
+@pytest.mark.real_full
+def test_r02_built_wheel_cli_entrypoints_execute_real_model(
+    tmp_path: Path,
+    any_primary_provider: RealProviderConfig,
+    evidence_recorder,
+    built_wheel,
+) -> None:
+    """R-02: Wheel-only registry/run/inspect with real model and stderr progress."""
+    cfg = any_primary_provider
 
     wheel_site = tmp_path / "wheel_site"
-    with zipfile.ZipFile(wheel_path) as archive:
+    with zipfile.ZipFile(built_wheel) as archive:
         archive.extractall(wheel_site)
 
     work_root = tmp_path / "work_root"
@@ -200,6 +243,7 @@ rc_run = run_main([
     "--material-root", {str(material_root)!r},
     "--all-materials",
     "--run-timeout-seconds", "180",
+    "--progress",
     "--record-out", {str(record_out)!r},
 ])
 assert rc_run == 0, f"run_main failed: {{rc_run}}"
@@ -224,6 +268,8 @@ Path({str(inspect_out)!r}).write_text(buf.getvalue(), encoding="utf-8")
         timeout=240,
     )
     assert run_proc.returncode == 0, f"wheel CLI pipeline failed:\nSTDOUT:\n{run_proc.stdout}\nSTDERR:\n{run_proc.stderr}"
+    assert "runtime pid=" in run_proc.stderr and "elapsed=" in run_proc.stderr
+    assert len([json.loads(line) for line in run_proc.stdout.splitlines() if line.strip()]) == 2
 
     record = read_json(record_out)
     evidence_recorder(f"r02_{cfg.transport}", record)

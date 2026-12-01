@@ -3,8 +3,9 @@
 The command is agent-runtime-setup. It composes existing pieces only:
 setup_runtime (operator Skills), load_runtime_config (the one host config),
 the Runtime process runner (native program start, short status probes) and the
-existing MCP connection validators. It writes nothing but setup_runtime's files
-and the selected fields of root/.runtime/config.json, and keeps no other state.
+existing MCP connection validators. Default setup writes its files and selected
+config fields only. Explicit --smoke also makes one model call and retains its
+ordinary Runtime record and Attempt, without registering a business task.
 """
 
 from __future__ import annotations
@@ -351,12 +352,11 @@ def _next_steps(root: Path, providers: dict, connections: dict) -> list[str]:
     for transport, report in providers.items():
         if not report["started"]:
             continue
-        extra = ("--model", "<model>", "--effort", "<effort>") if transport in ("codex_cli", "antigravity_cli") else ()
-        steps.append(f"Agent (after any human steps above): verify {transport} with one real model call using the "
-                     "packaged check: " + _shell_command(
-                         sys.executable, "-m", "agent_runtime.testing.conformance_pattern_examples", "run",
-                         "--pattern", "structured_output", "--transport", transport, "--cli-path", report["program"],
-                         *extra, "--root", "<new examples folder>"))
+        provider = next(name for name, values in _TRANSPORTS.items() if values == (transport,))
+        steps.append(f"Agent (after any human steps above): choose model and effort, replace the placeholders, "
+                     f"then verify {transport} with one real model call: " + _shell_command(
+                         sys.executable, "-m", "agent_runtime.setup", "--root", str(root), "--provider", provider,
+                         _PATH_FLAGS[transport], report["program"], "--smoke", "--model", "<model>", "--effort", "<effort>"))
     steps.append("Agent: run the project's registered task (see the agent-runtime-test-run Skill): " + _shell_command(
         "agent-runtime-test-run", "--root", str(root), "--selection", "<selection file>", "--input", "<input file>")
         + "; a task that declares an MCP connection is the check that its data calls work.")
@@ -380,11 +380,32 @@ def _mcp_name(value: str) -> str:
     return value
 
 
+def _smoke(root, *, transport, program, model, effort, timeout):
+    """One explicit tool-free nonce check, using the ordinary run record as evidence."""
+    from uuid import uuid4
+    from .definitions import TaskDefinition
+    from .runtime import run_task
+
+    nonce = uuid4().hex
+    schema = {"type": "object", "properties": {"nonce": {"type": "string"}},
+              "required": ["nonce"], "additionalProperties": False}
+    task = TaskDefinition("runtime_setup_smoke", "v1",
+        "Return the exact input.nonce as the plain-text nonce field of the structured output. Use no tools.",
+        schema, schema)
+    record = run_task(root, task, {"nonce": nonce}, transport=transport, cli_path=program,
+                      model=model, effort=effort, timeout=timeout)
+    passed = record["status"] == "completed" and record["output"] == {"nonce": nonce}
+    return {"status": "passed" if passed else "failed", "run_status": record["status"],
+            "transport": transport, "run_id": record["run_id"], "record_path": record["record_path"],
+            "failure_detail": record["failure_detail"] if record["status"] != "completed" else
+                              None if passed else {"error_type": "SmokeOutputMismatch", "message": "nonce did not match"}}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-runtime-setup", description=(
         "Prepare a project root for Runtime: install the operator Skills, record the native Claude/Codex/Antigravity "
         "programs and selected MCP connections in root/.runtime/config.json, and report what is still missing. "
-        "It never logs in, approves tools or calls a model."))
+        "It never logs in or approves tools. Only explicit --smoke calls a model."))
     parser.add_argument("--root", required=True, type=Path, help="Project root to prepare (created when absent).")
     parser.add_argument("--provider", required=True, choices=sorted(_TRANSPORTS), help="CLI(s) to prepare: claude, codex, both (Claude and Codex) or antigravity (agy; structured_output and file_review only, no MCP).")
     parser.add_argument("--claude-path", type=Path, help="Native claude.exe to record; replaces the configured program. Default: the configured program, else PATH, else the npm package.")
@@ -392,6 +413,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--antigravity-path", type=Path, help="Native agy.exe to record; replaces the configured program. Default: the configured program, else PATH, else %%LOCALAPPDATA%%\\agy\\bin\\agy.exe.")
     parser.add_argument("--mcp", action="append", default=[], type=_mcp_name, metavar="NAME", help="Existing MCP connection to add for each selected provider (repeatable). Unselected connections are never read or changed.")
     parser.add_argument("--mcp-config", type=Path, metavar="FILE", help="Explicit source for --mcp: an existing Runtime config (mcp_servers.<transport>.<name>, copied with its tool, approval and environment-name choices) or a Claude mcpServers file. Without it Codex reads codex mcp get NAME --json.")
+    parser.add_argument("--smoke", action="store_true", help="After successful preparation, make one real tool-free nonce check; keeps its run record and uses model quota.")
+    parser.add_argument("--model", help="Model for --smoke (required; one provider at a time).")
+    parser.add_argument("--effort", help="Effort for --smoke (required).")
+    parser.add_argument("--run-timeout-seconds", type=int, help="Timeout for --smoke; default 120 seconds.")
     return parser
 
 
@@ -416,9 +441,20 @@ def main(argv=None):
     what was already written), 2 means invalid arguments, 130 interruption.
     Preparation is not verification: login status, a found program or a
     configured MCP connection do not prove a model or data call works.
+    With --smoke, successful preparation is followed by one real nonce check;
+    its result is separate under smoke. This does not verify MCP or business tasks.
     """
     parser = build_parser()
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.smoke:
+        if args.provider == "both":
+            parser.error("--smoke needs one provider; run separate commands for Claude and Codex")
+        if not args.model or not args.model.strip() or not args.effort or not args.effort.strip():
+            parser.error("--smoke requires explicit --model and --effort")
+        if args.run_timeout_seconds is not None and args.run_timeout_seconds < 1:
+            parser.error("--run-timeout-seconds must be positive")
+    elif args.model is not None or args.effort is not None or args.run_timeout_seconds is not None:
+        parser.error("--model, --effort and --run-timeout-seconds require --smoke")
     if args.mcp_config is not None and not args.mcp_config.is_file():
         parser.error(f"--mcp-config must name an existing file: {args.mcp_config}")
     if args.mcp_config is not None and not args.mcp:
@@ -480,6 +516,18 @@ def main(argv=None):
             report["changed_paths"].append(str(config_path))
         report["next_steps"] = _next_steps(root, report["providers"], report["mcp_servers"])
         report["status"] = "incomplete" if missing else "prepared"
+        if args.smoke:
+            report["note"] = "Smoke verifies one tool-free model call only; MCP and business task acceptance are separate."
+            report["smoke"] = {"status": "not_run", "reason": "preparation_incomplete"}
+            if not missing:
+                try:
+                    report["smoke"] = _smoke(root, transport=transports[0],
+                        program=report["providers"][transports[0]]["program"], model=args.model,
+                        effort=args.effort, timeout=args.run_timeout_seconds or 120)
+                except Exception as exc:
+                    report["smoke"] = {"status": "failed", "error_type": type(exc).__name__, "detail": str(exc)}
+                if report["smoke"]["status"] != "passed":
+                    report["status"] = "incomplete"
     except KeyboardInterrupt:
         report["error"] = {"error_type": "KeyboardInterrupt", "detail": "setup interrupted"}
         print(json.dumps(report, indent=2))
@@ -487,6 +535,8 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         report["error"] = {"error_type": type(exc).__name__, "detail": str(exc)}
     print(json.dumps(report, indent=2))
+    if report.get("smoke", {}).get("run_status") == "cancelled":
+        return 130
     return 0 if report["status"] == "prepared" else 1
 
 

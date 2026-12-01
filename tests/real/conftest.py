@@ -53,7 +53,7 @@ _EFFORT_ENV = {
 _DEFAULT_MODELS = {
     "claude_cli": "claude-sonnet-5-5",
     "codex_cli": "gpt-6-astra",
-    "antigravity_cli": "gemini-3.8-flash-low",
+    "antigravity_cli": "gemini-4-carbon-low",
 }
 _DEFAULT_EFFORTS = {
     "claude_cli": "low",

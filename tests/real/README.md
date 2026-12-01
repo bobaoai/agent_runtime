@@ -10,12 +10,20 @@ python -B -m pytest -v -rs tests/real -m real_smoke
 python -B -m pytest -v -rs tests/real
 ```
 
-There are 19 test functions / 38 parameterized cases: 14 smoke and 24 full.
+There are 20 test functions / 41 parameterized cases: 17 smoke and 24 full.
 For a subset, set AGENT_RUNTIME_REAL_PROVIDERS to comma-separated transport names.
 AGENT_RUNTIME_REAL_EVIDENCE_DIR saves run records and real_summary.json.
 Optional native executable overrides are AGENT_RUNTIME_CLAUDE_BIN,
 AGENT_RUNTIME_CODEX_BIN and AGENT_RUNTIME_ANTIGRAVITY_BIN. Model/effort overrides are
 listed in conftest.py. Use a complete test venv with the project test extras.
+The Antigravity fixture now selects gemini-4-carbon-low / low, verified from this
+host's current `agy models` catalogue; the former gemini-3.8-flash-low selection
+was rejected during Batch 1 acceptance. Override the model explicitly when your
+native catalogue differs. Runtime itself does not silently substitute models.
+
+R-17 installs the built wheel and its declared dependencies in a fresh isolated venv
+and runs the installed setup --smoke entry from outside the checkout for each CLI.
+R-02 checks that real task progress is on stderr while stdout stays JSON.
 
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not

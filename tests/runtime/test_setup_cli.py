@@ -88,7 +88,8 @@ def test_fresh_project_records_the_npm_package_program_and_repeat_writes_nothing
     for host in (".agents", ".claude"):
         for skill in ("agent-runtime-usage", "agent-runtime-registration", "agent-runtime-test-run"):
             assert (root / host / "skills" / skill / "SKILL.md").is_file()
-    assert any("conformance_pattern_examples" in step and str(program) in step for step in report["next_steps"])
+    assert any("agent_runtime.setup" in step and "--smoke" in step and str(program) in step for step in report["next_steps"])
+    assert not any("conformance_pattern_examples" in step for step in report["next_steps"])
     before = (root / ".runtime" / "config.json").read_bytes()
 
     code, again = _setup(capsys, "--root", root, "--provider", "claude")

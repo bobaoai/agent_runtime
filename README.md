@@ -36,6 +36,21 @@ To select an existing MCP connection, use `--mcp NAME`; an explicit source can b
 with `--mcp-config FILE`. Setup preserves the selected connection's native configuration.
 Provider authentication and service authorization remain owned by the CLI and service.
 
+Ordinary setup does not call a model. To explicitly verify one signed-in provider,
+use the installed smoke check with a model and effort you have selected:
+
+```powershell
+agent-runtime-setup --root C:\work\my_project --provider claude --smoke --model claude-sonnet-5-5 --effort low --run-timeout-seconds 120
+```
+
+Use `codex` or `antigravity` with its model for another provider. Smoke accepts one
+provider at a time, makes one tool-free call, checks an exact random nonce, and keeps
+the ordinary run record at the returned `smoke.record_path`. It does not register a
+task, retry the model, or verify MCP/business tasks. Model calls use normal account
+quota. Setup and smoke results are reported separately; a failed check exits nonzero,
+and cancellation exits 130. Setup's generated command templates explicitly mark
+the model/effort placeholders that must be replaced.
+
 ## Register a task
 
 The small Python API accepts a complete task definition:
@@ -96,6 +111,11 @@ agent-runtime-inspect --test-run-record C:\work\run.json --view log
 `--workflow NAME --version VERSION` remains an alias for selecting a registered task.
 `--task NAME` is equivalent. Without a version, the latest registered task version is
 selected once. Saved selections bind an exact version and content hash.
+
+Add `--progress` to see the native PID, elapsed time and captured stdout/stderr byte
+counts on stderr. Stdout remains one result JSON document. Progress shows process
+facts, not model reasoning or tool arguments; quiet output does not imply a stalled
+model. The final record is authoritative even if a display update is dropped.
 
 Model, effort and `--run-timeout-seconds` resolve from explicit call arguments, then
 `.runtime/execution_parameters/workflows/<task_id>.json`, then `workspace.json` in the same
