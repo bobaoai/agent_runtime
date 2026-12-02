@@ -38,6 +38,9 @@ def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database)
     reopened = PostgresTestRunArchiveStore.from_dsn(database[0], schema=database[1])
     restored = read_test_run_archive(tmp_path, receipt, view="output", store=reopened)
     assert restored["record_inspection"]["output"] == record["output"]
+    assert restored["record_inspection"]["execution_parameter_sources"] == record["execution_parameter_sources"]
+    assert restored["record_inspection"]["run_timeout_seconds"] == record["run_timeout_seconds"]
+    assert restored["record_inspection"]["configuration"] == record["configuration"]
     tools = read_test_run_archive(tmp_path, receipt, view="tools", store=reopened)
     assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
 

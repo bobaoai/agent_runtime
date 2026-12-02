@@ -2,7 +2,7 @@
 
 > 中文文档：[文档总目录](designDoc/README.md) · [架构与设计说明书](designDoc/architecture_zh.md) · [部署与运维手册（Runbook）](docs/runbook.md) · [可运行业务样例与真实测试指南](examples/README.md)
 
-`agent-runtime-core 0.3.0.dev2` runs one versioned task through Claude Code, Codex or
+`agent-runtime-core 0.3.0.dev3` (unreleased candidate) runs one versioned task through Claude Code, Codex or
 Antigravity and saves its result and execution evidence. The task owner supplies
 instructions, schemas, business resources and acceptance criteria.
 
@@ -253,6 +253,13 @@ provider starts. Input, prompt and output bytes are retained in its owned Attemp
 The record includes actual provider output, raw stdout/stderr bytes (base64), reported
 usage, configuration, exit/stop facts and failure details. Business correctness remains
 with the task owner; technical `completed` is not a business approval.
+
+The dev3 candidate also records `execution_parameter_sources` for transport/model/effort/
+timeout at resolution time, plus `run_timeout_seconds` and
+`configuration.mcp_connection_sha256` for the selected native connection objects actually
+passed to the CLI. Inspect and archive read preserve these facts. Old records remain
+unknown and are never backfilled during replay. See [evidence semantics](docs/runtime_batch5.md)
+for canonical JSON hashing, Codex's enforced `enabled=true`, and the environment-value boundary.
 
 New records label `usage_format=normalized_tokens_v1`. `usage` has five counters:
 `input_tokens` (total input, including caches), `ordinary_input_tokens`,

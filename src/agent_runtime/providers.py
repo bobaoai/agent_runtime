@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import json_bytes
+from .definitions import digest, json_bytes
 from .foundation.foundation_json_encoding import decode_cli_event
 from .invocation.invocation_schema_projection import claude_native_output_schema, codex_native_output_schema, task_plane_output_schema
 
@@ -95,6 +95,7 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
     config = {"transport": transport, "model": model, "effort": effort, "preset": task.preset,
               "native_project": native_project, "working_directory": str(cwd), "read_directories": reads,
               "write_directories": write_roots, "mcp_connections": list(connections),
+              "mcp_connection_sha256": {name: digest(json_bytes(item["config"])) for name, item in connections.items()},
               "sandbox_enabled": transport == "codex_cli" and codex_execution_mode == "configured",
               "filesystem_scope": "task_directed" if native_project or (transport == "codex_cli" and codex_execution_mode == "host") else "provider_configured"}
     schema = task_plane_output_schema(task.output_schema)
@@ -151,6 +152,7 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
             if set(entry) & {"env", "http_headers", "bearer_token"}:
                 raise ValueError("Codex MCP secrets must use environment references")
             entry["enabled"] = True
+            config["mcp_connection_sha256"][name] = digest(json_bytes(entry))
             options.append(f"mcp_servers.{name}=" + _toml(entry))
         sandbox = ["-s", "danger-full-access"] if codex_execution_mode == "host" else ["-s", "read-only"]
         if tools and codex_execution_mode != "host":

@@ -4,6 +4,43 @@ Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev3 candidate: execution evidence required by a real consumer (2026-12-02)
+
+Samaya/elsai-eval's existing acceptance checks need Runtime-resolved parameter origins
+and per-connection MCP hashes. These facts have no substitute in the published dev2
+record: re-reading configuration or copying caller arguments would not establish them.
+The dev3 candidate adds only execution_parameter_sources, the resolved timeout budget,
+and configuration.mcp_connection_sha256 at the existing resolution/CLI assembly points.
+Inspect and archive read return the stored facts. No registry/service/schema or old
+Workflow compatibility layer was added; request_id fingerprints and old replay records
+are unchanged. Connection hashes cover the native per-server object, including Codex's
+forced enabled=true, not environment values or Provider-internal defaults.
+
+Validation:
+
+- **27 focused checks passed** (`.scratch/evidence-dev3-focused.xml`), covering CLI
+  parameter precedence, mutation of configuration after completion, default origins,
+  old-record replay with no fabricated evidence, and hashes compared with the actual
+  Claude control JSON / parsed Codex TOML observed at the process launch seam.
+- **291 passed, 0 failed, 0 skipped** with the isolated PG suite included
+  (`.scratch/evidence-dev3-full.xml`, 66.51s). The real PG roundtrip also checks that
+  inspect returns the saved sources, timeout and configuration. Test server stopped.
+- Real R06 MCP calls on Claude and Codex: **2 passed**, 24.57s
+  (`.scratch/evidence-dev3-real-fixed.xml`). Actual server audit logs contain the
+  selected nonce; the unselected server has no calls. Persisted hashes match the native
+  connection objects, and all four explicit parameters retain layer=call after cleanup.
+- The first real R06 run completed both model/MCP calls but the newly added assertion
+  raised NameError due to a missing json import (**2 failed**,
+  `.scratch/evidence-dev3-real.xml`). The test import was fixed and the two cases rerun
+  explicitly. Original records remain under `.scratch/evidence-dev3-real/`; final
+  records are under `.scratch/evidence-dev3-real-fixed/`. No production workaround,
+  relaxed business assertion or automatic model retry was introduced.
+
+This is an unpushed candidate for review; shared Runtime remains 0.3.0.dev2. Public
+governance-runner migration belongs to its governing source/installation workflow.
+Cross-project CI_JOB_TOKEN access from consumer project 831 to Runtime project 785
+has not been established or changed; local installation is not proof of that access.
+
 ## PG task-store CLI review closeout (2026-12-02)
 
 An independent reviewer found two CLI-boundary gaps missed by the previous library-level

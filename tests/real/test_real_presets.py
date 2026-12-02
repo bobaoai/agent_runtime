@@ -469,3 +469,14 @@ def test_r06_mcp_data_exposes_only_declared_server(
         f"declared probe MCP server did not record a real call: {calls!r}"
     )
     assert not unselected_audit.exists(), "undeclared MCP server was unexpectedly invoked"
+    # These facts must come from Runtime's completed invocation, after control files close.
+    import hashlib
+    import json
+    native = json.loads((root / ".runtime/config.json").read_text(encoding="utf-8"))["mcp_servers"][transport]["probe"]["config"]
+    if transport == "codex_cli":
+        native["enabled"] = True
+    expected_hash = hashlib.sha256(json.dumps(native, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+    assert record["configuration"]["mcp_connection_sha256"] == {"probe": expected_hash}
+    assert all(source == {"layer": "call", "file": None} for source in record["execution_parameter_sources"].values())
+    assert record["run_timeout_seconds"] == 180

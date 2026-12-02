@@ -1,9 +1,11 @@
 # Agent Runtime 部署与运维手册（Runbook）
 
-- 适用版本：`agent-runtime-core 0.3.0.dev2`（Windows 11 / PowerShell / Python 3.11+）
+- 适用版本：`agent-runtime-core 0.3.0.dev3`（Windows 11 / PowerShell / Python 3.11+）
 - 架构设计参考：[designDoc/architecture_zh.md](../designDoc/architecture_zh.md)
 - 业务样例集：[examples/README.md](../examples/README.md)
 - Batch 5 操作与限制：[本地到期丢弃、PG 任务定义、AGY 原生项目](runtime_batch5.md)
+
+dev3 为待审候选，尚未更新共享安装；当前发布版本为 `0.3.0.dev2`。
 
 本手册面向业务接入人员、操作员和数据库管理员，按 **安装接入 → PG 归档部署与升级 → 日常执行 → 本地观测与检索 → 故障排查与纯存储恢复** 顺序组织，所有命令均为 Windows PowerShell 可直接复用形态。
 
@@ -26,10 +28,10 @@
 
 ```powershell
 # 仅本地执行与检查
-python -m pip install .\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl
+python -m pip install .\dist\agent_runtime_core-0.3.0.dev3-py3-none-any.whl
 
 # 需要 PostgreSQL 归档能力
-python -m pip install ".\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl[postgres]"
+python -m pip install ".\dist\agent_runtime_core-0.3.0.dev3-py3-none-any.whl[postgres]"
 
 # 需要本地 MCP 工具与 PostgreSQL 归档
 python -m pip install ".[cli_tools,postgres]"

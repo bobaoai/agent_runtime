@@ -85,6 +85,27 @@ AGY MCP 的独立探测：1.5.21 直接拒绝 `--settings` 中的 `mcpServers`�
 
 ## 验证证据
 
+### dev3 候选：消费方需要的运行期证据
+
+Samaya/elsai-eval 的实际验收要求促成以下小补充，当前尚未发布：
+
+- `record.execution_parameter_sources`：四项 `transport_kind` / `model_id` /
+  `reasoning_profile` / `run_timeout_seconds` 各自的 `{layer, file}`，layer 为
+  `call`、`workflow`、`workspace` 或 `default`。在本次参数解析时生成，文件来源携带实际路径，
+  call/default 的 file 为 null。值仍从 record 的 transport/model/effort 读取；超时上限新增
+  `record.run_timeout_seconds`，表示解析出的本次调用预算，不是观测到的实际耗时。
+- `record.configuration.mcp_connection_sha256`：连接名到 SHA-256 的映射，只包含本次选中的连接。
+  摘要对象是 Runtime 最终交给 CLI 的**单个连接配置对象**，使用 UTF-8、ensure_ascii=False、
+  sort_keys=True、separators=(",", ":") 的规范 JSON。Claude 对应 mcp.json 中该服务器的对象；
+  Codex 对应最终 mcp_servers.NAME 对象，**包括 Runtime 强制的 enabled=true**。
+  不包含 environment_keys 列表或其环境变量值；配置中的变量引用按声明字符串参与摘要。
+  这证明 Runtime 传出的配置，不声称取得了 Provider 内部默认值或服务端完整配置。
+
+普通 CLI 结果、canonical record、inspect 和归档 read 均保留这些字段；没有额外查询服务。
+旧记录缺失时保持未知，重放不会追填证据。新字段不进入既有 request_id 请求指纹，
+同一已完成请求仍返回其首次运行的原始事实。公共治理 runner 的适配属于治理调用方维护面，
+Runtime 不恢复旧 Workflow Python API。
+
 常规测试、隔离 PostgreSQL、真实 Provider 结果分别记在 `tests/real/RESULTS.md`。
 首次 R20 暴露的计量失败与修复后的复测分别保留，不把历史失败改写成通过。
 本批不更新共享安装，不更改中央 PG；部署门禁沿用 Batch 1–4 的要求。
