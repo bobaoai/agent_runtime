@@ -1,6 +1,6 @@
 # Agent Runtime v0.3 架构与设计说明书
 
-- 适用版本：`agent-runtime-core 0.3.0.dev1`（Windows 11 / Python 3.11+）
+- 适用版本：`agent-runtime-core 0.3.0.dev2`（Windows 11 / Python 3.11+）
 - 实现基线：`f1b8d6d`（含 Batch 5）；更新于 2026-12-02。
 - 产品宪章：[the_charter.md](the_charter.md)
 - 迁移与退役边界：[MIGRATION.md](../MIGRATION.md)
