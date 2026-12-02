@@ -9,6 +9,7 @@ from . import __version__
 from .definitions import (PRESETS, TaskDefinition, json_bytes, load_selection, load_task, ordinary_path,
                           read_json, register_task, task_from_source, task_selection)
 from .foundation.foundation_json_encoding import write_stdout_line
+from .task_store import _store_name
 
 
 def _new_output(path, document):
@@ -31,7 +32,8 @@ def _perform(operation):
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        text = json_bytes({"error_type": type(exc).__name__, "detail": str(exc)}).decode() + "\n"
+        from .archive import _safe_error
+        text = json_bytes(_safe_error(exc)).decode() + "\n"
         buffer = getattr(sys.stderr, "buffer", None)
         if buffer is not None:
             buffer.write(text.encode("utf-8"))
@@ -136,12 +138,12 @@ def registry_main(argv=None):
         command.add_argument("--mcp-connection", action="append", default=[])
         command.add_argument("--max-attempts", type=int, default=1)
         command.add_argument("--selection-out", type=Path)
-        command.add_argument("--store", help="Named PostgreSQL release_stores binding; default is local registration.")
+        command.add_argument("--store", type=_store_name, help="Named PostgreSQL release_stores binding; default is local registration.")
     register = commands.add_parser("register")
     register.add_argument("--root", required=True, type=Path)
     register.add_argument("--bundle", required=True, type=Path)
     register.add_argument("--selection-out", type=Path)
-    register.add_argument("--store")
+    register.add_argument("--store", type=_store_name)
     for name in ("load", "select"):
         command = commands.add_parser(name)
         command.add_argument("--root", required=True, type=Path)
@@ -152,13 +154,13 @@ def registry_main(argv=None):
         command.add_argument("--raw", action="store_true", help="read stored definition data, including retired Workflow shapes")
         command.add_argument("--version")
         command.add_argument("--selection-out", type=Path)
-        command.add_argument("--store")
+        command.add_argument("--store", type=_store_name)
     args = parser.parse_args(argv)
-    if args.store and (getattr(args, "selection", None) or getattr(args, "raw", False) or getattr(args, "kind", "task") != "task"):
+    if args.store is not None and (getattr(args, "selection", None) or getattr(args, "raw", False) or getattr(args, "kind", "task") != "task"):
         parser.error("--store uses a v0.3 task id/version; it cannot accompany --selection, --raw or legacy --kind")
 
     def save(task):
-        if not args.store:
+        if args.store is None:
             return register_task(args.root, task)
         from .task_store import open_task_store, postgres_task_selection
         open_task_store(args.root, args.store).register(task)
@@ -198,7 +200,7 @@ def registry_main(argv=None):
                     raise ValueError("--raw uses --id/--workflow and optional --kind/--version")
                 from .definitions import load_raw_definition
                 return {"raw_definition": load_raw_definition(args.root, args.workflow or args.id, args.version, kind=args.kind)}
-            if args.store:
+            if args.store is not None:
                 from .task_store import open_task_store, postgres_task_selection
                 task = open_task_store(args.root, args.store).load(args.workflow or args.id, args.version)
                 selection = postgres_task_selection(args.store, task)
@@ -225,7 +227,7 @@ def run_main(argv=None):
     parser.add_argument("--workflow-sha256")
     parser.add_argument("--release-database-url-env")
     parser.add_argument("--release-schema")
-    parser.add_argument("--definition-store", help="Load --task from this named PostgreSQL release_stores binding.")
+    parser.add_argument("--definition-store", type=_store_name, help="Load --task from this named PostgreSQL release_stores binding.")
     parser.add_argument("--version")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
@@ -256,7 +258,7 @@ def run_main(argv=None):
     parser.add_argument("--max-deliverable-bytes", type=int)
     parser.add_argument("--max-deliverable-total-bytes", type=int)
     args = parser.parse_args(argv)
-    if args.definition_store and not args.task_id:
+    if args.definition_store is not None and not args.task_id:
         parser.error("--definition-store requires --task; selections already carry their store")
     context = {}
     for item in args.context_tag:
@@ -292,7 +294,7 @@ def run_main(argv=None):
             from .legacy import load_postgres_task
             task = load_postgres_task(args.root, {"workflow_release_ref": args.workflow_ref,
                 "workflow_release_sha256": args.workflow_sha256}, database_url_env=args.release_database_url_env, schema=args.release_schema)
-        elif args.definition_store:
+        elif args.definition_store is not None:
             from .task_store import open_task_store
             task = open_task_store(args.root, args.definition_store).load(args.task_id, args.version)
         else:
