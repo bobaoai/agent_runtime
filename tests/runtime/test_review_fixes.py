@@ -45,6 +45,8 @@ def test_every_preset_defaults_to_no_os_sandbox(tmp_path, task, transport, prese
     elif transport == "claude_cli":
         assert call.configuration["settings"]["sandbox"]["enabled"] is False
         assert "Bash" not in call.argv[call.argv.index("--tools") + 1].split(",")
+        wire_rules = call.argv[call.argv.index("--allowedTools") + 1:call.argv.index("--settings")]
+        assert call.configuration["allowed_tools"] == ([] if wire_rules == [""] else wire_rules)
     else:
         assert call.configuration["settings"]["enableTerminalSandbox"] is False
         assert "command(*)" in call.configuration["settings"]["permissions"]["deny"]

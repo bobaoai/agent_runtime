@@ -30,9 +30,10 @@ def database():
             connection.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
-def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database):
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli"])
+def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database, transport):
     _, _, store = database
-    record = run_task(tmp_path, task, {}, cli_path=sys.executable, process_runner=FakeCLI())
+    record = run_task(tmp_path, task, {}, transport=transport, model="test-model", effort="low", cli_path=sys.executable, process_runner=FakeCLI())
     receipt = save_test_run_archive(tmp_path, record, receipt_out=tmp_path / "receipt.json", store=store)
     assert receipt["archive_status"] == "verified", receipt
     reopened = PostgresTestRunArchiveStore.from_dsn(database[0], schema=database[1])
@@ -41,6 +42,9 @@ def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database)
     assert restored["record_inspection"]["execution_parameter_sources"] == record["execution_parameter_sources"]
     assert restored["record_inspection"]["run_timeout_seconds"] == record["run_timeout_seconds"]
     assert restored["record_inspection"]["configuration"] == record["configuration"]
+    assert restored["record_inspection"]["identity"]["input_sha256"] == record["input_sha256"]
+    if transport == "codex_cli":
+        assert restored["record_inspection"]["configuration"]["shell_tool"] is False
     tools = read_test_run_archive(tmp_path, receipt, view="tools", store=reopened)
     assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
 

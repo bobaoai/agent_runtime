@@ -4,6 +4,42 @@ Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev3 candidate: persist emitted CLI controls (2026-12-02)
+
+Runtime already passed Codex's shell_tool and other native controls to the CLI,
+but did not retain all of them in configuration. The candidate now shares values
+between CLI assembly and saved configuration: Codex non-MCP -c settings, shell_tool
+and sandbox mode; Claude allowedTools and permission mode; all providers' program,
+output mode and standalone flags; and AGY's explicit agent selection. The existing
+input digest is copied to the record and inspect identity. No new authorization
+layer, permission expansion, database schema or old-record backfill was added.
+These are emitted controls, not a claim about inherited policy or actual tool use.
+
+Validation:
+
+- **304 passed, 0 failed, 0 skipped** (`.scratch/tool-evidence-full.xml`, 91.78s),
+  including all **14 isolated PostgreSQL cases** and the distribution tests.
+  The PG roundtrip preserves configuration and input_sha256 for Claude and Codex;
+  the test server was stopped. No central database was used.
+- The final **12 boundary tests passed** (`.scratch/tool-evidence-boundary.xml`),
+  comparing persisted settings with parsed actual CLI arguments and AGY's control
+  JSON read during execution. They include failed execution and old-record replay.
+- A comparison against providers.py at `1fc5335` found **38 valid combinations
+  with identical native argument semantics/stdin**, **58 identical rejections**,
+  and **0 differences** (`.scratch/tool-policy-differential.json`). This is a
+  preparation-level comparison, not 96 model calls.
+- Real Codex structured output, Claude prompt-only JSON and Claude selected-MCP
+  calls passed. The initial Codex file-review call returned the correct output,
+  but its global temporary-directory census failed while other Runtime tests
+  were running (**3 passed, 1 failed**, `.scratch/tool-evidence-real.xml`).
+  The census could not establish ownership of those directories. R04 now uses
+  a private temporary parent and retains its no-leak assertion; its explicit
+  Codex rerun **passed** (`.scratch/tool-evidence-real-isolated.xml`, 19.79s).
+  Both original and rerun evidence are retained. No model assertion was relaxed.
+
+Shared installed Runtime remains **0.3.0.dev2**; this is an unpublished dev3
+candidate. AGY has boundary coverage in this change, not a new real-CLI rerun.
+
 ## dev3 candidate: execution evidence required by a real consumer (2026-12-02)
 
 Samaya/elsai-eval's existing acceptance checks need Runtime-resolved parameter origins

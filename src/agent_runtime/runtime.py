@@ -233,7 +233,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     attempt_identity={"attempt_id": attempt_id, "run_id": run_id, "task_id": task.task_id})
         archive_path = attempt / "archive" / "execution_record.json"
         record = {"schema_version": "runtime_run_record_v1", "run_id": run_id, "task_id": task.task_id,
-                  "task_version": task.version, "definition_sha256": task.sha256, "request_id": requested,
+                  "task_version": task.version, "definition_sha256": task.sha256, "input_sha256": identity["input_sha256"], "request_id": requested,
                   "status": "running", "persistence": "local", "lease_scope": "record_lifetime", "started_at_utc": utc_now_instant(),
                   "model": options["model_id"], "effort": options["reasoning_profile"], "transport": transport,
                   "run_timeout_seconds": options["run_timeout_seconds"], "execution_parameter_sources": parameter_sources,

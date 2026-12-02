@@ -22,7 +22,7 @@ from .definitions import ordinary_path, read_json, safe_name, parse_json
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
 TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools")
-_IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
+_IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "input_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
              "execution_profile_ref", "execution_profile_sha256", "workflow_execution_id", "module_run_id",
              "attempt_id", "model", "effort", "runtime_version")
 

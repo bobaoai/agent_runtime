@@ -58,6 +58,25 @@
 
 ---
 
+### 3.4 启动配置如何随运行记录保存
+
+`prepare_call` 同时生成启动参数与 `configuration`；配置值由两者共用，并在调用执行器前写入运行记录。stdout/stderr 是 CLI 的输出，不会自动保存启动命令。`configuration` 保存 Runtime 实际组装的显式配置，不能据此声称已观测到 Provider 的全部最终权限。
+
+| 保存位置 | 对应的启动事实 |
+| --- | --- |
+| `configuration.cli_program` / `output_mode` / `cli_flags` | 交给执行器的程序标识、选定输出模式、无值命令开关；程序标识不等于 OS 解析后的二进制身份。 |
+| Codex `configuration.settings` | 实际 `-c` 覆写的非 MCP 值，保留原生点号键，包括审批、网页搜索、功能开关及显式文件权限配置。 |
+| Codex `configuration.shell_tool` / `sandbox_mode` | 前者直接取自 `settings["features.shell_tool"]`；后者是实际 `-s` 参数，使用权限配置替代 `-s` 时为 `null`。`shell_tool` 不是完整工具许可清单。 |
+| Claude `configuration.tools` / `allowed_tools` / `permission_mode` / `settings` | 分别对应 `--tools`、`--allowedTools`、`--permission-mode`、`--settings` 的实际值。 |
+| Antigravity `configuration.settings` / `agent` | 实际写入控制文件的设置，以及显式 `--agent` 选择；未指定 Agent 时为 `null`。原始流回报的 Agent 另存 `provider_log.observed_agent`。 |
+| `configuration.mcp_connections` / `mcp_connection_sha256` | 所选连接名及最终原生连接配置摘要；Codex 另存 `disabled_host_mcp`。不保存原始连接配置或环境变量值。 |
+
+运行记录还保存已解析的参数来源与超时，并复用已计算的输入摘要为 `input_sha256`；`input.json`、`prompt.txt` 原本就保存在 Attempt 中。`inspect` 与归档读取返回保存的事实，旧记录缺失字段保持未知，不按当前代码补算。
+
+宿主继承规则、服务端授权及实际工具调用仍需各自的证据；例如 AGY 的 Agent frontmatter 不能证明其实际暴露工具集合。本次不新增权限模型，不保存完整 argv。测试在执行器边界对照实际参数／控制文件与落盘值，Codex 新增了未记录的非 MCP `-c` 项时会直接失败。
+
+---
+
 ## 4. Schema 投影与还原（`invocation_schema_projection.py`）
 
 原生 CLI 的 `--json-schema` / `--output-schema` 仅支持 JSON Schema Draft 2020-12 的严格子集，本模块在**不放宽最终校验**的前提下完成安全投影：
