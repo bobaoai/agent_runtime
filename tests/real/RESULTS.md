@@ -192,7 +192,7 @@ are reflected in the documents; fixed test-count inventories were removed.
 Implemented explicit Windows local expiry discard (preview by default), one-table PG
 task definitions, AGY native-project code_change, and `inspect --providers` backed by
 the same preflight rules used for execution. Existing permission ranges and default
-OS-sandbox-off behavior remain. Details: [Batch 5 operations](../../docs/runtime_batch5.md).
+OS-sandbox-off behavior remain. Details: [user guide](../../docs/user-guide.md) and [architecture](../../docs/architecture.md).
 
 Validation on 2026-12-01:
 
@@ -416,8 +416,8 @@ stdout. Console streams, original templates and records are retained under
 
 ## Batch 1 after 77bdb0a
 
-The revised engineering decisions and later-batch gates are in
-[the delivery plan](../../docs/runtime_v03_delivery_plan.md). Batch 1 delivers
+The revised engineering decisions and later-batch gates are consolidated in
+[architecture](../../docs/architecture.md) and [CHANGELOG](../../CHANGELOG.md). Batch 1 delivers
 installed `setup --smoke`, valid setup next-step templates and stderr-only
 `test-run --progress`, without a new parser or service.
 
