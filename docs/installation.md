@@ -1,6 +1,6 @@
 # 统一安装与部署手册
 
-本手册覆盖 **Agent Runtime for Windows（`agent-runtime-core 0.3.0.dev3`）** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。所有命令均可直接在 Windows PowerShell 中执行。
+本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev3` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
 
 ---
 
@@ -38,24 +38,29 @@
 
 ### 2.2 安装命令
 
-生产或共享环境推荐从已发布的 wheel 安装：
+共享环境使用已发布的 `0.3.0.dev2` wheel。以下假设已将发布文件下载到当前目录的 `dist/`：
 
 ```powershell
 # 仅本地执行与观测
-python -m pip install .\dist\agent_runtime_core-0.3.0.dev3-py3-none-any.whl
+python -m pip install .\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl
 
 # 含 PostgreSQL 归档／任务库支持（团队部署推荐）
-python -m pip install ".\dist\agent_runtime_core-0.3.0.dev3-py3-none-any.whl[postgres]"
+python -m pip install ".\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl[postgres]"
 
-# 从源码目录安装全部功能依赖（含本地 MCP 工具样例）
+```
+
+验证未发布的 dev3 候选时，在独立测试虚拟环境中从当前源码目录安装：
+
+```powershell
+# 候选源码安装，含本地 MCP 工具样例与 PostgreSQL 支持
 python -m pip install ".[cli_tools,postgres]"
 ```
 
 ### 2.3 验证安装与 5 个命令行入口
 
 ```powershell
-# 验证惰性导入（仅需标准库）与版本
-python -I -S -c "import agent_runtime; print(agent_runtime.__version__)"
+# 验证当前 Python 环境中实际安装的版本
+python -I -c "import agent_runtime; print(agent_runtime.__version__)"
 
 # 验证全部 5 个控制台入口
 agent-runtime-setup --help

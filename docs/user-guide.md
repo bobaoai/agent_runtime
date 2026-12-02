@@ -112,6 +112,8 @@ agent-runtime-test-run `
 
 > 也可只选择部分文件：用多个 `--material sub/doc1.md --material sub/doc2.md` 替代 `--all-materials`；若需共享只读依赖目录可追加 `--read-only-dependency DIR`。
 
+依赖目录须在调用时显式传入；仅写入 `.runtime/config.json` 的 `read_only_dependencies` 不会自动加入本次调用。
+
 ### 2.3 `code_change`（业务项目读写与交付物采集）
 
 必填 `--project-directory`（Runtime 绝不删除或清理该目录），按需开启 `--native-project` 与 `--deliverable`：

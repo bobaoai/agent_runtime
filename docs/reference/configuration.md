@@ -1,6 +1,6 @@
 # 配置文件契约参考手册
 
-Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维可维护的 JSON 配置文件：**主配置 `config.json`** 与**可选执行参数文件 `execution_parameters/*.json`**。所有配置均拒绝未知字段、拒绝重复 JSON 键、绝不展开 `~`，且严禁存放明文密钥。
+Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维可维护的 JSON 配置文件：**主配置 `config.json`** 与**可选执行参数文件 `execution_parameters/*.json`**。两类配置均拒绝未知字段，路径不展开 `~`，且严禁存放明文密钥。主配置拒绝重复 JSON 键；执行参数文件目前对重复键采用最后一个值，编写时应保持键名唯一。
 
 ---
 
@@ -68,7 +68,7 @@ Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维�
 | --- | --- | --- |
 | `provider_cli_paths` | `{}` | 键仅限 `claude_cli`、`codex_cli`、`antigravity_cli`；值为非空无 NUL 路径字符串（相对路径相对于 `root` 解析）；Windows 上须指向原生 `.exe` |
 | `attempt_workspace_root` | `<root>/.runtime/attempt_workspaces` | 非空无 NUL 路径字符串（相对路径相对于 `root` 解析）；不得与业务 `project_directory` 或 `read_only_dependencies` 重叠 |
-| `read_only_dependencies` | `[]` | 目录路径字符串列表；用于非原生项目的默认只读依赖（调用方显式传 `()` 可覆盖为空） |
+| `read_only_dependencies` | `[]` | 保留的目录配置，`load_runtime_config` 会解析并返回路径列表，但 `run_task` 与 CLI 不自动继承。执行时须显式传 `read_only_dependencies=(...)` 或 `--read-only-dependency DIR`；省略调用参数表示不附加依赖。 |
 | `mcp_servers` | `{}` | 顶层键仅限 `claude_cli`、`codex_cli`（Antigravity 暂不支持）。连接名匹配 `^[a-z0-9_-]{1,64}$`，禁止保留名 `runtime_commands`/`runtime_tools`。每项为 `{"config": {...}, "environment_keys": [...]}`；`environment_keys` 每项匹配 `^[A-Za-z_][A-Za-z0-9_]{0,127}$`。<br>• **Codex**：`config` 仅允许白名单字段（`command`, `args`, `cwd`, `url`, `startup_timeout_sec`, `tool_timeout_sec`, `enabled`, `enabled_tools`, `disabled_tools`, `default_tools_approval_mode`, `env_vars`, `bearer_token_env_var`, `env_http_headers`），**拒绝明文字段** `env`/`http_headers`/`bearer_token`，且所有引用变量必须列入 `environment_keys`。<br>• **Claude**（经 `setup` 导入校验）：`config` 仅允许 `type`（`stdio`/`http`/`sse`）、`command`、`args`、`env`、`url`、`headers`；`env` 与 `headers` 值须包含 `${VAR}` 环境变量引用。 |
 | `release_stores` | `{}` | 命名 PostgreSQL 任务定义库定位表：键名匹配 `^[a-z0-9_-]{1,64}$`（允许 `aux`、`-shared` 等逻辑名）；值必须恰好包含 `database_url_env`（环境变量名）与 `schema`（`^[a-z_][a-z0-9_]{0,62}$`）。**DSN 本身绝不写入配置**，且 `database_url_env` 不得与转发给 Provider 或 MCP 的环境变量重名。 |
 | `run_archive` | `null` | 中央 PostgreSQL 运行归档绑定，非 `null` 时必须恰好包含 6 个字段：`host`、`database`、`user`（非空 UTF-8 ≤ 255 B 无 NUL）、`port`（`1..65535` 整数）、`schema`（`^[a-z_][a-z0-9_]{0,62}$`）、`password_credential`（`^[a-z0-9][a-z0-9._-]{0,127}$`，指向本机 `wscred` 凭据名，绝不写密码）。 |

@@ -4,7 +4,7 @@
 
 ---
 
-## 0.3.0.dev3 (2026-12-02)
+## 0.3.0.dev3（未发布候选）
 
 - **运行期取证补齐**：
   - 本地运行记录新增 `execution_parameter_sources`（记录 `transport_kind` / `model_id` / `reasoning_profile` / `run_timeout_seconds` 四项参数的解析层级 `call` / `workflow` / `workspace` / `default` 与实际配置文件路径）以及 `run_timeout_seconds`（解析后的本次调用预算）。

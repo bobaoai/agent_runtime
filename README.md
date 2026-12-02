@@ -1,8 +1,10 @@
 # Agent Runtime for Windows
 
-**Agent Runtime 在 Windows 上运行版本化的 Agent 任务，也支持直接接入带项目指令、业务 Skills、MCP 连接与独立 Python 环境的 Claude Code、Codex 与 Antigravity 原生项目。每次执行通过统一入口启动，严格按声明加载工具与资源，并交回结构化结果与可审计的运行证据。**
+**Agent Runtime 在 Windows 上运行版本化的 Agent 任务，也支持直接接入带项目指令、业务 Skills、MCP 连接与独立 Python 环境的 Claude Code、Codex 与 Antigravity 原生项目。每次执行通过统一入口启动，按任务声明组装原生 CLI 配置与资源，并交回结构化结果与可审计的运行证据。**
 
-> **English Summary** — `agent-runtime-core 0.3.0.dev3` runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), strictly scopes tool/resource exposure by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
+> **版本状态**：当前源码为 `0.3.0.dev3` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
+
+> **English Summary** — `agent-runtime-core 0.3.0.dev3` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
 
 ---
 
@@ -13,7 +15,7 @@
 | Runtime 稳定下来的部分 | 对业务项目意味着什么 |
 | --- | --- |
 | **1. 版本化任务定义** | 任务指令（Prompt）、输入／输出 JSON Schema 与运行 Preset 作为不可变版本保存（支持本地 `.runtime/tasks/` 或共享 PostgreSQL 单表存储），按精确版本号与 SHA-256 摘要加载。 |
-| **2. 严格的资源与工具装配** | 按任务声明的 Preset 与单次参数，严格控制文件读写范围、Shell 命令暴露、原生项目上下文与 MCP 连接白名单；模型、effort、超时与任务定义解耦，并记录每项参数的解析来源。 |
+| **2. 资源与工具装配** | 按任务声明的 Preset 与单次参数，组装工作目录、原生工具许可、项目上下文与 MCP 连接白名单；实际访问权限由所选 CLI 与宿主规则决定。模型、effort、超时与任务定义解耦，并记录每项参数的解析来源。 |
 | **3. 可控的执行生命周期** | 在 Windows 上以原生 `.exe` + 独占 Job Object（创建时绑定、随结束清理进程树）+ 连续租约运行单次任务；完整处理完成、失败、超时、主动取消与 `request_id` 幂等复用，绝不自动重试未知外部副作用。 |
 | **4. 证据留存与可追溯交接** | 严格校验结构化输出，保留原始 stdout/stderr 字节、标准五计数器用量、工具调用轨迹与停止后声明交付物快照，并提供本地多视图查询、显式到期丢弃与可选 PostgreSQL 只插入归档／恢复。 |
 
@@ -33,16 +35,18 @@
 
 ---
 
-## 四类运行环境（Preset）与严格工具加载矩阵
+## 四类运行环境（Preset）与工具和工作目录矩阵
 
 **按任务需要哪些工具、文件写到哪里、是否连接 MCP 来选择 Preset。** 同一个 Preset 可用于审核、写作、代码修改、数据抽取等任意业务场景，具体做什么由 Prompt 决定；**所有 Preset 均强制校验结构化输出 Schema，并默认关闭 OS Sandbox。**
+
+下表中的目录表示任务约定的读写范围。Codex 默认 `host` 模式按宿主账号权限执行 Shell，`scratch/` 与项目目录不构成 OS 隔离边界；三家 CLI 的原生工具许可仍分别生效。Runtime 会在执行后复核材料副本的字节与属性，但这项检查不提供目录外写入隔离。
 
 | 能力／工具加载边界 | 无工具环境 (`structured_output`) | 独立任务工作区 (`file_review`) | 项目工作区 (`code_change`) | 项目工作区 + MCP (`mcp_data`) |
 | --- | --- | --- | --- | --- |
 | **适用 CLI** | Claude / Codex / Antigravity | Claude / Codex / Antigravity | Claude / Codex / Antigravity（AGY 须加 `--native-project`） | Claude / Codex（Antigravity 不支持） |
 | **结构化输出校验** | 强制（核心契约） | 强制（核心契约） | 强制（核心契约） | 强制（核心契约） |
 | **读取文件** | **关闭** | **开启**（`materials/`、`scratch/`、只读依赖） | **开启**（项目目录、可选材料／依赖） | **开启**（项目目录、可选材料／依赖） |
-| **写入／编辑文件** | **关闭** | **开启**（仅 `scratch/`，材料保持只读） | **开启**（`--project-directory`） | **开启**（`--project-directory`） |
+| **写入／编辑文件** | **关闭** | **开启**（约定写入 `scratch/`；材料副本设只读并在执行后复核） | **开启**（约定写入 `--project-directory`） | **开启**（约定写入 `--project-directory`） |
 | **文件搜索** | **关闭** | **开启**（Claude 原生 `Grep`/`Glob`；Codex 经 Shell） | **开启** | **开启**（Claude 原生；Codex 经 Shell） |
 | **Shell 命令执行** | **关闭** | **按 CLI 严格区分**（见下表） | **按 CLI 严格区分**（见下表） | **按 CLI 严格区分**（见下表） |
 | **MCP 工具调用** | **关闭** | **关闭** | **关闭** | **仅开放任务声明的连接白名单** |

@@ -8,7 +8,7 @@
 ## 1. 模块定位与职责
 
 本子系统构成 Runtime 的**公共门面、宿主机配置托管层与无副作用基础工具层**：
-- 顶层 `__init__.py` 通过 `__getattr__` 实现 25 个公开符号的惰性加载，保证 `import agent_runtime` 仅依赖 Python 标准库（冷启动可在 `python -I -S` 下通过）。
+- 顶层 `__init__.py` 通过 `__getattr__` 实现 25 个公开符号的惰性加载，保证 `import agent_runtime` 仅依赖 Python 标准库。开发测试可在显式加入包源码路径后用 `python -I -S` 验证这一点；已安装包的检查使用 `python -I`，保留正常的 site-packages 加载。
 - `foundation/` 提供严格无循环依赖的底层校验与编码原语。
 - `setup.py` 提供幂等环境准备与显式 `--smoke` 烟测。
 - `cli.py` 提供薄壳命令行入口与统一结果／脱敏错误输出。
