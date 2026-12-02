@@ -1,0 +1,25 @@
+{
+  "mcp_servers": {
+    "claude_cli": {
+      "demo_catalog": {
+        "config": {
+          "type": "stdio",
+          "command": "python",
+          "args": ["C:\\path\\to\\project\\mini_mcp_server.py"]
+        },
+        "environment_keys": ["DEMO_CATALOG_ENV"]
+      }
+    },
+    "codex_cli": {
+      "demo_catalog": {
+        "config": {
+          "command": "python",
+          "args": ["C:\\path\\to\\project\\mini_mcp_server.py"],
+          "env_vars": ["DEMO_CATALOG_ENV"],
+          "default_tools_approval_mode": "approve"
+        },
+        "environment_keys": ["DEMO_CATALOG_ENV"]
+      }
+    }
+  }
+}

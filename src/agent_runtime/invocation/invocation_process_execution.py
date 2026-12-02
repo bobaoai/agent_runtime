@@ -196,22 +196,8 @@ class CliProgressChannel:
                 return
 
 
-def _runtime_python_executable() -> Path:
-    """Return this process's Python entry, preserving virtual-environment links."""
-    if not sys.executable:
-        raise FileNotFoundError("Current Runtime Python executable is unavailable")
-    executable = Path(sys.executable).absolute()
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise FileNotFoundError("Current Runtime Python executable is unavailable")
-    return executable
 
 
-def _runtime_python_read_roots() -> tuple[Path, ...]:
-    """Current environment and standard library; no discovery or alternative."""
-    roots = tuple(dict.fromkeys(Path(value).resolve(strict=True) for value in (sys.prefix, sys.base_prefix)))
-    if any(not path.is_dir() or path == Path(path.anchor) for path in roots):
-        raise ValueError("Current Runtime Python must have concrete installation directories")
-    return roots
 
 
 class _CliInterruptState:
@@ -363,19 +349,42 @@ def cli_process_stop_confirmed(error: BaseException) -> bool | None:
     return None
 
 
-def _stop_unstarted(process) -> str | None:
+def _stop_unstarted(process, container=None) -> str | None:
     """Stop a created process whose launch did not complete and close its pipes; report uncertainty."""
     errors = []
     try:
-        HOST_PLATFORM.stop_cli_process(process)
+        if container is None:
+            HOST_PLATFORM.stop_cli_process(process)
+        else:
+            container.stop(process)
     except Exception as exc:
         errors.append(str(exc))
+    if container is not None:
+        try:
+            container.close()
+        except Exception as exc:
+            errors.append("CLI process Job could not be closed: " + str(exc))
     for stream in (process.stdin, process.stdout, process.stderr):
         try:
             stream.close()
         except Exception as exc:
             errors.append("CLI pipe could not be closed: " + str(exc))
     return "; ".join(errors) or None
+
+
+def _abandoned_start(process, container, failure: BaseException, interrupted, context: str):
+    """Stop a created process (and its container) whose start did not complete; return the error to raise.
+
+    None means the original non-Exception BaseException is raised unchanged after the stop.
+    """
+    cleanup_error = _stop_unstarted(process, container)
+    if isinstance(failure, KeyboardInterrupt):
+        interrupted.requested = True
+        return CliProcessInterrupted(returncode=process.returncode, output="", stderr="", stdout_bytes=b"",
+                                     stderr_bytes=b"", cleanup_error=cleanup_error)
+    if not isinstance(failure, Exception):
+        return None
+    return CliProcessStartupError(OSError(f"{context}: {failure}"), process_created=True, cleanup_error=cleanup_error)
 
 
 def _run_cli_process(
@@ -387,6 +396,7 @@ def _run_cli_process(
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
     progress_channel: CliProgressChannel | None = None,
+    contain_process_tree: bool = False,
     interrupted: _CliInterruptState,
 ) -> subprocess.CompletedProcess[str]:
     """Drain both streams, stop the started process, preserve exact captured bytes.
@@ -415,6 +425,18 @@ def _run_cli_process(
     raw bytes. User interruption raises CliProcessInterrupted after cleanup,
     retaining the same observed prefix. A host start failure raises
     CliProcessStartupError with explicit cleanup certainty.
+
+    contain_process_tree uses creation-time Job assignment on Windows;
+    other hosts use their native process-group boundary. When a container exists, a call the
+    runner ends (timeout, deadline, cancellation, observer or stream stop,
+    output limit, resource closure, a launch guard failing after creation)
+    stops the whole container instead of the started process alone, with the
+    same bounded confirmation. The container is held until the result handoff
+    is settled, so a failure recorded after the started process exited (a late
+    observer or stream failure) or an interruption still stops it; a call that
+    ends by itself also stops its owned descendants before releasing the Job. A
+    containment failure, or stream threads that cannot start, stops the started
+    process and its container and is a CliProcessStartupError.
     """
     if type(max_output_bytes) is not int or max_output_bytes < 1:
         raise ValueError("CLI process output limit must be positive")
@@ -437,13 +459,24 @@ def _run_cli_process(
         if launched:
             raise RuntimeError("CLI launch guard attempted a second process creation")
         try:
-            created = HOST_PLATFORM.create_cli_process(argv, cwd=cwd, environment=environment)
-        except OSError as exc:
+            atomic_create = getattr(HOST_PLATFORM, "create_contained_cli_process", None) if contain_process_tree else None
+            if atomic_create is not None:
+                created, container = atomic_create(argv, cwd=cwd, environment=environment)
+                containers.append(container)
+            else:
+                created = HOST_PLATFORM.create_cli_process(argv, cwd=cwd, environment=environment)
+        except (OSError, ValueError) as exc:
             raise CliProcessStartupError(exc, process_created=getattr(exc, "process_created", False) is True,
                                          cleanup_error=getattr(exc, "cleanup_error", None)) from exc
         launched.append(created)
+        if contain_process_tree and not containers:
+            # Before the stdin thread starts, so the task the CLI reads runs inside the container.
+            container = HOST_PLATFORM.contain_cli_process(created)
+            if container is not None:
+                containers.append(container)
         return created
     launched: list = []
+    containers: list = []
     try:
         process = launch_guard(launch) if launch_guard is not None else launch()
         if launched and process is not launched[0]:
@@ -452,15 +485,11 @@ def _run_cli_process(
         if not launched:
             raise
         # The guard failed after actual creation: stop that process instead of orphaning it.
-        cleanup_error = _stop_unstarted(launched[0])
-        if isinstance(failure, KeyboardInterrupt):
-            interrupted.requested = True
-            raise CliProcessInterrupted(returncode=launched[0].returncode, output="", stderr="",
-                                        stdout_bytes=b"", stderr_bytes=b"", cleanup_error=cleanup_error) from failure
-        if not isinstance(failure, Exception):
+        error = _abandoned_start(launched[0], containers[0] if containers else None, failure, interrupted,
+                                 "CLI launch did not complete after process creation")
+        if error is None:
             raise
-        raise CliProcessStartupError(OSError(f"CLI launch did not complete after process creation: {failure}"),
-                                     process_created=True, cleanup_error=cleanup_error) from failure
+        raise error from failure
     lock = Lock()
     # Held while the observer runs and while the result is handed off, so no
     # observer call can happen once the returned snapshot is fixed.
@@ -490,6 +519,15 @@ def _run_cli_process(
                 return False
             return True
 
+    def deliver_bytes(line: bytes) -> bool:
+        # Raw capture is authoritative. Non-UTF-8 diagnostics are not protocol
+        # events: replacing invalid bytes could fabricate a valid JSON result.
+        try:
+            text = line.decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+        return deliver(text)
+
     def drain(stream, index: int) -> None:
         nonlocal total, failure
         pending = bytearray()
@@ -511,10 +549,10 @@ def _run_cli_process(
                     while b"\n" in pending:
                         line, _, rest = pending.partition(b"\n")
                         pending = rest
-                        if not deliver(line.decode("utf-8")):
+                        if not deliver_bytes(line):
                             break
             if pending and on_stdout_line is not None and not stopped.is_set() and not exhausted.is_set():
-                deliver(pending.decode("utf-8"))
+                deliver_bytes(pending)
         except Exception as exc:
             callback_errors.append(exc)
             mark_failure("stream_error")
@@ -529,91 +567,154 @@ def _run_cli_process(
         except (BrokenPipeError, OSError):
             pass
         finally:
-            process.stdin.close()
+            try:
+                process.stdin.close()
+            except OSError:
+                # BufferedWriter.close may flush again after the child exited.
+                pass
 
     workers = [Thread(target=drain, args=(process.stdout, 0), daemon=True),
                Thread(target=drain, args=(process.stderr, 1), daemon=True),
                Thread(target=write_input, daemon=True)]
-    if progress_channel is not None:
-        # Attach before any worker starts, so fast stdout events are published.
-        def byte_counts() -> tuple[int, int]:
-            with lock:
-                return len(captured[0]), len(captured[1])
-        progress_channel._attach(process, time.monotonic(), byte_counts)
-    for worker in workers:
-        worker.start()
+    container = containers[0] if containers else None
+    try:
+        if progress_channel is not None:
+            # Attach before any worker starts, so fast stdout events are published.
+            def byte_counts() -> tuple[int, int]:
+                with lock:
+                    return len(captured[0]), len(captured[1])
+            progress_channel._attach(process, time.monotonic(), byte_counts)
+        for worker in workers:
+            worker.start()
+    except BaseException as setup_failure:
+        # The process exists but its streams did not start: stop it and its container like a guard failure.
+        if progress_channel is not None:
+            progress_channel._finish()
+        error = _abandoned_start(process, container, setup_failure, interrupted,
+                                 "CLI process streams could not be started")
+        if error is None:
+            raise
+        raise error from setup_failure
     process_started = time.monotonic()
     deadline = process_started + timeout_seconds
     if deadline_monotonic is not None:
         deadline = min(deadline, deadline_monotonic)
     cleanup_errors: list[str] = []
+    container_stopped = False
+
+    def stop_started() -> None:
+        # Every contained invocation ends its owned descendants, including natural root exit.
+        nonlocal container_stopped
+        if container is not None:
+            container_stopped = True
+            container.stop(process)
+        else:
+            HOST_PLATFORM.stop_cli_process(process)
     try:
-        while process.poll() is None:
-            if progress_channel is not None:
-                progress_channel._heartbeat_if_quiet(time.monotonic())
-            if time.monotonic() >= deadline:
-                mark_failure("timeout")
-                break
-            if interrupted.requested or (user_cancel_requested is not None and user_cancel_requested()):
+        try:
+            while process.poll() is None:
+                if progress_channel is not None:
+                    progress_channel._heartbeat_if_quiet(time.monotonic())
+                if time.monotonic() >= deadline:
+                    mark_failure("timeout")
+                    break
+                if interrupted.requested or (user_cancel_requested is not None and user_cancel_requested()):
+                    interrupted.requested = True
+                    mark_failure("cancelled")
+                    break
+                if failure is not None:
+                    break
+                if cancel_requested is not None and cancel_requested():
+                    mark_failure("resource_closed")
+                    break
+                exhausted.wait(0.02)
+        except KeyboardInterrupt:
+            interrupted.requested = True
+            mark_failure("cancelled")
+        except Exception as exc:
+            callback_errors.append(exc)
+            mark_failure("resource_closed")
+        finally:
+            # Stop the started process first; readable pipe ends stay open so the
+            # workers drain what was already written.
+            try:
+                stop_started()
+            except KeyboardInterrupt:
                 interrupted.requested = True
                 mark_failure("cancelled")
-                break
-            if failure is not None:
-                break
-            if cancel_requested is not None and cancel_requested():
-                mark_failure("resource_closed")
-                break
-            exhausted.wait(0.02)
+                try:
+                    stop_started()
+                except (Exception, KeyboardInterrupt) as exc:
+                    cleanup_errors.append("Interrupted process stop: " + str(exc))
+            except Exception as exc:
+                cleanup_errors.append(str(exc))
+            for worker in workers:
+                try:
+                    worker.join(timeout=1)
+                except KeyboardInterrupt:
+                    interrupted.requested = True
+                    cleanup_errors.append("Interrupted output-worker join")
+        # Workers close their own streams; one still blocked (a pipe another process
+        # holds open) is a log-completeness fact, not a failure to stop the started process.
+        output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
+        # Fix the handoff: wait for any observer call in flight, then close delivery and
+        # capture together. A worker still blocked on a held pipe neither appends nor
+        # calls the observer after this point, so the returned facts cannot change.
+        fenced = delivery.acquire(timeout=_DELIVERY_FENCE_SECONDS)
+        try:
+            with lock:
+                handed_off = True
+                stdout_bytes, stderr_bytes = map(bytes, captured)
+        finally:
+            if fenced:
+                delivery.release()
+        if not fenced:
+            # An observer call is still running: it may change caller state after return,
+            # so this invocation cannot be reported as a clean result.
+            callback_errors.append(RuntimeError("CLI event observer did not return before the result handoff"))
+            mark_failure("stream_error")
+        if cleanup_errors:
+            mark_failure("cleanup_error")
     except KeyboardInterrupt:
         interrupted.requested = True
         mark_failure("cancelled")
-    except Exception as exc:
-        callback_errors.append(exc)
-        mark_failure("resource_closed")
-    finally:
-        # Stop the started process first; readable pipe ends stay open so the
-        # workers drain what was already written.
-        try:
-            HOST_PLATFORM.stop_cli_process(process)
-        except KeyboardInterrupt:
-            interrupted.requested = True
-            try:
-                HOST_PLATFORM.stop_cli_process(process)
-            except (Exception, KeyboardInterrupt) as exc:
-                cleanup_errors.append("Interrupted process stop: " + str(exc))
-        except Exception as exc:
-            cleanup_errors.append(str(exc))
-        for worker in workers:
-            try:
-                worker.join(timeout=1)
-            except KeyboardInterrupt:
-                interrupted.requested = True
-                cleanup_errors.append("Interrupted output-worker join")
-    # Workers close their own streams; one still blocked (a pipe another process
-    # holds open) is a log-completeness fact, not a failure to stop the started process.
-    output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
-    # Fix the handoff: wait for any observer call in flight, then close delivery and
-    # capture together. A worker still blocked on a held pipe neither appends nor
-    # calls the observer after this point, so the returned facts cannot change.
-    fenced = delivery.acquire(timeout=_DELIVERY_FENCE_SECONDS)
-    try:
         with lock:
             handed_off = True
             stdout_bytes, stderr_bytes = map(bytes, captured)
+        output_streams_closed = not any(worker.is_alive() for worker in workers[:2])
+    except BaseException:
+        # Preserve SystemExit and other non-Exception failures, but release the
+        # owned Job and stop delivery even if they arrive during the handoff.
+        mark_failure("resource_closed")
+        with lock:
+            handed_off = True
+        raise
     finally:
-        if fenced:
-            delivery.release()
-    if not fenced:
-        # An observer call is still running: it may change caller state after return,
-        # so this invocation cannot be reported as a clean result.
-        callback_errors.append(RuntimeError("CLI event observer did not return before the result handoff"))
-        mark_failure("stream_error")
+        try:
+            if container is not None:
+                # The handoff is settled. A call that is failing or interrupted, including by a late observer or
+                # stream failure after the started process exited, stops its whole container before release.
+                try:
+                    if (failure is not None or interrupted.requested) and not container_stopped:
+                        try:
+                            container.stop(process)
+                        except KeyboardInterrupt:
+                            interrupted.requested = True
+                            cleanup_errors.append("Interrupted CLI process Job stop")
+                        except Exception as exc:
+                            cleanup_errors.append(str(exc))
+                finally:
+                    try:
+                        container.close()
+                    except Exception as exc:
+                        cleanup_errors.append("CLI process Job could not be closed: " + str(exc))
+        finally:
+            if progress_channel is not None:
+                progress_channel._finish()
     cleanup_error = "; ".join(cleanup_errors) or None
     stream_error = "; ".join(map(str, callback_errors)) or None
     if cleanup_error:
         mark_failure("cleanup_error")
-    if progress_channel is not None:
-        progress_channel._finish()
     stdout, stderr = (value.decode("utf-8", errors="replace") for value in (stdout_bytes, stderr_bytes))
     if interrupted.requested or failure == "cancelled":
         raise CliProcessInterrupted(returncode=process.returncode, output=stdout, stderr=stderr,
@@ -652,6 +753,7 @@ def run_cli_process(
     user_cancel_requested: Callable[[], bool] | None = None,
     deadline_monotonic: float | None = None,
     progress_channel: CliProgressChannel | None = None,
+    contain_process_tree: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Capture bounded exact streams through process shutdown and output handoff.
 
@@ -660,6 +762,8 @@ def run_cli_process(
     output. On the main thread, the default SIGINT behavior is deferred until
     cleanup and captured-byte handoff; the previous handler is always restored.
     Custom handlers and non-main-thread signal policy are not replaced.
+    Non-UTF-8 stdout lines remain in raw capture but are not delivered as
+    protocol events; display strings use replacement decoding only at handoff.
     An optional trusted cancel_requested callback stops resource-bound commands
     with resource_closed, not a forged user interruption. It is checked before
     process creation and during waiting; the launch guard still orders creation
@@ -675,37 +779,19 @@ def run_cli_process(
     producers add event updates. It never alters capture, deadlines, cleanup or
     the result, and the final snapshot is published without waiting for the
     observer. None keeps the original behavior and threads.
+    contain_process_tree (False for this low-level helper) creates Windows
+    processes inside a Job. All task invocations enable it and stop their
+    owned descendants even on natural root exit.
     """
     with _capture_cli_interrupts() as interrupted:
         return _run_cli_process(argv=argv, prompt=prompt, cwd=cwd, timeout_seconds=timeout_seconds,
             environment=environment, max_output_bytes=max_output_bytes, on_stdout_line=on_stdout_line,
             launch_guard=launch_guard, cancel_requested=cancel_requested,
             user_cancel_requested=user_cancel_requested, deadline_monotonic=deadline_monotonic,
-            progress_channel=progress_channel, interrupted=interrupted)
+            progress_channel=progress_channel, contain_process_tree=contain_process_tree,
+            interrupted=interrupted)
 
 
 __all__ = ["CliEventSummary", "CliProcessCreationEvidence", "CliProcessError", "CliProcessInterrupted",
            "CliProcessProgress", "CliProcessStartupError", "CliProcessTimeout", "CliProgressChannel",
            "cli_process_stop_confirmed", "run_cli_process"]
-
-
-def invocation_deadline(host, request):
-    """Read a live budget only from the host bound to this exact request."""
-    reader = getattr(host, "run_deadline", None)
-    return None if reader is None else reader(request)
-
-
-def preflight_timeout(limit, deadline, command):
-    """Bound a Runtime subprocess preflight without restarting the run clock."""
-    if deadline is None:
-        return limit
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise subprocess.TimeoutExpired(command, 0)
-    return min(limit, remaining)
-
-
-def invocation_budget_expired(host, request):
-    """Keep an enclosing deadline distinct from a subprocess's own timeout."""
-    deadline = invocation_deadline(host, request)
-    return deadline is not None and time.monotonic() >= deadline

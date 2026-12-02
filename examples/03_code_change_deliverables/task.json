@@ -1,0 +1,26 @@
+{
+  "task_id": "example_fix_weighted_avg",
+  "version": "v1",
+  "preset": "code_change",
+  "output_mode": "native_structured_output",
+  "prompt": "在当前工作目录（业务项目）中：\n1. 阅读 README.md 与 calc.py，修复 weighted_average 的加权平均分母错误，并在 pairs 为空或总权重 <= 0 时抛出 ValueError。\n2. 在项目内新建或覆盖 out/change_summary.md（UTF-8 无 BOM），简明记录根因、改动点以及对 [(10, 1), (20, 3)] 的计算结果（应为 17.5）。\n3. 返回符合输出 Schema 的结构化 JSON（所有字段为纯文本或数值，不要把字段二次编码成 JSON 字符串）。",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket_id"],
+    "properties": {
+      "ticket_id": { "type": "string", "minLength": 1 }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket_id", "fixed_file", "summary_file", "sample_result"],
+    "properties": {
+      "ticket_id": { "type": "string" },
+      "fixed_file": { "type": "string", "description": "修改的源码相对路径，应为 calc.py。" },
+      "summary_file": { "type": "string", "description": "产出的说明文件相对路径，应为 out/change_summary.md。" },
+      "sample_result": { "type": "number", "description": "weighted_average([(10, 1), (20, 3)]) 的结果，应为 17.5。" }
+    }
+  }
+}

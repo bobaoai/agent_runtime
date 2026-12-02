@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import errno
 import json
 import os
@@ -44,6 +44,18 @@ def _ordinary_directory(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REPARSE)
 
 
+_JUNCTION_TAG = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _is_link(path: Path) -> bool:
+    """True for a symlink or a Windows junction; ``Path.is_symlink()`` does not see a junction."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == _JUNCTION_TAG
+
+
 @contextmanager
 def _hold_lease(workspace: Path) -> Iterator[Path]:
     """Hold the OS-backed exclusive lock beside one Attempt directory.
@@ -62,7 +74,7 @@ def _hold_lease(workspace: Path) -> Iterator[Path]:
         raise AttemptWorkspaceConflictError(
             "Attempt workspace lease directory cannot be prepared"
         ) from exc
-    if lease_directory.is_symlink() or not lease_directory.is_dir():
+    if _is_link(lease_directory) or not lease_directory.is_dir():
         raise AttemptWorkspaceConflictError(
             "Attempt workspace lease path is not a Runtime directory"
         )
@@ -123,6 +135,24 @@ def lease_attempt_workspace(workspace: Path) -> Iterator[Path]:
         yield held
 
 
+def _observe_attempt_lease(workspace: Path) -> tuple[str, str | None]:
+    """Probe an existing lock without creating/truncating/writing its file.
+
+    This reports lock occupancy, not process identity or CLI liveness. Callers
+    must only probe records with a continuous record-lifetime lease contract.
+    """
+    folder = Path(workspace).parent / _LEASE_DIRECTORY_NAME
+    path = folder / (Path(workspace).name + ".lock")
+    try:
+        if _is_link(folder) or _is_link(path) or not folder.is_dir() or not path.is_file():
+            return "unknown", "lease_file_missing_or_not_ordinary"
+        with path.open("rb", buffering=0) as handle:
+            state = HOST_PLATFORM.observe_lease_lock(handle)
+            return state, "lease_observation_unsupported" if state == "unknown" else None
+    except (OSError, UnsupportedHostError):
+        return "unknown", "lease_unreadable_or_unsupported"
+
+
 def prepare_attempt_workspace(
     *,
     workspace_root: Path,
@@ -134,7 +164,9 @@ def prepare_attempt_workspace(
     the host seals the folder; a sealed folder is never reopened for
     execution. A pre-existing directory without the Runtime marker is accepted
     only when it is empty, which also recovers a crash between ``mkdir`` and
-    marker commit.
+    marker commit. The marker is committed under the Attempt's lease with one
+    rename: two callers cannot both claim an empty folder, and an empty marker
+    left alone by an interrupted commit is claimed again.
     """
 
     attempt_id = attempt_identity.get("attempt_id")
@@ -155,13 +187,17 @@ def prepare_attempt_workspace(
     try:
         workspace.mkdir()
     except FileExistsError:
-        if workspace.is_symlink() or not workspace.is_dir():
+        if _is_link(workspace) or not workspace.is_dir():
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace path is not a Runtime directory"
             )
 
     marker = workspace / _MARKER_NAME
-    if marker.exists():
+
+    def committed() -> bool:
+        """True when this identity's marker is committed; False when none was (absent or left empty)."""
+        if not marker.exists():
+            return False
         if marker.is_symlink() or not marker.is_file():
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace marker is not a regular file"
@@ -172,6 +208,8 @@ def prepare_attempt_workspace(
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace marker cannot be read"
             ) from exc
+        if not existing_payload:
+            return False
         if existing_payload != marker_payload:
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace belongs to a different execution identity"
@@ -180,18 +218,33 @@ def prepare_attempt_workspace(
             raise AttemptWorkspaceConflictError(
                 "Attempt workspace is sealed and is not reopened for execution"
             )
-        return workspace
+        return True
 
-    if any(workspace.iterdir()):
-        raise AttemptWorkspaceConflictError(
-            "Unowned non-empty Attempt workspace cannot be claimed"
-        )
-    try:
-        marker.write_text(marker_payload, encoding="utf-8", errors="strict")
-    except OSError as exc:
-        raise AttemptWorkspaceConflictError(
-            "Attempt workspace marker cannot be committed"
-        ) from exc
+    if committed():
+        return workspace
+    pending = workspace / (_MARKER_NAME + ".tmp")
+    with ExitStack() as held:
+        try:
+            held.enter_context(_hold_lease(workspace))
+        except AttemptWorkspaceConflictError as exc:
+            if not isinstance(exc.__cause__, UnsupportedHostError):
+                raise
+            # A host without a lock still prepares the folder; leasing then fails closed before execution.
+        if committed():
+            return workspace
+        if _ordinary_file(pending):
+            pending.unlink()  # Left by an interrupted commit; never a committed marker.
+        if any(not (entry.name == _MARKER_NAME and _ordinary_file(marker)) for entry in workspace.iterdir()):
+            raise AttemptWorkspaceConflictError(
+                "Unowned non-empty Attempt workspace cannot be claimed"
+            )
+        try:
+            pending.write_text(marker_payload, encoding="utf-8", errors="strict")
+            os.replace(pending, marker)
+        except OSError as exc:
+            raise AttemptWorkspaceConflictError(
+                "Attempt workspace marker cannot be committed"
+            ) from exc
     return workspace
 
 
@@ -250,19 +303,24 @@ def seal_attempt_workspace(*, workspace_root: Path, attempt_id: str, effective_a
     _parse_utc_instant("effective_at_utc", effective_at_utc)
     workspace = Path(workspace_root).resolve() / attempt_id
     with _hold_lease(workspace):
-        if not _ordinary_directory(workspace):
-            raise AttemptWorkspaceConflictError("Attempt workspace to seal is not an ordinary directory")
-        marker = _read_record(workspace / _MARKER_NAME)
-        if marker is None or marker.get("attempt_id") != attempt_id:
-            raise AttemptWorkspaceConflictError("Attempt workspace marker does not name this Attempt")
-        record = {"attempt_id": attempt_id, "effective_at_utc": effective_at_utc}
-        seal = workspace / _SEAL_NAME
-        if seal.exists() or seal.is_symlink():
-            if _read_record(seal) != record:
-                raise AttemptWorkspaceConflictError("Attempt workspace already has a different seal")
-            return workspace
-        with open(seal, "x", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, sort_keys=True, separators=(",", ":")))
+        return _seal_attempt_workspace_locked(workspace, attempt_id=attempt_id, effective_at_utc=effective_at_utc)
+
+
+def _seal_attempt_workspace_locked(workspace: Path, *, attempt_id: str, effective_at_utc: str) -> Path:
+    """Seal under the caller's existing lease, without releasing/reacquiring it."""
+    if not _ordinary_directory(workspace):
+        raise AttemptWorkspaceConflictError("Attempt workspace to seal is not an ordinary directory")
+    marker = _read_record(workspace / _MARKER_NAME)
+    if marker is None or marker.get("attempt_id") != attempt_id:
+        raise AttemptWorkspaceConflictError("Attempt workspace marker does not name this Attempt")
+    record = {"attempt_id": attempt_id, "effective_at_utc": effective_at_utc}
+    seal = workspace / _SEAL_NAME
+    if seal.exists() or seal.is_symlink():
+        if _read_record(seal) != record:
+            raise AttemptWorkspaceConflictError("Attempt workspace already has a different seal")
+        return workspace
+    with open(seal, "x", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, sort_keys=True, separators=(",", ":")))
     return workspace
 
 
@@ -381,6 +439,7 @@ def maintain_attempt_workspaces(
     retention_seconds: int | None,
     observed_at_utc: str,
     intent: str,
+    discard_unarchived: bool = False,
 ) -> tuple[AttemptWorkspaceMaintenanceResult, ...]:
     """Query or clean expired, owned, sealed Attempt folders under host policy.
 
@@ -394,6 +453,8 @@ def maintain_attempt_workspaces(
     using the seal's ``effective_at_utc`` and the host's ``observed_at_utc``, both
     RFC 3339 UTC instants from the host clock; an observed instant before the
     seal is still retained as inconsistent time evidence.
+    ``discard_unarchived=True`` is the explicit local expiry policy: it requires
+    a positive retention period and waives only the archive-complete prerequisite.
     With intent ``cleanup`` and no retained reason, the folder is removed through
     the host disposal bound to the captured identity, lifting read-only state
     only inside the owned tree; a replaced folder is never deleted. A disposal
@@ -407,6 +468,8 @@ def maintain_attempt_workspaces(
         raise ValueError("intent must be query or cleanup")
     if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds < 0):
         raise ValueError("retention_seconds must be a non-negative integer or None")
+    if type(discard_unarchived) is not bool or (discard_unarchived and (retention_seconds is None or retention_seconds < 1)):
+        raise ValueError("unarchived discard requires an explicit positive retention period")
     observed = _parse_utc_instant("observed_at_utc", observed_at_utc)
     if not isinstance(facts, Mapping):
         raise ValueError("facts must map Attempt ids to AttemptWorkspaceRetentionFacts")
@@ -422,14 +485,15 @@ def maintain_attempt_workspaces(
         workspace = root / attempt_id
         try:
             with _hold_lease(workspace):
-                results.append(_maintain_one(workspace, attempt_id, fact, retention_seconds, observed, intent))
+                results.append(_maintain_one(workspace, attempt_id, fact, retention_seconds, observed, intent, discard_unarchived))
         except AttemptWorkspaceConflictError:
             results.append(AttemptWorkspaceMaintenanceResult(attempt_id, "retained", ("lease_active",)))
     return tuple(results)
 
 
 def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetentionFacts,
-                  retention_seconds: int | None, observed: datetime, intent: str) -> AttemptWorkspaceMaintenanceResult:
+                  retention_seconds: int | None, observed: datetime, intent: str,
+                  discard_unarchived: bool = False) -> AttemptWorkspaceMaintenanceResult:
     if not _ordinary_directory(workspace):
         return AttemptWorkspaceMaintenanceResult(attempt_id, "retained", ("ownership_unconfirmed",))
     try:
@@ -453,7 +517,7 @@ def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetent
         reasons.append("execution_not_ended")
     if not fact.process_stop_confirmed:
         reasons.append("process_stop_unconfirmed")
-    if not fact.archive_complete:
+    if not fact.archive_complete and not discard_unarchived:
         reasons.append("archive_incomplete")
     if fact.retention_hold:
         reasons.append("retention_hold")
@@ -461,7 +525,7 @@ def _maintain_one(workspace: Path, attempt_id: str, fact: AttemptWorkspaceRetent
         reasons.append("retention_policy_absent")
     elif observed < sealed_at:
         reasons.append("time_evidence_inconsistent")
-    elif observed < sealed_at + timedelta(seconds=retention_seconds):
+    elif (observed - sealed_at).total_seconds() < retention_seconds:
         reasons.append("retention_not_expired")
     if reasons:
         return AttemptWorkspaceMaintenanceResult(attempt_id, "retained", tuple(reasons))

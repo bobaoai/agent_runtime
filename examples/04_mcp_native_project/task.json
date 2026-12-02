@@ -1,0 +1,26 @@
+{
+  "task_id": "example_mcp_catalog_check",
+  "version": "v1",
+  "preset": "mcp_data",
+  "mcp_connections": ["demo_catalog"],
+  "output_mode": "native_structured_output",
+  "prompt": "调用已连接的 MCP 服务 `demo_catalog` 的 `get_dataset_info` 工具，参数 `dataset_name` 使用 Task input 中的 `dataset_name`。\n然后将工具返回的 `dataset_code` 与 `owner` 写入项目内 `out/mcp_report.txt`（UTF-8 无 BOM），并在结构化输出中返回纯文本的 `dataset_code`、`owner` 与 `report_file`（固定为 `out/mcp_report.txt`）。",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["dataset_name"],
+    "properties": {
+      "dataset_name": { "type": "string", "minLength": 1 }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["dataset_code", "owner", "report_file"],
+    "properties": {
+      "dataset_code": { "type": "string", "description": "MCP 工具返回的纯文本 dataset_code。" },
+      "owner": { "type": "string", "description": "MCP 工具返回的纯文本 owner。" },
+      "report_file": { "type": "string", "description": "写入的项目内相对路径，应为 out/mcp_report.txt。" }
+    }
+  }
+}

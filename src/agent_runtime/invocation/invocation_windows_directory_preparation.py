@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -63,6 +63,7 @@ def _function(library, name, args, result):
 _create = _function(_kernel, "CreateFileW",
     [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE], w.HANDLE)
 _close = _function(_kernel, "CloseHandle", [w.HANDLE], w.BOOL)
+_reopen = _function(_kernel, "ReOpenFile", [w.HANDLE, w.DWORD, w.DWORD, w.DWORD], w.HANDLE)
 _free = _function(_kernel, "LocalFree", [w.LPVOID], w.LPVOID)
 _current = _function(_kernel, "GetCurrentProcess", [], w.HANDLE)
 _info = _function(_kernel, "GetFileInformationByHandleEx",
@@ -100,6 +101,30 @@ def _check(value):
 def _check_status(value):
     if value:
         raise c.WinError(value)
+
+
+def replace_file(source: Path, destination: Path) -> None:
+    """Replace an owned file while shared-delete readers finish their old snapshot."""
+    import os
+    name = str(Path(destination).absolute()).encode("utf-16-le")
+    class RenameInfo(c.Structure):
+        _fields_ = [("flags", w.DWORD), ("root", w.HANDLE), ("length", w.DWORD),
+                    ("name", c.c_byte * (len(name) + 2))]
+    handle = _create(str(Path(source).absolute()), _DELETE | _SYNCHRONIZE, 7, None, 3, 0, None)
+    if handle == c.c_void_p(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        info = RenameInfo()
+        info.flags, info.length = 3, len(name)  # REPLACE_IF_EXISTS | POSIX_SEMANTICS
+        c.memmove(info.name, name, len(name))
+        if _set_file(handle, 22, c.byref(info), c.sizeof(info)):  # FileRenameInfoEx
+            return
+        error = c.get_last_error()
+        if error not in {1, 50, 87, 120, 124}:  # unsupported API/volume, not access failures
+            raise c.WinError(error)
+    finally:
+        _close(handle)
+    os.replace(source, destination)
 
 
 def _sid_string(pointer):
@@ -265,7 +290,7 @@ def held_private_directory(path: Path, identity):
         _check(_close(handle))
 
 
-def open_child(parent, name: str, *, directory: bool):
+def open_child(parent, name: str, *, directory: bool, read_only=False):
     """Open one direct child relative to a held directory handle without following reparse points.
 
     No path is resolved again: the lookup starts at the held directory object, and a
@@ -279,7 +304,7 @@ def open_child(parent, name: str, *, directory: bool):
     text = _UnicodeString(len(encoded), len(encoded) + 2, c.cast(buffer, w.LPVOID))
     attributes = _ObjectAttributes(c.sizeof(_ObjectAttributes), parent, c.pointer(text), 0x40, None, None)
     handle, status = w.HANDLE(), _IoStatus()
-    access = _DELETE | _READ_ATTRIBUTES | _SYNCHRONIZE | (_LIST if directory else 0)
+    access = _READ_ATTRIBUTES | _SYNCHRONIZE | (_LIST if directory or read_only else 0) | (0 if read_only else _DELETE)
     options = 0x200020 | (0x1 if directory else 0x40)
     result = _open_relative(c.byref(handle), access, c.byref(attributes), c.byref(status),
                             None, 0, 1, 1, options, None, 0)
@@ -288,6 +313,48 @@ def open_child(parent, name: str, *, directory: bool):
             _close(handle)
         raise c.WinError(_status_error(result))
     return handle.value
+
+
+@contextmanager
+def held_read_file(root: Path, parts):
+    """Read one named project file through held directory objects; never follow links."""
+    import os
+    import msvcrt
+    def check(handle, directory):
+        tag = _AttributeTag()
+        _check(_info(handle, 9, c.byref(tag), c.sizeof(tag)))
+        cloud = (tag.tag & ~0xF000) == 0x9000001A
+        if bool(tag.attributes & _DIRECTORY) != directory or (tag.attributes & _REPARSE and not cloud):
+            raise OSError("deliverable path contains a link, reparse point or wrong entry type")
+    with ExitStack() as held:
+        parent = _create(str(Path(root).absolute()), _LIST | _READ_ATTRIBUTES | _SYNCHRONIZE, 1, None, 3, 0x02200000, None)
+        if parent == c.c_void_p(-1).value:
+            raise c.WinError(c.get_last_error())
+        held.callback(_close, parent)
+        check(parent, True)
+        for index, part in enumerate(parts):
+            directory = index < len(parts) - 1
+            parent = open_child(parent, part, directory=directory, read_only=True)
+            held.callback(_close, parent)
+            check(parent, directory)
+        # Reopen the same checked object with normal data-filter handling (e.g. cloud hydration).
+        data = _reopen(parent, 1 | _READ_ATTRIBUTES | _SYNCHRONIZE, 1, 0)
+        if data == c.c_void_p(-1).value:
+            raise c.WinError(c.get_last_error())
+        try:
+            if _identity(data) != _identity(parent):
+                raise OSError("deliverable file identity changed")
+            fd = msvcrt.open_osfhandle(data, os.O_RDONLY | os.O_BINARY)
+        except BaseException:
+            _close(data)
+            raise
+        try:
+            stream = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            yield stream
 
 
 def dispose_entry(handle, *, ignore_read_only: bool = False) -> None:
@@ -328,7 +395,8 @@ def _entries(handle):
     return entries
 
 
-def _remove_contents(handle, depth, ignore_read_only=False):
+def _remove_contents(handle, depth, ignore_read_only=False, dispose=True):
+    """Dispose every entry below a held directory; ``dispose=False`` only opens and verifies them."""
     if depth > _MAX_DEPTH:
         raise OSError("Runtime private state is nested too deeply; cleanup retained it")
     for name, attributes in _entries(handle):
@@ -339,9 +407,10 @@ def _remove_contents(handle, depth, ignore_read_only=False):
         try:
             verify_entry(child, directory=directory)
             if directory:
-                _remove_contents(child, depth + 1, ignore_read_only)
+                _remove_contents(child, depth + 1, ignore_read_only, dispose)
                 verify_entry(child, directory=True)
-            dispose_entry(child, ignore_read_only=ignore_read_only)
+            if dispose:
+                dispose_entry(child, ignore_read_only=ignore_read_only)
         finally:
             _check(_close(child))
 
@@ -353,8 +422,12 @@ def remove_held_directory(handle, identity, *, clear_read_only: bool = False) ->
     leave the remaining state in place. Read-only entries are refused as well,
     unless ``clear_read_only`` (Attempt-folder maintenance) lets disposal ignore
     the read-only attribute of entries already verified as single-link and
-    ordinary; no attribute of anything outside the held tree changes.
+    ordinary; no attribute of anything outside the held tree changes. The whole
+    tree is opened and verified once before anything is disposed, so an entry
+    refused then (a link, another hard link, a file another process holds, too
+    deep a tree) leaves every entry, including an Attempt's marker, in place.
     """
+    _remove_contents(handle, 0, clear_read_only, False)
     _remove_contents(handle, 0, clear_read_only)
     verify_entry(handle, directory=True, identity=identity)
     dispose_entry(handle, ignore_read_only=clear_read_only)

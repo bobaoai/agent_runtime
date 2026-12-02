@@ -1,0 +1,272 @@
+{
+  "schema_version": "local_runtime_registration_v1",
+  "kind": "workflow",
+  "subject_id": "single_module",
+  "version": "v1",
+  "registration_order": 1,
+  "release_ref": "runtime-workflow:single_module@v1",
+  "release_sha256": "ba640a95c406670be5f5539955c2e709821be95d031fe79231b4d1c51d569947",
+  "bundle": {
+    "schema_assets": [
+      {
+        "schema_asset_id": "native_input",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:native_input@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:native_input@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"type\":\"object\"}",
+        "schema_sha256": "b526f28370adf1c448b607b7a079beb1acdd8cbd1f1693d9b2e416450f4b8e6c",
+        "release_sha256": "9c0e664e838483ac54f66a3a7d3e0cb765323b6da768cf404e5e374f18e284a9"
+      },
+      {
+        "schema_asset_id": "native_output",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:native_output@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:native_output@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"note\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"type\":\"object\"}",
+        "schema_sha256": "a350d1e137706ceb8a658dd51742a8a47375dbca622a081c16f0b231d2fbe148",
+        "release_sha256": "40956dbf57cae01b0bf7a4860a9fc2caf0a3a8bb1eb22b4d3d9863644d5c2c04"
+      },
+      {
+        "schema_asset_id": "runtime_behavior_policy",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:runtime_behavior_policy@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:runtime_behavior_policy@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"context_isolation\":{\"enum\":[\"workflow_execution_isolated\"],\"type\":\"string\"}},\"required\":[\"context_isolation\"],\"type\":\"object\"}",
+        "schema_sha256": "c7083a3cd1f56f32e865ef254e3ffbcde220ad55298f6db53e560f9918b37db4",
+        "release_sha256": "12abe7451ee6377d4877011b8b78b0471388b57d9dc65ffd315eac426e57c216"
+      },
+      {
+        "schema_asset_id": "runtime_evaluation_policy",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:runtime_evaluation_policy@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:runtime_evaluation_policy@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"evaluation_mode\":{\"enum\":[\"module_candidate\",\"deterministic_candidate\",\"none\"],\"type\":\"string\"}},\"required\":[\"evaluation_mode\"],\"type\":\"object\"}",
+        "schema_sha256": "617489185bec619c002b261f1d13f17eda5ae55ea4daa865441fb7fb87816a82",
+        "release_sha256": "d6037c18b899adb99fb87e7857b3c00e5c29011e937791cd8d87fde2d2792625"
+      },
+      {
+        "schema_asset_id": "runtime_execution_variant_policy",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:runtime_execution_variant_policy@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:runtime_execution_variant_policy@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"bindings\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"execution_profile_release_ref\":{\"minLength\":1,\"type\":\"string\"},\"execution_profile_release_sha256\":{\"pattern\":\"^[0-9a-f]{64}$\",\"type\":\"string\"},\"position_id\":{\"minLength\":1,\"type\":\"string\"}},\"required\":[\"position_id\",\"execution_profile_release_ref\",\"execution_profile_release_sha256\"],\"type\":\"object\"},\"type\":\"array\"},\"origin_kind\":{\"enum\":[\"workflow\",\"standalone_module\"],\"type\":\"string\"},\"origin_release_ref\":{\"minLength\":1,\"type\":\"string\"},\"origin_release_sha256\":{\"pattern\":\"^[0-9a-f]{64}$\",\"type\":\"string\"}},\"required\":[\"origin_kind\",\"origin_release_ref\",\"origin_release_sha256\",\"bindings\"],\"type\":\"object\"}",
+        "schema_sha256": "2de8eeceef769d13b071aa84c27477bdc94b3a7e46ec52078875f95fcca5b302",
+        "release_sha256": "bbe349cd59c606477cfd507be043419719bf58e09783aa204a5137e441bac1df"
+      },
+      {
+        "schema_asset_id": "runtime_retry_policy",
+        "schema_asset_version": "v1",
+        "release_ref": "schema:runtime_retry_policy@v1",
+        "canonical_schema_json": "{\"$id\":\"schema:runtime_retry_policy@v1\",\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"max_attempts\":{\"maximum\":100,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"max_attempts\"],\"type\":\"object\"}",
+        "schema_sha256": "c03468aaba587c2ef3a8bdd1735636cd8b2ff34df8801f809b442b01d54b3fab",
+        "release_sha256": "56aa0275116f70914beeddb76ada683e2b1c32b0f2209daefc8408e2a6386b81"
+      }
+    ],
+    "prompt_components": [
+      {
+        "prompt_component_id": "native_module_output_constraint",
+        "prompt_component_version": "candidate_v1",
+        "release_ref": "prompt-component:native_module_output_constraint@candidate_v1",
+        "component_kind": "output_constraint",
+        "media_type": "text/markdown",
+        "formatter_id": "json_schema_output_formatter",
+        "formatter_version": "v1",
+        "source_members": [
+          {
+            "member_ref": "schema:native_output@v1",
+            "member_sha256": "a350d1e137706ceb8a658dd51742a8a47375dbca622a081c16f0b231d2fbe148",
+            "media_type": "application/schema+json"
+          }
+        ],
+        "formatted_content": "\n## Required Output Shape\n\n{\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"note\": {\n      \"type\": \"string\"\n    },\n    \"value\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"value\"\n  ],\n  \"type\": \"object\"\n}\n",
+        "formatted_content_sha256": "12a3412a29b07a23e7a6d4c448d495c0fb6174c2f95a1e29ed2ab46b61d32fb1",
+        "release_sha256": "4d06c0e09441fb44bb05b12801e2e5c9cfa61b8584507a3591bebfa1fc191555"
+      },
+      {
+        "prompt_component_id": "native_module_task_instruction",
+        "prompt_component_version": "candidate_v1",
+        "release_ref": "prompt-component:native_module_task_instruction@candidate_v1",
+        "component_kind": "task_instruction",
+        "media_type": "text/markdown",
+        "formatter_id": "skill_instruction_formatter",
+        "formatter_version": "v1",
+        "source_members": [
+          {
+            "member_ref": "host-source:native-skill/native_module/prompt@candidate_v1",
+            "member_sha256": "5a139d9070959a4c604fc54bc1c96281bbb98eba1c2d3122b40ae3ef4bc0abc6",
+            "media_type": "text/markdown"
+          }
+        ],
+        "formatted_content": "Produce the native result.\n",
+        "formatted_content_sha256": "5a139d9070959a4c604fc54bc1c96281bbb98eba1c2d3122b40ae3ef4bc0abc6",
+        "release_sha256": "f1a847264d9d8d4d73cfd3ba7c73dfb7df65c3a00e8450142228f882aab4e608"
+      }
+    ],
+    "prompt_bundles": [
+      {
+        "prompt_bundle_id": "native_module_prompt_bundle",
+        "prompt_bundle_version": "candidate_v1",
+        "release_ref": "prompt-bundle:native_module_prompt_bundle@candidate_v1",
+        "compiler_version": "task_plane_module_prompt_v3",
+        "members": [
+          {
+            "member_ref": "prompt-component:native_module_task_instruction@candidate_v1",
+            "member_sha256": "f1a847264d9d8d4d73cfd3ba7c73dfb7df65c3a00e8450142228f882aab4e608",
+            "media_type": "text/markdown"
+          },
+          {
+            "member_ref": "prompt-component:native_module_output_constraint@candidate_v1",
+            "member_sha256": "4d06c0e09441fb44bb05b12801e2e5c9cfa61b8584507a3591bebfa1fc191555",
+            "media_type": "text/markdown"
+          }
+        ],
+        "compiled_static_body": "Produce the native result.\n\n## Required Output Shape\n\n{\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"note\": {\n      \"type\": \"string\"\n    },\n    \"value\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"value\"\n  ],\n  \"type\": \"object\"\n}\n",
+        "compiled_static_body_sha256": "142b9317061dadd368fba5c37b4d123c1069112eed0ea8e5d7ff92c07897ce48",
+        "release_sha256": "554e0444b2fa6edad0a7f41b01f1fea4a2ba290b43e5f5fe38430bb3f7b3c120"
+      }
+    ],
+    "behavior_policies": [
+      {
+        "policy_id": "workflow_execution_isolated",
+        "policy_version": "v1",
+        "release_ref": "behavior-policy:workflow_execution_isolated@v1",
+        "policy_schema_ref": "schema:runtime_behavior_policy@v1",
+        "policy_schema_sha256": "c7083a3cd1f56f32e865ef254e3ffbcde220ad55298f6db53e560f9918b37db4",
+        "canonical_policy_json": "{\"context_isolation\":\"workflow_execution_isolated\"}",
+        "policy_sha256": "a123e711b9069ea52638a19135ae01436082c830000e2105d7075bdef9d5de24",
+        "release_sha256": "9343981c7d26291d792e4a935a14162185e974a9587f025bdf46d28e6dcaef1d"
+      }
+    ],
+    "evaluation_policies": [
+      {
+        "policy_id": "native",
+        "policy_version": "v1",
+        "release_ref": "evaluation-policy:native@v1",
+        "policy_schema_ref": "schema:runtime_evaluation_policy@v1",
+        "policy_schema_sha256": "617489185bec619c002b261f1d13f17eda5ae55ea4daa865441fb7fb87816a82",
+        "canonical_policy_json": "{\"evaluation_mode\":\"module_candidate\"}",
+        "policy_sha256": "3945fbcda84b8fe64ef33b163299626e3b3f7494b75c85cc7c67c6d0fb3c634a",
+        "release_sha256": "2d3ed2eff0b30705200c1c612d7a8980247a969a4ba7a78353e880c535a56424"
+      }
+    ],
+    "retry_policies": [
+      {
+        "policy_id": "bounded",
+        "policy_version": "v1",
+        "release_ref": "retry-policy:bounded@v1",
+        "policy_schema_ref": "schema:runtime_retry_policy@v1",
+        "policy_schema_sha256": "c03468aaba587c2ef3a8bdd1735636cd8b2ff34df8801f809b442b01d54b3fab",
+        "canonical_policy_json": "{\"max_attempts\":3}",
+        "policy_sha256": "958cb7c79c50925396cc120fd6115837b7df98802ebe58510ec78d2ae4d39735",
+        "release_sha256": "1baf687047e9bdeef1287063ca0507ed8ed19864561797127833341b4977a010"
+      }
+    ],
+    "execution_variant_policies": [
+      {
+        "policy_id": "single_module_profile",
+        "policy_version": "v1",
+        "release_ref": "execution-variant-policy:single_module_profile@v1",
+        "policy_schema_ref": "schema:runtime_execution_variant_policy@v1",
+        "policy_schema_sha256": "2de8eeceef769d13b071aa84c27477bdc94b3a7e46ec52078875f95fcca5b302",
+        "canonical_policy_json": "{\"bindings\":[{\"execution_profile_release_ref\":\"execution-profile:native_profile@candidate_v1\",\"execution_profile_release_sha256\":\"924bce1839844467d81599096da5085006b3fdb97f56f1298d784780f2f37bd3\",\"position_id\":\"run\"}],\"origin_kind\":\"workflow\",\"origin_release_ref\":\"runtime-workflow:single_module@v1\",\"origin_release_sha256\":\"ba640a95c406670be5f5539955c2e709821be95d031fe79231b4d1c51d569947\"}",
+        "policy_sha256": "b674dbfcdb0503bd16b4967bfee258097501ee8548c6d6cca6e231e91fb67ad0",
+        "release_sha256": "80aa18b5f21068004c292a437cfebaf851ca1e97c9feb1dfa4f6bd0e3150d25c"
+      }
+    ],
+    "execution_profiles": [
+      {
+        "execution_profile_id": "native_profile",
+        "execution_profile_version": "candidate_v1",
+        "release_ref": "execution-profile:native_profile@candidate_v1",
+        "executor_adapter_id": "codex_cli_agent_executor",
+        "executor_adapter_revision": "v5",
+        "transport_kind": "codex_cli",
+        "provider_id": "openai",
+        "model_id": "native_model",
+        "reasoning_profile": "high",
+        "execution_mode": "tool_free",
+        "semantic_input_delivery_mode": "inline",
+        "attempt_workspace_policy": "none",
+        "gateway_access_reasons": [],
+        "output_constraint_mode": "native_structured_output",
+        "tool_policy": [],
+        "network_policy": "denied",
+        "timeout_seconds": 60,
+        "release_sha256": "924bce1839844467d81599096da5085006b3fdb97f56f1298d784780f2f37bd3"
+      }
+    ],
+    "modules": [
+      {
+        "module_id": "native_module",
+        "module_version": "candidate_v1",
+        "release_ref": "runtime-module:native_module@candidate_v1",
+        "module_kind": "agent",
+        "owner_contract_ref": "repo-file:designDoc/owner.md",
+        "owner_contract_sha256": "f90aad9296cda36d6604f413330a865c9d9d21b5668fa7b8bd1e4c3fc9f3b95b",
+        "executable_ref": null,
+        "executable_sha256": null,
+        "input_schema_ref": "schema:native_input@v1",
+        "input_schema_sha256": "b526f28370adf1c448b607b7a079beb1acdd8cbd1f1693d9b2e416450f4b8e6c",
+        "output_schema_ref": "schema:native_output@v1",
+        "output_schema_sha256": "a350d1e137706ceb8a658dd51742a8a47375dbca622a081c16f0b231d2fbe148",
+        "prompt_bundle_ref": "prompt-bundle:native_module_prompt_bundle@candidate_v1",
+        "prompt_bundle_sha256": "554e0444b2fa6edad0a7f41b01f1fea4a2ba290b43e5f5fe38430bb3f7b3c120",
+        "declared_operation_ids": [
+          "invoke_model"
+        ],
+        "behavior_policy_ref": "behavior-policy:workflow_execution_isolated@v1",
+        "behavior_policy_sha256": "9343981c7d26291d792e4a935a14162185e974a9587f025bdf46d28e6dcaef1d",
+        "evaluation_policy_ref": "evaluation-policy:native@v1",
+        "evaluation_policy_sha256": "2d3ed2eff0b30705200c1c612d7a8980247a969a4ba7a78353e880c535a56424",
+        "retry_policy_ref": "retry-policy:bounded@v1",
+        "retry_policy_sha256": "1baf687047e9bdeef1287063ca0507ed8ed19864561797127833341b4977a010",
+        "entry_policy": "workflow_bound",
+        "output_resolution_policy": "evaluated_single",
+        "execution_requirements": {
+          "schema_version": "module_execution_requirements_v2",
+          "context_isolation": "workflow_execution_isolated",
+          "execution_mode": "tool_free",
+          "semantic_input_delivery_mode": "inline",
+          "attempt_workspace_policy": "none",
+          "tool_policy": [],
+          "gateway_access_reasons": [],
+          "network_policy": "denied",
+          "output_constraint_mode": "native_structured_output",
+          "max_attempts": 3
+        },
+        "release_sha256": "332879973361b18735ceafa3246e5a72bbd069c8b96b6211b8287162769195e7"
+      }
+    ],
+    "workflows": [
+      {
+        "workflow_id": "single_module",
+        "workflow_version": "v1",
+        "workflow_contract_version": "v1",
+        "release_ref": "runtime-workflow:single_module@v1",
+        "owner_contract_ref": "repo-file:designDoc/owner.md",
+        "owner_contract_sha256": "f90aad9296cda36d6604f413330a865c9d9d21b5668fa7b8bd1e4c3fc9f3b95b",
+        "graph_ref": "workflow-graph:single_module@v1",
+        "graph_sha256": "f1b8c28762a2d90c98ad7ee14c9f82a873357a240de9d74c6c6d554b2ee2288e",
+        "initial_node_id": "run",
+        "nodes": [
+          {
+            "node_id": "run",
+            "node_kind": "module",
+            "module_release_ref": "runtime-module:native_module@candidate_v1",
+            "module_release_sha256": "332879973361b18735ceafa3246e5a72bbd069c8b96b6211b8287162769195e7",
+            "input_mapping_ref": "input-mapping:single_module@v1",
+            "input_mapping_sha256": "731c15c28d32b53b1e156e93d1d389b66df9944d50d4e3484f5fd7a0922171d1"
+          }
+        ],
+        "edges": [
+          {
+            "source_node_id": "run",
+            "outcome_id": "complete",
+            "target_node_id": null,
+            "terminal": true
+          }
+        ],
+        "authorization_manifest_ref": "authorization-manifest:single_module@v1",
+        "authorization_manifest_sha256": "9bf70017efd8960b48169c90a8ddc4752bd4b71b5e7c356f1ffe0910dd7fefe2",
+        "execution_release_ref": "execution-binding:single_module@v1",
+        "execution_release_sha256": "15f88ee4fe38252063e4e239de6ba62870fbb7874ba70c2b5588f3be56223040",
+        "release_sha256": "ba640a95c406670be5f5539955c2e709821be95d031fe79231b4d1c51d569947"
+      }
+    ]
+  }
+}

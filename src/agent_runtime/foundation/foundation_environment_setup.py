@@ -30,6 +30,11 @@ _RETIRED_SKILL_SHA256 = {
     "agent-runtime-evaluation": frozenset({
         "9ae353b814fdc10d96b8dea61c9996ca8dee229f0aac0f8bec8638de4f0f7059",
     }),
+    # 0.2.0.dev23 only: task data access belongs to the task's own project, not to Runtime.
+    "agent-runtime-task-data": frozenset({
+        "360d9cd14febedef2a52e9a5139888404e73585a18616b2e48239b22c33ecc9b",  # 0.2.0.dev23 release
+        "be9480e6a2a5e44d31f321470878b676dcaaf9d2ad8f3b612b85bd72a80dd586",  # dev23 core commit 6c20954
+    }),
 }
 
 
@@ -37,11 +42,19 @@ def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _is_junction(path: Path) -> bool:
+    """True for a Windows junction, which ``Path.is_symlink()`` does not report."""
+    try:
+        return getattr(path.lstat(), "st_reparse_tag", 0) == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
 def _target(root: Path, *parts: str) -> Path:
     path = root
     for part in parts:
         path = path / part
-        if path.is_symlink():
+        if path.is_symlink() or _is_junction(path):
             raise ValueError(f"Runtime setup target is a symlink: {path}")
     return path
 
@@ -285,9 +298,10 @@ def setup_runtime(root: Path) -> tuple[Path, ...]:
             and .claude/skills. A root prepared by an earlier version receives
             the new Skill on its next setup; the others are upgraded only when
             they still hold the content recorded in .runtime/setup.json.
-            A retired agent-runtime-evaluation Skill with exactly its packaged
-            content or its previously recorded hash is removed after the
-            replacement Skill is written.
+            A retired Skill (agent-runtime-evaluation, or the 0.2.0.dev23
+            agent-runtime-task-data) with exactly its packaged content or its
+            previously recorded hash is removed after the current Skills are
+            written.
             It is neither a model read root nor a model or database binding.
     Returns:
         Paths actually written or removed, or an empty tuple when setup is already current.
@@ -301,7 +315,7 @@ def setup_runtime(root: Path) -> tuple[Path, ...]:
             writes may have completed; repeat setup with the same installed
             package to finish preparation, not the model operation blindly.
     Effects:
-        Reads only three packaged Skill files, six fixed host Skill files, two
+        Reads only three packaged Skill files, six fixed host Skill files, four
         retired host Skill files and
         .runtime/setup.json. The latter records its format and last installed
         Skill SHA-256 values, covering raw UTF-8 file bytes, not Module identity.

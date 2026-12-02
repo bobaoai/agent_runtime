@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="2.421" timestamp="2026-11-30T18:31:49.073854+08:00" hostname="SE-AVD-526"><testcase classname="tests.test_agent_runtime_review_regressions" name="test_concurrent_registry_publish_does_not_tear_reader_snapshot" time="1.212"><failure message="KeyError: 'unknown Schema Asset release: schema:native_output@v1'">..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_release_registration.py:369: in get_schema_asset
+    record = self._schema_assets[release_ref]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'schema:native_output@v1'
+
+The above exception was the direct cause of the following exception:
+tests\test_agent_runtime_review_regressions.py:336: in test_concurrent_registry_publish_does_not_tear_reader_snapshot
+    assert reader.load_release_registry().snapshot().modules == ()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_postgres_persistence.py:812: in load_release_registry
+    return self._transaction(self._load_release_registry)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_postgres_persistence.py:1125: in _transaction
+    result = operation(cursor)
+             ^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_postgres_persistence.py:818: in _load_release_registry
+    return self._load_release_registry_unchecked(cursor)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_postgres_persistence.py:887: in _load_release_registry_unchecked
+    release_registry._restore_persisted_bundle(bundle)
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_release_registration.py:216: in _restore_persisted_bundle
+    self._register_bundle_unlocked(bundle, validate_schema_content=False)
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_release_registration.py:245: in _register_bundle_unlocked
+    staged._validate_prompt_component_closure(record)
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_release_registration.py:746: in _validate_prompt_component_closure
+    schema = self.get_schema_asset(
+..\..\..\rt-fix24\astra-core\src\agent_runtime\registry\registry_release_registration.py:371: in get_schema_asset
+    raise KeyError(
+E   KeyError: 'unknown Schema Asset release: schema:native_output@v1'</failure></testcase><testcase classname="tests.test_agent_runtime_review_regressions" name="test_postgres_content_commit_enforces_prompt_hash_after_input_reference" time="0.553"><failure message="Failed: DID NOT RAISE ValueError">tests\test_agent_runtime_review_regressions.py:362: in test_postgres_content_commit_enforces_prompt_hash_after_input_reference
+    with pytest.raises(ValueError, match="content hash differs"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError</failure></testcase></testsuite></testsuites>

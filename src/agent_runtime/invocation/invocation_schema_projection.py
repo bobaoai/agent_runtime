@@ -459,3 +459,87 @@ __all__ = [
     "task_plane_output_schema",
     "transform_json_schema_nodes",
 ]
+
+
+def normalize_codex_native_output(
+    *,
+    payload: dict[str, object],
+    canonical_schema: dict[str, object],
+) -> dict[str, object]:
+    """Remove Adapter-only null placeholders before canonical validation.
+
+    Codex strict Structured Outputs requires every declared object property to
+    be present.  The native schema projection therefore represents canonical
+    optional properties as nullable.  This inverse projection removes only
+    those synthetic nulls.  Required canonical nulls remain part of the
+    committed output.
+    """
+
+    def canonical_schema_allows_null(
+        schema: object,
+        *,
+        seen_refs: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Return whether null is meaningful in the registered task schema."""
+
+        if isinstance(schema, dict):
+            reference = schema.get("$ref")
+            if isinstance(reference, str):
+                if reference in seen_refs:
+                    # A reference cycle cannot introduce a new null allowance.
+                    return False
+                schema = resolve_local_schema_reference(
+                    schema,
+                    canonical_schema,
+                    seen_refs=seen_refs,
+                )
+                seen_refs = seen_refs | {reference}
+        if not isinstance(schema, dict):
+            return False
+        declared_type = schema.get("type")
+        if declared_type == "null":
+            return True
+        if isinstance(declared_type, list) and "null" in declared_type:
+            return True
+        enum_values = schema.get("enum")
+        if isinstance(enum_values, list) and None in enum_values:
+            return True
+        if schema.get("const", object()) is None:
+            return True
+        for keyword in ("anyOf", "oneOf"):
+            alternatives = schema.get(keyword)
+            if isinstance(alternatives, list) and any(
+                canonical_schema_allows_null(option, seen_refs=seen_refs)
+                for option in alternatives
+            ):
+                return True
+        return False
+
+    def normalize(value: object, schema: object) -> object:
+        schema = resolve_local_schema_reference(schema, canonical_schema)
+        if isinstance(value, list):
+            item_schema = schema.get("items", {}) if isinstance(schema, dict) else {}
+            return [normalize(item, item_schema) for item in value]
+        if not isinstance(value, dict):
+            return value
+        schema_object = schema if isinstance(schema, dict) else {}
+        required = schema_object.get("required", [])
+        required_names = set(required) if isinstance(required, list) else set()
+        properties = schema_object.get("properties", {})
+        property_schemas = properties if isinstance(properties, dict) else {}
+        normalized: dict[str, object] = {}
+        for key, item in value.items():
+            property_schema = property_schemas.get(key, {})
+            if (
+                item is None
+                and key not in required_names
+                and not canonical_schema_allows_null(property_schema)
+            ):
+                continue
+            normalized[key] = normalize(item, property_schema)
+        return normalized
+
+    normalized = normalize(payload, canonical_schema)
+    if not isinstance(normalized, dict):
+        raise AssertionError("Codex normalized output root must remain an object")
+    return normalized

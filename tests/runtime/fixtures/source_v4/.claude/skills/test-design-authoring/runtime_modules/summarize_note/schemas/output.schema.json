@@ -1,0 +1,1 @@
+{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "schema:summarize_note_output@v1", "type": "object", "additionalProperties": false, "properties": {"summary": {"type": "string"}}, "required": ["summary"]}

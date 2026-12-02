@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["release_tag", "risk_count", "checklist_file", "verdict"],
+  "properties": {
+    "release_tag": { "type": "string", "description": "与 release_notes.md 完全一致的版本号纯文本。" },
+    "risk_count": { "type": "integer", "minimum": 0 },
+    "checklist_file": { "type": "string", "description": "写入工作目录的文件名，应为 review_checklist.md。" },
+    "verdict": { "type": "string", "enum": ["ready", "needs_action"] }
+  }
+}

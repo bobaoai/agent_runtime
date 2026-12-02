@@ -134,6 +134,10 @@ class PosixHostPlatform:
     def release_lease_lock(self, handle: Any) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
+    def observe_lease_lock(self, handle: Any) -> str:
+        # flock has no portable non-acquiring query; a shared probe still competes with writers.
+        return "unknown"
+
     def create_private_directory(self, *, prefix, short_path=False, parent=None):
         directory = parent if parent is not None else ("/tmp" if short_path else None)
         return Path(tempfile.mkdtemp(prefix=prefix, dir=directory)).resolve()
@@ -183,6 +187,10 @@ class PosixHostPlatform:
             argv, cwd=cwd, env=environment, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
+
+    def contain_cli_process(self, process):
+        """No additional container: stop_cli_process already signals the process's own session group."""
+        return None
 
     def stop_cli_process(self, process):
         """Signal the session group, then require the started process to exit within the bound."""

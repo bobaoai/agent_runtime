@@ -1,0 +1,15 @@
+{
+  "baseline": "d6db556616301006108ef96e61edff3e37b8966e",
+  "files": {
+    "src/agent_runtime/contracts/execution_module_definition.py": "1821fca8e44baa544cce095448bde40d9b1f7270430b2ea52856b6c8bb7beb35",
+    "src/agent_runtime/execution/execution_module_invocation.py": "a769672be83c343dacbea1d65af1f8051ab3bd5aa78bdf27dac5f5d32b5e3bcb",
+    "src/agent_runtime/invocation/invocation_claude_cli_execution.py": "0c1279b045e58caf4d71e7fb0ad9c21f05de8bc6f41856526671589072dae3e6",
+    "src/agent_runtime/invocation/invocation_process_execution.py": "9036db9c0d31ffd9fa28dd22451c831c50c6209cd50bb366dcfe7d04203d75a3",
+    "src/agent_runtime/ledger/ledger_postgres_persistence.py": "b507ae603f2cd66f114132cf042ee4391e1960545eea99d4bb916112ba84ba61",
+    "src/agent_runtime/ledger/ledger_workflow_module_recording.py": "a26b234231daf4d9e3ea8999153f8e8aa03cbe48ce81dfad677f81d3926103b1",
+    "src/agent_runtime/registry/registry_postgres_persistence.py": "e7e0932146515a68bcae88c2d4288aaec5354a8c9a1b26bc2a42103af0986ee8",
+    "tests/test_agent_runtime_postgres_release_store.py": "0f4f52a54517c6a83fb4b07af0e378950f50430c5e871e9facb4b48c7fc73969",
+    "tests/test_agent_runtime_review_regressions.py": "01f383aec625d5ac2e389ee0f90f7cbbd9a0b660271b34b23528299f2cf12192",
+    "docs/proposals/windows_host_platform/runtime_review_20261130/CODE_DESIGN.md": "9d7320fa63c949403108ec1a0fd9268f854d57169625b75bf26db1c7042fc3bc"
+  }
+}
