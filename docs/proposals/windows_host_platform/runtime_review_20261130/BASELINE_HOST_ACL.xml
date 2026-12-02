@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.694" timestamp="2026-11-30T18:33:44.198919+08:00" hostname="SE-AVD-526"><testcase classname="tests.test_agent_runtime_cli_boundary" name="test_attempt_task_folders_keep_inherited_host_access_and_host_readback" time="0.094"><failure message="AssertionError: (WindowsPath('C:/Users/bokan.bao/AppData/Local/Temp/agent_runtime_task_inherit_cb9804a21470/workspaces/attempt_codex_b...130-719665974-1992433907:(OI)(CI)(M)', 'NT AUTHORITY\\SYSTEM:(OI)(CI)(F)', 'BUILTIN\\Administrators:(OI)(CI)(F)', ...])&#10;assert (['S-1-5-21-59...(CI)(F)', ...] == []&#10;  &#10;  Left contains 7 more items, first extra item: 'S-1-5-21-591651236-356735926-317830452-1872613958:(OI)(CI)(M)'&#10;  Use -v to get more diff)">tests\test_agent_runtime_cli_boundary.py:1014: in test_attempt_task_folders_keep_inherited_host_access_and_host_readback
-    assert explicit == [] and entries, (folder, entries)  # Fully inherited, never owner-only.
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E   AssertionError: (WindowsPath('C:/Users/bokan.bao/AppData/Local/Temp/agent_runtime_task_inherit_cb9804a21470/workspaces/attempt_codex_b...130-719665974-1992433907:(OI)(CI)(M)', 'NT AUTHORITY\\SYSTEM:(OI)(CI)(F)', 'BUILTIN\\Administrators:(OI)(CI)(F)', ...])
-E   assert (['S-1-5-21-59...(CI)(F)', ...] == []
-E     
-E     Left contains 7 more items, first extra item: 'S-1-5-21-591651236-356735926-317830452-1872613958:(OI)(CI)(M)'
-E     Use -v to get more diff)</failure></testcase></testsuite></testsuites>

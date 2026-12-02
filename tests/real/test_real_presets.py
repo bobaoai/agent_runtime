@@ -92,6 +92,9 @@ def test_r03_structured_output_tool_free_all_providers(
     }
     materials_dir = Path(record["attempt_workspaces"][0]["workspace_path"]) / "materials"
     assert list(materials_dir.iterdir()) == []
+    if transport == "codex_cli":
+        assert record["configuration"]["shell_tool"] is False
+        assert record["configuration"]["settings"]["features.shell_tool"] is False
 
 
 @pytest.mark.real_full
@@ -150,6 +153,9 @@ def test_r03b_claude_prompt_only_json_mode(
     evidence_recorder("r03b_claude", record)
     assert_completed_record(record, transport=cfg.transport, requested_model=cfg.model)
     assert record["output"] == {"echo_nonce": nonce, "product": x * y}
+    assert record["configuration"]["output_mode"] == "prompt_only_json"
+    assert record["configuration"]["allowed_tools"] == []
+    assert record["configuration"]["permission_mode"] == "dontAsk"
 
 
 @pytest.mark.real_smoke
@@ -158,6 +164,7 @@ def test_r04_file_review_materials_and_scratch_write(
     tmp_path: Path,
     provider_config,
     evidence_recorder,
+    monkeypatch,
     transport: str,
 ) -> None:
     """R-04: file_review reads selected Unicode material, writes scratch/copy.txt, preserves materials, leaks no temp dirs."""
@@ -195,6 +202,11 @@ def test_r04_file_review_materials_and_scratch_write(
         preset="file_review",
     )
 
+    # Observe only this test's temporary parent; other Runtime processes may run concurrently.
+    import tempfile
+    private_temp = tmp_path / "runtime_temp"
+    private_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(private_temp))
     before_temp = snapshot_runtime_temp_dirs()
     record = run_task(
         tmp_path / "host",
@@ -226,6 +238,10 @@ def test_r04_file_review_materials_and_scratch_write(
 
     leaked_temps = after_temp - before_temp
     assert not leaked_temps, f"temporary runtime directories leaked: {sorted(leaked_temps)}"
+    if transport == "codex_cli":
+        assert record["configuration"]["shell_tool"] is True
+        assert record["configuration"]["settings"]["features.shell_tool"] is True
+        assert record["configuration"]["cli_program"] == str(cfg.program)
 
 
 @pytest.mark.real_full
@@ -469,3 +485,17 @@ def test_r06_mcp_data_exposes_only_declared_server(
         f"declared probe MCP server did not record a real call: {calls!r}"
     )
     assert not unselected_audit.exists(), "undeclared MCP server was unexpectedly invoked"
+    # These facts must come from Runtime's completed invocation, after control files close.
+    import hashlib
+    import json
+    native = json.loads((root / ".runtime/config.json").read_text(encoding="utf-8"))["mcp_servers"][transport]["probe"]["config"]
+    if transport == "codex_cli":
+        native["enabled"] = True
+    expected_hash = hashlib.sha256(json.dumps(native, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+    assert record["configuration"]["mcp_connection_sha256"] == {"probe": expected_hash}
+    assert all(source == {"layer": "call", "file": None} for source in record["execution_parameter_sources"].values())
+    assert record["run_timeout_seconds"] == 180
+    if transport == "codex_cli":
+        assert record["configuration"]["shell_tool"] is True
+        assert record["configuration"]["settings"]["features.shell_tool"] is True

@@ -25,7 +25,7 @@ from .invocation.invocation_workspace_preparation import (
 from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call, validate_provider_request
 
 
-def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None):
+def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None, _sources=None):
     """Resolve effective transport, model, effort, and timeout for one task invocation.
 
     Precedence (highest to lowest): explicit arguments,
@@ -36,6 +36,7 @@ def execution_options(root, task_id, *, transport=None, model=None, effort=None,
     timeout defaults to 1200 seconds and must lie in ``1..86400``).
     """
     layers = []
+    origins = []
     base = Path(root) / ".runtime" / "execution_parameters"
     for path in (base / "workspace.json", base / "workflows" / (safe_name(task_id) + ".json")):
         if path.exists():
@@ -45,8 +46,10 @@ def execution_options(root, task_id, *, transport=None, model=None, effort=None,
             if set(doc) - {"schema_version", "transport_kind", "model_id", "reasoning_profile", "run_timeout_seconds"}:
                 raise ValueError("unknown execution parameter")
             layers.append({key: value for key, value in doc.items() if key != "schema_version"})
+            origins.append({"layer": "workspace" if path.parent == base else "workflow", "file": str(path)})
     layers.append({key: value for key, value in {"transport_kind": transport, "model_id": model,
                   "reasoning_profile": effort, "run_timeout_seconds": timeout}.items() if value is not None})
+    origins.append({"layer": "call", "file": None})
     selected = next((layer["transport_kind"] for layer in reversed(layers) if "transport_kind" in layer), "claude_cli")
     values = {}
     for key in ("model_id", "reasoning_profile", "run_timeout_seconds"):
@@ -69,6 +72,10 @@ def execution_options(root, task_id, *, transport=None, model=None, effort=None,
     values.setdefault("run_timeout_seconds", 1200)
     if type(values["run_timeout_seconds"]) is not int or not 1 <= values["run_timeout_seconds"] <= 86400:
         raise ValueError("timeout must be an integer between 1 and 86400 seconds")
+    if _sources is not None:
+        for key in values:
+            _sources[key] = next((dict(origin) for layer, origin in reversed(list(zip(layers, origins))) if key in layer),
+                                 {"layer": "default", "file": None})
     return values
 
 
@@ -169,7 +176,9 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
     Draft202012Validator(task.input_schema).validate(input_payload)
     input_bytes = json_bytes(input_payload)
     root = Path(root).resolve()
-    options = execution_options(root, task.task_id, transport=transport, model=model, effort=effort, timeout=timeout)
+    parameter_sources = {}
+    options = execution_options(root, task.task_id, transport=transport, model=model, effort=effort, timeout=timeout,
+                                _sources=parameter_sources)
     transport = options["transport_kind"]
     validate_provider_request(task, transport=transport, native_project=native_project,
         codex_execution_mode=codex_execution_mode, command_permits=command_permits, dependencies=read_only_dependencies)
@@ -224,9 +233,10 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     attempt_identity={"attempt_id": attempt_id, "run_id": run_id, "task_id": task.task_id})
         archive_path = attempt / "archive" / "execution_record.json"
         record = {"schema_version": "runtime_run_record_v1", "run_id": run_id, "task_id": task.task_id,
-                  "task_version": task.version, "definition_sha256": task.sha256, "request_id": requested,
+                  "task_version": task.version, "definition_sha256": task.sha256, "input_sha256": identity["input_sha256"], "request_id": requested,
                   "status": "running", "persistence": "local", "lease_scope": "record_lifetime", "started_at_utc": utc_now_instant(),
                   "model": options["model_id"], "effort": options["reasoning_profile"], "transport": transport,
+                  "run_timeout_seconds": options["run_timeout_seconds"], "execution_parameter_sources": parameter_sources,
                   "runtime_version": __version__, "attempt_id": attempt_id, "record_path": str(run_path),
                   "execution_host": {"python_executable": sys.executable, "python_version": platform.python_version(),
                                      "os_platform": platform.platform(), "machine": platform.machine()},

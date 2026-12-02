@@ -4,6 +4,79 @@ Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev3 candidate: persist emitted CLI controls (2026-12-02)
+
+Runtime already passed Codex's shell_tool and other native controls to the CLI,
+but did not retain all of them in configuration. The candidate now shares values
+between CLI assembly and saved configuration: Codex non-MCP -c settings, shell_tool
+and sandbox mode; Claude allowedTools and permission mode; all providers' program,
+output mode and standalone flags; and AGY's explicit agent selection. The existing
+input digest is copied to the record and inspect identity. No new authorization
+layer, permission expansion, database schema or old-record backfill was added.
+These are emitted controls, not a claim about inherited policy or actual tool use.
+
+Validation:
+
+- **304 passed, 0 failed, 0 skipped** (`.scratch/tool-evidence-full.xml`, 91.78s),
+  including all **14 isolated PostgreSQL cases** and the distribution tests.
+  The PG roundtrip preserves configuration and input_sha256 for Claude and Codex;
+  the test server was stopped. No central database was used.
+- The final **12 boundary tests passed** (`.scratch/tool-evidence-boundary.xml`),
+  comparing persisted settings with parsed actual CLI arguments and AGY's control
+  JSON read during execution. They include failed execution and old-record replay.
+- A comparison against providers.py at `1fc5335` found **38 valid combinations
+  with identical native argument semantics/stdin**, **58 identical rejections**,
+  and **0 differences** (`.scratch/tool-policy-differential.json`). This is a
+  preparation-level comparison, not 96 model calls.
+- Real Codex structured output, Claude prompt-only JSON and Claude selected-MCP
+  calls passed. The initial Codex file-review call returned the correct output,
+  but its global temporary-directory census failed while other Runtime tests
+  were running (**3 passed, 1 failed**, `.scratch/tool-evidence-real.xml`).
+  The census could not establish ownership of those directories. R04 now uses
+  a private temporary parent and retains its no-leak assertion; its explicit
+  Codex rerun **passed** (`.scratch/tool-evidence-real-isolated.xml`, 19.79s).
+  Both original and rerun evidence are retained. No model assertion was relaxed.
+
+Shared installed Runtime remains **0.3.0.dev2**; this is an unpublished dev3
+candidate. AGY has boundary coverage in this change, not a new real-CLI rerun.
+
+## dev3 candidate: execution evidence required by a real consumer (2026-12-02)
+
+Samaya/elsai-eval's existing acceptance checks need Runtime-resolved parameter origins
+and per-connection MCP hashes. These facts have no substitute in the published dev2
+record: re-reading configuration or copying caller arguments would not establish them.
+The dev3 candidate adds only execution_parameter_sources, the resolved timeout budget,
+and configuration.mcp_connection_sha256 at the existing resolution/CLI assembly points.
+Inspect and archive read return the stored facts. No registry/service/schema or old
+Workflow compatibility layer was added; request_id fingerprints and old replay records
+are unchanged. Connection hashes cover the native per-server object, including Codex's
+forced enabled=true, not environment values or Provider-internal defaults.
+
+Validation:
+
+- **27 focused checks passed** (`.scratch/evidence-dev3-focused.xml`), covering CLI
+  parameter precedence, mutation of configuration after completion, default origins,
+  old-record replay with no fabricated evidence, and hashes compared with the actual
+  Claude control JSON / parsed Codex TOML observed at the process launch seam.
+- **291 passed, 0 failed, 0 skipped** with the isolated PG suite included
+  (`.scratch/evidence-dev3-full.xml`, 66.51s). The real PG roundtrip also checks that
+  inspect returns the saved sources, timeout and configuration. Test server stopped.
+- Real R06 MCP calls on Claude and Codex: **2 passed**, 24.57s
+  (`.scratch/evidence-dev3-real-fixed.xml`). Actual server audit logs contain the
+  selected nonce; the unselected server has no calls. Persisted hashes match the native
+  connection objects, and all four explicit parameters retain layer=call after cleanup.
+- The first real R06 run completed both model/MCP calls but the newly added assertion
+  raised NameError due to a missing json import (**2 failed**,
+  `.scratch/evidence-dev3-real.xml`). The test import was fixed and the two cases rerun
+  explicitly. Original records remain under `.scratch/evidence-dev3-real/`; final
+  records are under `.scratch/evidence-dev3-real-fixed/`. No production workaround,
+  relaxed business assertion or automatic model retry was introduced.
+
+This is an unpushed candidate for review; shared Runtime remains 0.3.0.dev2. Public
+governance-runner migration belongs to its governing source/installation workflow.
+Cross-project CI_JOB_TOKEN access from consumer project 831 to Runtime project 785
+has not been established or changed; local installation is not proof of that access.
+
 ## PG task-store CLI review closeout (2026-12-02)
 
 An independent reviewer found two CLI-boundary gaps missed by the previous library-level
@@ -155,7 +228,7 @@ are reflected in the documents; fixed test-count inventories were removed.
 Implemented explicit Windows local expiry discard (preview by default), one-table PG
 task definitions, AGY native-project code_change, and `inspect --providers` backed by
 the same preflight rules used for execution. Existing permission ranges and default
-OS-sandbox-off behavior remain. Details: [Batch 5 operations](../../docs/runtime_batch5.md).
+OS-sandbox-off behavior remain. Details: [user guide](../../docs/user-guide.md) and [architecture](../../docs/architecture.md).
 
 Validation on 2026-12-01:
 
@@ -379,8 +452,8 @@ stdout. Console streams, original templates and records are retained under
 
 ## Batch 1 after 77bdb0a
 
-The revised engineering decisions and later-batch gates are in
-[the delivery plan](../../docs/runtime_v03_delivery_plan.md). Batch 1 delivers
+The revised engineering decisions and later-batch gates are consolidated in
+[architecture](../../docs/architecture.md) and [CHANGELOG](../../CHANGELOG.md). Batch 1 delivers
 installed `setup --smoke`, valid setup next-step templates and stderr-only
 `test-run --progress`, without a new parser or service.
 

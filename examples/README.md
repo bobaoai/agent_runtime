@@ -18,7 +18,7 @@
 
 ### 快速运行前检查
 
-1. 确认已安装 `agent-runtime-core` 且至少一个原生 CLI 已登录（详见 [docs/runbook.md](../docs/runbook.md)）。
+1. 确认已安装 `agent-runtime-core` 且至少一个原生 CLI 已登录（详见 [统一安装与部署手册](../docs/installation.md)）。
 2. 先用 `--validate-only` 做一次零模型调用的离线样例校验（检查全部 JSON、Schema、路径与 API 导出）：
 
 ```powershell
@@ -48,8 +48,8 @@ python .\examples\05_python_e2e_archive.py --transport claude_cli --model claude
 
 ### 归档样例的前提与验收
 
-样例 03 默认创建新的运行根目录。使用 `-Archive` 前，先按 [Runbook §3.3](../docs/runbook.md#33-配置项目的-run_archive-绑定)
-在指定 `<WorkDir>/host/.runtime/config.json` 中配置 run_archive，再传 `-WorkDir` 和 `-Archive`。
+样例 03 默认创建新的运行根目录。使用 `-Archive` 前，先按 [安装手册 §5.3](../docs/installation.md#53-配置运行归档绑定与-wscred-凭据)
+在指定 `<WorkDir>/host/.runtime/config.json` 中配置 `run_archive`，再传 `-WorkDir` 和 `-Archive`。
 脚本在注册和模型调用前检查绑定是否存在；不复制宿主凭据，不替你配置中央数据库。
 
 样例 05 先核对模型 nonce、项目文件与交付物快照的精确字节，全部符合才继续。
@@ -57,8 +57,7 @@ python .\examples\05_python_e2e_archive.py --transport claude_cli --model claude
 均通过后才删除该次新建的测试 schema。失败时保留测试 schema 与现有回执，打印位置供排查，
 不能用重新执行模型来补归档。cleanup 在本样例中只查询，不删除 Attempt。
 
-Batch 5 已支持的本地丢弃、PG 任务定义、AGY 原生项目和能力查询见
-[Batch 5 操作说明](../docs/runtime_batch5.md)。AGY code_change 的真实项目用例见 R-20；AGY MCP 仍不支持。
+本地到期丢弃、共享 PG 任务定义、AGY 原生项目与能力查询等完整用法详见 [用户使用指南](../docs/user-guide.md) 与 [文档中心](../docs/README.md)。AGY `code_change` 的真实项目用例见 `R-20`；AGY MCP 当前未开放。
 
 ## 2. 仓库真实测试套件（`tests/real/`）中文对照索引
 

@@ -1,378 +1,131 @@
 # Agent Runtime for Windows
 
-> 中文文档：[文档总目录](designDoc/README.md) · [架构与设计说明书](designDoc/architecture_zh.md) · [部署与运维手册（Runbook）](docs/runbook.md) · [可运行业务样例与真实测试指南](examples/README.md)
+**Agent Runtime 在 Windows 上运行版本化的 Agent 任务，也支持直接接入带项目指令、业务 Skills、MCP 连接与独立 Python 环境的 Claude Code、Codex 与 Antigravity 原生项目。每次执行通过统一入口启动，按任务声明组装原生 CLI 配置与资源，并交回结构化结果与可审计的运行证据。**
 
-`agent-runtime-core 0.3.0.dev2` runs one versioned task through Claude Code, Codex or
-Antigravity and saves its result and execution evidence. The task owner supplies
-instructions, schemas, business resources and acceptance criteria.
+> **版本状态**：当前源码为 `0.3.0.dev3` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
 
-The runtime has four responsibilities:
+> **English Summary** — `agent-runtime-core 0.3.0.dev3` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
 
-1. Register and load exact versions of task instructions, input/output schemas and execution presets.
-2. Prepare a Windows CLI invocation, its environment, materials, work directory, timeout and cancellation.
-3. Validate the returned result; preserve raw logs, reported usage and a local run record; inspect and archive it.
-4. Run native projects with their existing instructions, Skills, Python and selected MCP connections.
+---
 
-There is no Workflow engine, authorization service, event ledger, HMAC claim chain,
-Temporal scheduler or automatic model retry in this version. Python APIs are intentionally
-incompatible with dev24; existing single-task definitions and run archives remain readable.
-See [migration details](MIGRATION.md) and [product boundary](designDoc/the_charter.md).
+## 核心定位与职责划分
 
-## Install and prepare a project
+业务项目负责定义 Agent 要完成什么工作、输入输出格式及业务验收标准；Agent Runtime 提供稳定的外层执行底座，涵盖四个核心环节：
 
-Windows 11 and Python 3.11+ are supported. Install and sign into each native CLI through
-its own supported setup. Runtime never accepts credentials in task input.
-
-```powershell
-python -m pip install ".[cli_tools,postgres]"
-agent-runtime-setup --root C:\work\my_project --provider both
-```
-
-`setup` maintains `.runtime/config.json` and the three operator Skills in `.agents/skills`
-and `.claude/skills`. Existing business Skills and project instructions stay with the project.
-Use `--provider claude`, `codex` or `antigravity` to prepare one CLI. Explicit native paths
-are `--claude-path`, `--codex-path` and `--antigravity-path`. A `.cmd`/`.bat` launcher is not
-accepted as the native executable.
-
-To select an existing MCP connection, use `--mcp NAME`; an explicit source can be supplied
-with `--mcp-config FILE`. Setup preserves the selected connection's native configuration.
-Provider authentication and service authorization remain owned by the CLI and service.
-
-Ordinary setup does not call a model. To explicitly verify one signed-in provider,
-use the installed smoke check with a model and effort you have selected:
-
-```powershell
-agent-runtime-setup --root C:\work\my_project --provider claude --smoke --model claude-sonnet-5-5 --effort low --run-timeout-seconds 120
-```
-
-Use `codex` or `antigravity` with its model for another provider. Smoke accepts one
-provider at a time, makes one tool-free call, checks an exact random nonce, and keeps
-the ordinary run record at the returned `smoke.record_path`. It does not register a
-task, retry the model, or verify MCP/business tasks. Model calls use normal account
-quota. Setup and smoke results are reported separately; a failed check exits nonzero,
-and cancellation exits 130. Setup's generated command templates explicitly mark
-the model/effort placeholders that must be replaced.
-
-Setup reports `incomplete` for missing preparation, `failed` for a failed smoke or
-setup error, and `cancelled` for interruption. Smoke always includes `transport`,
-`run_status`, `run_id`, `record_path` and `failure_detail`; unavailable run facts are
-null when no record was returned. A successful check is not suggested again in
-`next_steps`. Smoke timeouts accept 1 through 86400 seconds.
-
-## Register a task
-
-The small Python API accepts a complete task definition:
-
-```python
-from pathlib import Path
-from agent_runtime import TaskDefinition, register_task
-
-root = Path(r"C:\work\my_project")
-task = TaskDefinition(
-    task_id="summarize_note", version="v1",
-    prompt="Summarize the supplied text. Return a JSON object with a summary string.",
-    input_schema={"type": "object", "properties": {"text": {"type": "string"}},
-                  "required": ["text"], "additionalProperties": False},
-    output_schema={"type": "object", "properties": {"summary": {"type": "string"}},
-                   "required": ["summary"], "additionalProperties": False},
-    preset="structured_output",
-)
-registration = register_task(root, task)
-print(registration["selection"])
-```
-
-New definitions live under `.runtime/tasks/<task_id>/`. Repeating the same version with
-identical content is a no-op; changed content requires a new version. Registration never
-selects a model or invokes a provider.
-
-Existing `module_registration.json` sources (v2/v3/v4 with `prompt.md` and schema files)
-can still be registered with the familiar command:
-
-```powershell
-agent-runtime-registry register-module --root C:\work\my_project --source C:\work\source\module_registration.json --version v1 --preset structured_output --selection-out C:\work\selection.json
-agent-runtime-registry load --root C:\work\my_project --id summarize_note --version v1
-```
-
-`register-reviewer` defaults to `file_review`. `--workflow-id` is retained as the task's
-registration name; it does not create an execution graph. A dev24 single-target compiled
-bundle can be imported with `register --bundle FILE`.
-
-## Choose resources and execute
-
-| Preset | Resources | Supported CLI |
-| --- | --- | --- |
-| `structured_output` | JSON input, no task tools | Claude, Codex, Antigravity |
-| `file_review` | Selected materials and an owned scratch directory | Claude, Codex, Antigravity |
-| `code_change` | Caller-owned project directory | Claude, Codex, Antigravity (requires `--native-project`) |
-| `mcp_data` | Caller-owned project plus explicitly named MCP connections | Claude, Codex |
-
-All presets validate a structured result. `mcp_connections` belongs in the task definition
-for `mcp_data`. Runtime passes only those selected connections; it does not inspect a
-service's hidden authorization or own the business database.
-
-```powershell
-agent-runtime-test-run --root C:\work\my_project --selection C:\work\selection.json --input C:\work\input.json --transport claude_cli --model "claude-opus-5[1m]" --effort xhigh --record-out C:\work\run.json
-agent-runtime-inspect --test-run-record C:\work\run.json --view output
-agent-runtime-inspect --test-run-record C:\work\run.json --view log
-```
-
-`--workflow NAME --version VERSION` remains an alias for selecting a registered task.
-`--task NAME` is equivalent. Without a version, the latest registered task version is
-selected once. Saved selections bind an exact version and content hash.
-
-Add `--progress` to see the native PID, elapsed time and captured stdout/stderr byte
-counts on stderr. Stdout remains one result JSON document. Progress shows process
-facts, not model reasoning or tool arguments; quiet output does not imply a stalled
-model. The final record is authoritative even if a display update is dropped.
-
-Model, effort and `--run-timeout-seconds` resolve from explicit call arguments, then
-`.runtime/execution_parameters/workflows/<task_id>.json`, then `workspace.json` in the same
-folder. Existing parameter-file formats v1/v2 remain supported. Claude's compatibility
-default is `claude-opus-5[1m]` / `xhigh`; Codex and Antigravity require explicit model and effort.
-
-File tasks accept `--material-root DIR` with repeated `--material FILE`, or `--all-materials`.
-Material bytes are copied and checked after execution. Project tasks require
-`--project-directory DIR`; Runtime does not delete that directory.
-
-**All providers default to no OS sandbox.** Codex uses `--codex-execution-mode host`
-for every preset, including tool-free and file_review; Claude sets `sandbox.enabled=false`,
-and Antigravity sets `enableTerminalSandbox=false`. Runtime does not infer isolation from
-a preset. Existing CLI tool-approval rules and MCP service authorization still apply.
-Codex's `configured` mode is an explicit opt-in, never the default.
-
-For native project instructions and Skills, add `--native-project`. Shell uses the host
-account's permissions, and the project folder expresses task scope, not an OS isolation boundary. Default calls suppress native
-project instructions and Skills. Native tool rules differ by provider:
-
-| Provider | Tools and command execution |
+| Runtime 稳定下来的部分 | 对业务项目意味着什么 |
 | --- | --- |
-| Codex | `structured_output` disables shell tools. Other presets default to host shell permissions without interactive approval; per-call `--command-permit` is unsupported. Host execpolicy still applies. |
-| Claude | Ordinary calls use native file scope rules. Bash is exposed only with `--command-permit` or `--native-project`; without either, use file tools directly. |
-| Antigravity | `file_review` and native-project `code_change` use native file tools. Commands are off and explicitly denied unless `--command-permit` is supplied. Headless calls cannot request interactive permission. |
+| **1. 版本化任务定义** | 任务指令（Prompt）、输入／输出 JSON Schema 与运行 Preset 作为不可变版本保存（支持本地 `.runtime/tasks/` 或共享 PostgreSQL 单表存储），按精确版本号与 SHA-256 摘要加载。 |
+| **2. 资源与工具装配** | 按任务声明的 Preset 与单次参数，组装工作目录、原生工具许可、项目上下文与 MCP 连接白名单；实际访问权限由所选 CLI 与宿主规则决定。模型、effort、超时与任务定义解耦，并记录每项参数的解析来源。 |
+| **3. 可控的执行生命周期** | 在 Windows 上以原生 `.exe` + 独占 Job Object（创建时绑定、随结束清理进程树）+ 连续租约运行单次任务；完整处理完成、失败、超时、主动取消与 `request_id` 幂等复用，绝不自动重试未知外部副作用。 |
+| **4. 证据留存与可追溯交接** | 严格校验结构化输出，保留原始 stdout/stderr 字节、标准五计数器用量、工具调用轨迹与停止后声明交付物快照，并提供本地多视图查询、显式到期丢弃与可选 PostgreSQL 只插入归档／恢复。 |
 
-`--command-permit` is repeatable and uses the selected CLI's native rule syntax.
-Claude accepts patterns such as `--command-permit 'python *'`. For Antigravity use
-an anchored regex, for example `--command-permit 'regex:^python script\.py$'`,
-matching the complete command including quotes and spaces. Escape regex metacharacters;
-the Claude pattern `python *` is not translated into an Antigravity wildcard rule.
-These are tool rules; OS sandbox remains disabled by default.
+---
 
-In the tested Antigravity 1.5.20 CLI, agent `tools:` frontmatter did not limit the
-advertised tool inventory. Runtime also sets native permissions and command policy;
-the frontmatter is not a verified tool isolation boundary. A denied action without
-structured output is recorded as a failure with the native `denied_actions` details.
+## 先选接入方式：标准任务调用 vs 原生项目调用
 
-The Python entry is `run_task(root, task, input_payload, ...)`. It returns the same record
-shape as the CLI. `cancel_requested` and `progress_observer` are optional local callbacks.
+两种方式共用同一套版本化 `TaskDefinition` 与结构化输出契约，区别在于是否允许 CLI 按原生规则加载业务项目自身的指令与 Skills：
 
-## Keep declared project outputs
+| 你的业务形态 | 接入方式 | 关键参数 |
+| --- | --- | --- |
+| 已有明确的 Prompt、输入输出 Schema，希望在受控环境中完成抽取、审核、分析或单点修改 | **标准任务调用**（默认）：屏蔽项目自身的 `CLAUDE.md` / `AGENTS.md`、斜杠命令与业务 Skills，只按任务定义与显式传入的资源运行 | 按下方四类 Preset 注册任务，传入 `--input` 及所需材料或 `--project-directory` |
+| 已有完整的 Claude Code / Codex / Antigravity 业务项目，希望保留项目指令、业务 Skills 与项目 Python 环境 | **原生项目调用**：保留任务合同与证据留存，同时放开 CLI 原生发现项目指令与业务 Skills | 注册为 `code_change` 或 `mcp_data`，调用时显式传 `--project-directory` 与 `--native-project` |
 
-For project tasks, repeat `--deliverable RELPATH` for the exact files to keep, for example
-`--deliverable out/report.md --context-tag project=research --context-tag business_schema=analysis`.
-Python callers use `deliverables=("out/report.md",)` and a flat `context_refs` map of
-nonsecret JSON scalars. CLI tag values are strings, stored verbatim; these labels do not
-configure a database, enter the model prompt, or prove a Git/schema fact. Runtime does
-not inspect business databases or run Git to infer them.
+- Claude Code 原生项目加载 `CLAUDE.md` 与 `.claude/skills/`；Codex 与 Antigravity 加载 `AGENTS.md` 与 `.agents/skills/`。
+- 每次调用都是全新独立会话（Claude `--no-session-persistence`、Codex `--ephemeral`），绝不串联历史会话状态。
 
-After confirmed process stop and before sealing, each declared file is copied read-only
-from the project to `attempt/deliverables/<relative path>`. File handles anchor the read
-within the selected directory tree; links and path escapes are refused. Windows reads
-hold the selected source against ordinary writes/replacement during copying. Files are
-captured individually, not as an atomic project snapshot or proof that the model created
-them. Defaults: at most 64 files, 64 MiB per file and 256 MiB total attempted copy bytes.
-The two byte limits can be changed with `--max-deliverable-bytes` and
-`--max-deliverable-total-bytes`. Declared paths, limits and context participate in request
-comparison; replay returns the original capture and never recopies a changed project.
+---
 
-Each `deliverables` row reports captured/missing/too_large/capture_failed/not_captured or
-cancelled, with actual size/hash/time only when captured. The execution `status` and
-model output stay unchanged. The CLI exits nonzero if requested captures are incomplete,
-or 130 on cancellation. Cancellation skips automatic archive/cleanup. Otherwise archive
-can retain failed-capture evidence, but incomplete declarations prevent automatic cleanup;
-a captured snapshot that was later changed or lost fails archive verification.
+## 四类运行环境（Preset）与工具和工作目录矩阵
 
-Existing archive save/read/extract includes the snapshots without another store or table.
-Restore uses `attempts/<attempt_id>/deliverables/...` in a new extraction directory and
-never writes back to the original project. Local inspection and archive reads expose
-the capture rows and caller context. `execution_host` records Runtime's Python and OS
-at execution time, not the project's interpreter. Runtime version remains in the existing
-record field and CLI version in the existing provider log; `archive_host` separately
-describes the machine performing the save. Old records remain readable with unknown
-host/context and no declared deliverables.
+**按任务需要哪些工具、文件写到哪里、是否连接 MCP 来选择 Preset。** 同一个 Preset 可用于审核、写作、代码修改、数据抽取等任意业务场景，具体做什么由 Prompt 决定；**所有 Preset 均强制校验结构化输出 Schema，并默认关闭 OS Sandbox。**
 
-## Find local runs and inspect tool activity
+下表中的目录表示任务约定的读写范围。Codex 默认 `host` 模式按宿主账号权限执行 Shell，`scratch/` 与项目目录不构成 OS 隔离边界；三家 CLI 的原生工具许可仍分别生效。Runtime 会在执行后复核材料副本的字节与属性，但这项检查不提供目录外写入隔离。
+
+| 能力／工具加载边界 | 无工具环境 (`structured_output`) | 独立任务工作区 (`file_review`) | 项目工作区 (`code_change`) | 项目工作区 + MCP (`mcp_data`) |
+| --- | --- | --- | --- | --- |
+| **适用 CLI** | Claude / Codex / Antigravity | Claude / Codex / Antigravity | Claude / Codex / Antigravity（AGY 须加 `--native-project`） | Claude / Codex（Antigravity 不支持） |
+| **结构化输出校验** | 强制（核心契约） | 强制（核心契约） | 强制（核心契约） | 强制（核心契约） |
+| **读取文件** | **关闭** | **开启**（`materials/`、`scratch/`、只读依赖） | **开启**（项目目录、可选材料／依赖） | **开启**（项目目录、可选材料／依赖） |
+| **写入／编辑文件** | **关闭** | **开启**（约定写入 `scratch/`；材料副本设只读并在执行后复核） | **开启**（约定写入 `--project-directory`） | **开启**（约定写入 `--project-directory`） |
+| **文件搜索** | **关闭** | **开启**（Claude 原生 `Grep`/`Glob`；Codex 经 Shell） | **开启** | **开启**（Claude 原生；Codex 经 Shell） |
+| **Shell 命令执行** | **关闭** | **按 CLI 严格区分**（见下表） | **按 CLI 严格区分**（见下表） | **按 CLI 严格区分**（见下表） |
+| **MCP 工具调用** | **关闭** | **关闭** | **关闭** | **仅开放任务声明的连接白名单** |
+| **原生项目上下文 (`--native-project`)** | 不支持 | 不支持 | 可选（AGY 必选） | 可选 |
+| **交付物停止后快照 (`--deliverable`)** | 不支持 | 不支持 | 支持（复制到 `attempt/deliverables/`） | 支持（复制到 `attempt/deliverables/`） |
+| **CLI 工作目录 (`cwd`)** | Attempt `scratch/`（无文件工具） | Attempt `scratch/`（只读材料在 `materials/`） | 调用方指定的 `--project-directory` | 调用方指定的 `--project-directory` |
+| **OS Sandbox 默认值** | **关闭** | **关闭** | **关闭** | **关闭** |
+
+### 三家原生 CLI 的工具与命令暴露差异
+
+工具声明由 Preset 统一定义，但不同原生 CLI 的命令许可机制存在本质差异，Runtime **不翻译、不伪造等价安全隔离**：
+
+| Provider | 原生工具与 Shell 命令暴露规则 |
+| --- | --- |
+| **Claude Code (`claude_cli`)** | `structured_output` 传 `--tools ""`。其余 Preset 默认只开放文件工具（`Read`/`Grep`/`Glob`/`Edit`/`Write`），**不暴露 `Bash`**；仅在显式传入 `--command-permit 'python *'` 或开启 `--native-project`（开放 `Bash`/`PowerShell`/`Skill`）时才暴露 Shell。`mcp_data` 通过 `--strict-mcp-config` 严格隔离 MCP 白名单。 |
+| **Codex (`codex_cli`)** | `structured_output` 显式关闭 `features.shell_tool=false`。其余 Preset 开启原生 Shell 并默认 `--codex-execution-mode host`（`danger-full-access`，受宿主 `execpolicy` 约束，不支持按次 `--command-permit`；如需沙箱须显式传 `configured`）。`mcp_data` 启动前核对宿主清单并显式禁用全部未声明 MCP。 |
+| **Antigravity (`antigravity_cli`)** | `structured_output` 仅保留 `finish` 并显式拒绝读写与命令。`file_review` 与 `code_change --native-project` 开放原生文件工具，但**默认写入 `deny: ["command(*)"]` 拒绝一切命令**；仅在显式提供原生锚定正则（如 `--command-permit 'regex:^python script\.py$'`）时放行对应命令。全程拒绝 `mcp(*)`、`read_url(*)`、`execute_url(*)`。 |
+
+> 随时可运行 `agent-runtime-inspect --providers` 查看当前版本支持矩阵与命令规则语法（不调用模型）。
+
+---
+
+## 总体业务流程
+
+```mermaid
+flowchart LR
+    S1["1. 环境准备<br/>安装 wheel + 原生 CLI 登录<br/>agent-runtime-setup [--smoke]"] --> S2["2. 任务注册<br/>定义 Prompt + Schema + Preset<br/>agent-runtime-registry register"]
+    S2 --> S3["3. 受控执行<br/>单次运行 + 租约 + Job 进程树<br/>agent-runtime-test-run"]
+    S3 --> S4["4. 观测与校验<br/>输出 / 日志 / 文件 / 工具轨迹<br/>agent-runtime-inspect"]
+    S4 --> S5["5. 归档与生命周期<br/>PG 只插入归档 / 恢复 / 清理<br/>或本地到期丢弃"]
+```
+
+---
+
+## 5 分钟快速开始
+
+前置要求：**Windows 11**、**Python 3.11+**，并已安装且在终端完成原生登录（`claude auth login` / `codex login` / `agy`）。完整安装、MCP 导入与 PostgreSQL 部署请阅读 [统一安装与部署手册](docs/installation.md)。
 
 ```powershell
-agent-runtime-inspect --list --root C:\work\my_project --task summarize_note --limit 20
+# 1. 安装 Runtime 包（可选 [postgres] / [cli_tools]）
+python -m pip install ".[cli_tools,postgres]"
+
+# 2. 初始化项目根目录（发现原生 .exe、安装内置操作 Skills、写入 .runtime/config.json，不调模型）
+agent-runtime-setup --root C:\work\my_project --provider claude
+
+# 3. 显式烟测验证已登录 CLI（消耗 1 次无工具模型调用）
+agent-runtime-setup --root C:\work\my_project --provider claude --smoke --model claude-sonnet-5-5 --effort low
+
+# 4. 注册版本化任务（也可通过 Python TaskDefinition + register_task）
+agent-runtime-registry register --root C:\work\my_project --bundle .\examples\01_structured_output\task.json --selection-out C:\work\selection.json
+
+# 5. 执行任务并查看结果与工具轨迹
+agent-runtime-test-run --root C:\work\my_project --selection C:\work\selection.json --input .\examples\01_structured_output\input.json --transport claude_cli --model claude-sonnet-5-5 --effort low --progress --record-out C:\work\run.json
+agent-runtime-inspect --record C:\work\run.json --view output
 agent-runtime-inspect --record C:\work\run.json --view tools
-agent-runtime-archive read --root C:\work\my_project --receipt C:\work\receipt.json --view tools
 ```
 
-The local list reads existing `.runtime/runs/*/record.json` files without setup or a
-new index. Optional filters are `--task`, `--status` and `--transport`. It returns
-newest matching rows, `has_more`, and a separate `unreadable` list. Python
-`list_local_runs(root, ...)` defaults to a 10,000-entry / 256 MiB total read budget;
-exceeding either fails explicitly. The list covers the new local run directory;
-legacy records at other locations remain accessible through `--record`.
-
-`live_state=terminal` means the saved status is terminal; it is not an independent
-process-stop check. Nonterminal new records carry `lease_scope=record_lifetime`,
-meaning the owner acquired the lease before the record became visible and retains it
-through sealing and final publication. Their list state is `lease_held`,
-`lease_available_unknown_outcome` or `unknown`. Occupancy does not identify a process
-or prove the model is working. Old records without that scope are not lock-probed.
-Queries never repair statuses or retry tasks. Windows observation reads the mandatory
-lock byte without acquiring any lock, so observers cannot block a real lease owner.
-Other hosts without a non-acquiring primitive report unknown. Cloud file tags are
-accepted for observation; symlinks/junctions remain refused. Physical OneDrive sync
-is not part of the tested host coverage.
-Windows snapshot readers share delete access and writers use
-[POSIX replacement semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
-so existing handles finish reading the old bytes. Unsupported volumes/APIs fall back
-to classic replacement, which may still report a sharing failure. Single-record
-inspection uses the same snapshot reader. Missing record files are listed separately
-under `without_record`; corrupt JSON is isolated under `unreadable`, and broken config
-only makes affected lease observations unknown. Ordering uses parsed UTC instants.
-
-The tools view, also available as `extract_tool_trace(record)`, derives one row per
-observed native call ID in its Attempt/session. It shows tool/category, abbreviated
-command or file target, native result facts and source line positions. Full bodies
-remain in the raw log. Missing results, exit codes and durations stay unknown; generic
-tool failures are not counted as permission denials. Native denial entries and provider
-diagnostics are separate. An empty list means no calls were observed in the available
-events, not proof that no hidden tools executed. `interpretation_incomplete`,
-`parse_warnings`, `truncated` and per-Attempt capture facts expose missing or unsupported
-evidence. Default trace budgets are 64 MiB decoded stdout and 100,000 input lines.
-This view writes nothing and leaves raw bytes unchanged; live `--progress` still
-prints only process facts, never these command/argument summaries.
-
-## Results, failures and repeat requests
-
-Each invocation records its start under `.runtime/runs/<run_id>/record.json` before the
-provider starts. Input, prompt and output bytes are retained in its owned Attempt folder.
-The record includes actual provider output, raw stdout/stderr bytes (base64), reported
-usage, configuration, exit/stop facts and failure details. Business correctness remains
-with the task owner; technical `completed` is not a business approval.
-
-New records label `usage_format=normalized_tokens_v1`. `usage` has five counters:
-`input_tokens` (total input, including caches), `ordinary_input_tokens`,
-`cache_read_tokens`, `cache_creation_tokens`, and `output_tokens`. Missing observations
-remain `null`; cache creation is not reported by Antigravity. Claude's input total is the
-sum of its ordinary, cache-read and cache-creation counters; Codex and Antigravity already
-report inclusive input totals. Nested iteration/thinking details are not added again.
-Original usage is retained in `provider_log.raw_usage`. `model_observation_source` distinguishes
-an assistant-response observation from an initialization report. Historical records without
-`usage_format` retain their original provider-specific usage, rather than being rewritten.
-
-The files inspection view requires an Attempt ownership marker and rejects symlink/junction
-roots. Its default limits are 10,000 entries, 256 MiB read and depth 64; the Python inspector
-accepts `max_entries`, `max_bytes` and `max_depth` to explicitly adjust them.
-
-An optional `--request-id` makes an identical request reusable. A completed/failed/cancelled
-record with confirmed stop is returned without another provider call. Reusing the ID with
-different input or configuration fails. An existing running or stop-uncertain record is
-never automatically re-executed. Inspect it and choose an explicit new request if repeating
-its external effects is intended.
-
-On Windows the CLI is created inside its own Job with an explicit inherited-handle list.
-Runtime ends the owned Job on timeout, cancellation, stream failure **and natural root
-exit**. Closing the Runtime owner also closes the Job. This prevents invocation-owned
-background processes from outliving the invocation; persistent daemons need their own
-host lifecycle. See [the Windows creation API](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute).
-
-Raw bytes and protocol events are separate: undecodable lines remain in the record but
-cannot become fabricated JSON events. Native structured output never falls back to prompt
-text. Codex's schema-only optional null placeholders are removed before canonical validation.
-
-## Archive and read existing evidence
-
-The existing PostgreSQL `runtime_run_archive_v1` manifest/content format and receipts remain
-supported. Saving and independently reading back an archive do not change the run's outcome.
-The business schema and external project files remain outside Runtime cleanup ownership.
-
-The database owner upgrades an existing archive with `run_archive_upgrade_ddl(schema)`
-before using new indexed saves or lists. It returns one atomic upgrade statement, including
-under autocommit, with conflict checks before and after adding columns;
-ordinary save/list/read never run DDL. Fresh `run_archive_ddl` includes the query columns
-and indexes. Existing archives stay readable before upgrade; existing rows' added columns
-remain null, and no automatic historical backfill runs. Applications still need only
-SELECT/INSERT on the same two tables. Missing query columns produce an explicit upgrade
-error instead of silently saving an unindexed new run.
+或者直接运行零 Mock 的业务样例验证端到端能力：
 
 ```powershell
-agent-runtime-archive save --root C:\work\my_project --record C:\work\run.json --receipt-out C:\work\receipt.json
-agent-runtime-archive read --root C:\work\my_project --receipt C:\work\receipt.json --view log
-agent-runtime-archive cleanup --root C:\work\my_project --receipt C:\work\receipt.json --query
+python .\examples\05_python_e2e_archive.py --validate-only
+pwsh -NoProfile -File .\examples\01_structured_output\run.ps1 -Transport claude_cli -Model claude-sonnet-5-5 -Effort low
 ```
 
-Find archives without a local receipt:
+---
 
-```powershell
-$catalog = agent-runtime-archive list --root C:\work\my_project --task summarize_note --latest-per-run --limit 20 | ConvertFrom-Json
-agent-runtime-archive read --root C:\work\my_project --archive-id $catalog.archives[0].archive_id --view tools
-```
+## 产品文档导航
 
-Filters include `--run-id`, `--request-id`, `--task`, `--status`, `--transport`, `--model`,
-`--since` and `--until`. Times require an explicit timezone and refer to archive time:
-since is inclusive, until exclusive. Model is the requested model; observed-model facts
-remain in the full record. Lists query only metadata, not manifest text or content bytes.
-Token columns contain normalized totals when reported; unknown/legacy counts remain null.
-The root supplies the DB binding, not an implicit project filter or authorization boundary.
+全部正式产品文档统一沉淀在 [`docs/`](docs/README.md) 目录：
 
-`--latest-per-run` chooses the latest archive for each known run_id before applying filters,
-with archive_id breaking time ties. Old rows without run_id remain separate. This does not
-promise deduplication of unidentified historical runs. `has_more` indicates more matching
-rows beyond the limit (1..1000). `read --archive-id` verifies stored manifest/content hashes
-and sizes; `--receipt` additionally checks the receipt's manifest digest. `reference_kind`
-reports the chosen entry. Cleanup also accepts `--archive-id` and keeps all ownership,
-root, stop, seal and fresh-readback checks.
-
-To explicitly archive after execution, add `--archive` to `agent-runtime-test-run`.
-`--archive-receipt-out FILE` selects a new receipt file; by default it is created beside
-the local run record. `--archive-cleanup` additionally requests owned-Attempt cleanup.
-With these options stdout is an envelope containing `run`, `archive`, `cleanup`,
-`receipt_path`, `recovery` and overall `status`. Without --archive, output stays unchanged.
-Static archive configuration is checked before model execution, without contacting the
-database or credential service. `receipt_path` is null when no receipt file exists.
-Cancelled runs skip automatic archive and cleanup; recovery offers a separate manual save.
-The run record is never rewritten with archive results. A failed requested stage exits
-nonzero; cancellation exits 130. Failed runs can still be archived successfully.
-
-Recovery commands only read/save/clean storage; they never execute a model. A readback
-failure points to the original receipt. A write error first checks the generated archive
-ID because a commit may have succeeded despite a connection error. If no receipt was
-returned, the outcome is unknown and recovery lists the run's archives. Fix the storage
-problem and establish whether an archive exists before making another save. All failures
-retain the local scene unless cleanup was separately verified and completed.
-
-These commands use the root's existing `run_archive` binding. The workstation's wscred
-binding remains available for existing installations. Other hosts can supply
-`PostgresTestRunArchiveStore(connection_factory)` or `from_dsn(...)` through the Python API.
-The archive schema is created by its owner with `run_archive_ddl`; save never performs DDL.
-
-Cleanup operates only on the receipt's Runtime-owned Attempt folders after fresh readback,
-identity, stop, lease and retention checks. `--query` performs no deletion. Older dev24 local
-record JSON and existing database archives are read without executing legacy code.
-
-Legacy PostgreSQL task definitions can be selected read-only using a saved definition
-selection, or `--workflow-ref`, `--workflow-sha256`, `--release-database-url-env` and
-`--release-schema`. The legacy reader takes one consistent snapshot and performs no migration.
-
-Batch 5 adds explicit local expiry discard, single-table PostgreSQL task definitions,
-AGY native-project code_change, and `agent-runtime-inspect --providers`. Usage, retention
-semantics, database setup and the remaining AGY MCP limitation are in
-[Batch 5 operations](docs/runtime_batch5.md).
-
-## Build and verify
-
-```powershell
-python -m pip install ".[test]"
-python -B -m pytest -q
-python -m build
-```
-
-The tests cover native Windows process/directory controls, all three Provider protocols,
-version identity, duplicate/uncertain requests, retained resources, actual dev24 definition
-and archive fixtures, CLI operations and installed-wheel behavior. Live model calls are
-reported separately from substituted provider tests. Retired platform APIs and their tests
-remain recoverable at the pre-rewrite Git snapshot recorded in [REWRITE.md](REWRITE.md).
+| 文档 | 内容说明 | 适用角色 |
+| --- | --- | --- |
+| [**文档中心总览**](docs/README.md) | 按角色快速定位全部指南、模块设计与参考手册 | 全部成员 |
+| [**产品总览与职责边界**](docs/overview.md) | 产品定位、四方边界、核心概念模型、端到端主流程、三家 CLI 边界与非目标 | 全部成员 |
+| [**统一安装与部署手册**](docs/installation.md) | Windows 宿主机准备、原生 CLI 登录、wheel 安装、Setup/Smoke、MCP 导入、`wscred` 与 PG 两套 Schema 部署及上线门禁 | 接入方、运维、DBA |
+| [**用户使用指南**](docs/user-guide.md) | 本地／PG 任务注册、4 类 Preset 实战、原生项目与命令许可、交付物快照、本地观测、PG 归档与清理／到期丢弃 | 业务研发、Agent 开发者 |
+| [**系统架构与数据契约**](docs/architecture.md) | 总体分层、调用生命周期时序、`.runtime/` 布局、JSON Schema 契约、五计数器用量、PG 表结构与全局预算 | 架构师、核心研发 |
+| [**分模块设计说明书**](docs/README.md#分模块详细设计) | 7 大核心子系统（覆盖全部 26 个源码模块）的职责、状态机、边界与工程细节 | 核心研发、代码评审 |
+| [**权威参考手册**](docs/README.md#权威参考手册) | [CLI 命令参考](docs/reference/cli.md) · [Python API 参考](docs/reference/python-api.md) · [配置文件契约](docs/reference/configuration.md) | 研发、运维、集成方 |
+| [**运维排障与恢复 Runbook**](docs/runbook.md) | 退出码速查、高频故障决策表、纯存储恢复 SOP 与运维红线 | 运维、一线排障 |
+| [**可运行业务样例**](examples/README.md) | 5 套零 FakeCLI 真实业务样例（PowerShell + Python 全链路）与真实测试索引 | 业务接入、测试 |
+| [**迁移指南**](MIGRATION.md) / [**版本记录**](CHANGELOG.md) | 从 `0.2.0.dev24` 迁移的保留／退役边界与版本演进记录 | 历史项目升级 |

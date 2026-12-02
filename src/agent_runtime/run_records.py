@@ -22,7 +22,7 @@ from .definitions import ordinary_path, read_json, safe_name, parse_json
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
 TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools")
-_IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
+_IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "input_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
              "execution_profile_ref", "execution_profile_sha256", "workflow_execution_id", "module_run_id",
              "attempt_id", "model", "effort", "runtime_version")
 
@@ -196,7 +196,9 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
               "definition_selection": document.get("definition_selection"), "attempts": attempts,
               "usage": document.get("usage"), "usage_format": document.get("usage_format")}
     result.update(execution_host=document.get("execution_host"), context_refs=document.get("context_refs"),
-                  deliverables=document.get("deliverables") or [], deliverable_limits=document.get("deliverable_limits"))
+                  deliverables=document.get("deliverables") or [], deliverable_limits=document.get("deliverable_limits"),
+                  execution_parameter_sources=document.get("execution_parameter_sources"),
+                  run_timeout_seconds=document.get("run_timeout_seconds"), configuration=document.get("configuration"))
     if view == "output":
         result["output"] = document.get("output")
         result["failure_detail"] = document.get("failure_detail")
