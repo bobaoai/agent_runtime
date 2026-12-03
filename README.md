@@ -2,9 +2,9 @@
 
 **Agent Runtime 在 Windows 上运行版本化的 Agent 任务，也支持直接接入带项目指令、业务 Skills、MCP 连接与独立 Python 环境的 Claude Code、Codex 与 Antigravity 原生项目。每次执行通过统一入口启动，按任务声明组装原生 CLI 配置与资源，并交回结构化结果与可审计的运行证据。**
 
-> **版本状态**：当前源码为 `0.3.0.dev3` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
+> **版本状态**：当前源码为 `0.3.0.dev4` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
 
-> **English Summary** — `agent-runtime-core 0.3.0.dev3` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
+> **English Summary** — `agent-runtime-core 0.3.0.dev4` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
 
 ---
 
@@ -124,7 +124,7 @@ pwsh -NoProfile -File .\examples\01_structured_output\run.ps1 -Transport claude_
 | [**统一安装与部署手册**](docs/installation.md) | Windows 宿主机准备、原生 CLI 登录、wheel 安装、Setup/Smoke、MCP 导入、`wscred` 与 PG 两套 Schema 部署及上线门禁 | 接入方、运维、DBA |
 | [**用户使用指南**](docs/user-guide.md) | 本地／PG 任务注册、4 类 Preset 实战、原生项目与命令许可、交付物快照、本地观测、PG 归档与清理／到期丢弃 | 业务研发、Agent 开发者 |
 | [**系统架构与数据契约**](docs/architecture.md) | 总体分层、调用生命周期时序、`.runtime/` 布局、JSON Schema 契约、五计数器用量、PG 表结构与全局预算 | 架构师、核心研发 |
-| [**分模块设计说明书**](docs/README.md#分模块详细设计) | 7 大核心子系统（覆盖全部 26 个源码模块）的职责、状态机、边界与工程细节 | 核心研发、代码评审 |
+| [**分模块设计说明书**](docs/README.md#分模块详细设计) | 7 大核心子系统（覆盖核心源码模块）的职责、状态机、边界与工程细节 | 核心研发、代码评审 |
 | [**权威参考手册**](docs/README.md#权威参考手册) | [CLI 命令参考](docs/reference/cli.md) · [Python API 参考](docs/reference/python-api.md) · [配置文件契约](docs/reference/configuration.md) | 研发、运维、集成方 |
 | [**运维排障与恢复 Runbook**](docs/runbook.md) | 退出码速查、高频故障决策表、纯存储恢复 SOP 与运维红线 | 运维、一线排障 |
 | [**可运行业务样例**](examples/README.md) | 5 套零 FakeCLI 真实业务样例（PowerShell + Python 全链路）与真实测试索引 | 业务接入、测试 |

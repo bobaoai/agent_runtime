@@ -30,6 +30,7 @@ def wheel(tmp_path_factory):
 def test_wheel_contains_only_the_new_runtime_and_operator_skills(wheel):
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
+        assert "agent_runtime/launch.py" in names
         assert not any(any('/' + part + '/' in name for part in ("contracts", "ledger", "execution", "testing", "durability", "design_contract")) for name in names)
         assert sum(name.endswith("SKILL.md") for name in names) == 3
         entry = archive.read(next(name for name in names if name.endswith("entry_points.txt"))).decode()
@@ -41,7 +42,7 @@ def test_wheel_import_uses_only_standard_library_before_api_access(wheel, tmp_pa
     site = tmp_path / "installed"
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(site)
-    script = f"import sys;sys.path.insert(0,{str(site)!r});import agent_runtime;assert agent_runtime.__version__=='0.3.0.dev3';assert 'jsonschema' not in sys.modules;print(agent_runtime.__file__)"
+    script = f"import sys;sys.path.insert(0,{str(site)!r});import agent_runtime;assert agent_runtime.__version__=='0.3.0.dev4';assert 'jsonschema' not in sys.modules;print(agent_runtime.__file__)"
     result = subprocess.run([sys.executable, "-I", "-S", "-c", script], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert str(site) in result.stdout
@@ -61,6 +62,7 @@ from agent_runtime import inspect_test_run_record,setup_runtime,list_local_runs,
 task=read_legacy_task(json.loads(Path({str(fixture/'definition_dev24.json')!r}).read_text(encoding="utf-8")))
 assert task.task_id=="single_module"
 assert inspect_test_run_record({str(fixture/'record_dev24.json')!r},view="output")["output"]["verdict"]=="passed"
+assert inspect_test_run_record({str(fixture/'record_dev24.json')!r},view="launch")["launch"] is None
 assert extract_tool_trace({str(fixture/'record_dev24.json')!r})["schema_version"]=="runtime_tool_trace_v1"
 assert list_local_runs(Path({str(tmp_path/'absent')!r}))["runs"]==[]
 assert not Path({str(tmp_path/'absent')!r}).exists()

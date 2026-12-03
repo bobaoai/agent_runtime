@@ -52,7 +52,7 @@ RUN_ARCHIVE_RECEIPT_SCHEMA_VERSION = "runtime_run_archive_receipt_v1"
 RUN_ARCHIVE_READING_SCHEMA_VERSION = "runtime_run_archive_reading_v1"
 RUN_ARCHIVE_CLEANUP_SCHEMA_VERSION = "runtime_run_archive_cleanup_v1"
 RUN_ARCHIVE_DEFAULT_SCHEMA = "runtime_archive"
-RUN_ARCHIVE_VIEWS = ("summary", "output", "log", "tools")
+RUN_ARCHIVE_VIEWS = ("summary", "output", "log", "tools", "launch")
 _INDEX_COLUMNS = {"run_id": "TEXT", "task_id": "TEXT", "task_version": "TEXT", "request_id": "TEXT",
                   "transport": "TEXT", "model": "TEXT", "effort": "TEXT", "started_at_utc": "TIMESTAMPTZ",
                   "ended_at_utc": "TIMESTAMPTZ", "input_tokens": "BIGINT", "output_tokens": "BIGINT"}
@@ -956,7 +956,7 @@ def build_parser() -> argparse.ArgumentParser:
     reference.add_argument("--receipt", type=Path)
     reference.add_argument("--archive-id")
     read.add_argument("--view", choices=RUN_ARCHIVE_VIEWS, default="summary",
-                      help="summary, output (result/failure), log (raw execution_log), or tools (derived native calls).")
+                      help="summary, output (result/failure), log (raw execution_log), tools (derived native calls), or launch (saved CLI input).")
     read.add_argument("--extract-to", type=Path, help="New folder to restore every archived file into.")
     cleanup = commands.add_parser("cleanup", help="Clean this run's own Attempt folders after a fresh readback.")
     cleanup.add_argument("--root", type=Path, required=True)

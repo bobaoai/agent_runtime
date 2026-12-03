@@ -1,6 +1,6 @@
 # Agent Runtime 文档中心
 
-本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev3` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
+本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev4` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
 
 ---
 
@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | **01** | [任务定义与版本注册表](modules/01-task-registry.md) | `definitions.py`, `task_store.py`, `legacy.py` |
 | **02** | [单次执行引擎与幂等控制](modules/02-execution-engine.md) | `runtime.py` |
-| **03** | [三家 Provider 原生适配层](modules/03-provider-adapters.md) | `providers.py`, `invocation/invocation_schema_projection.py` |
+| **03** | [三家 Provider 原生适配层](modules/03-provider-adapters.md) | `providers.py`, `launch.py`, `invocation/invocation_schema_projection.py` |
 | **04** | [Windows 原生运行时底座](modules/04-windows-runtime-core.md) | `invocation/`（进程与 Job、租约与零抢占观察、POSIX 替换与句柄目录操作、流采集与进度通道） |
 | **05** | [交付物快照、本地观测与轨迹分析](modules/05-deliverables-observability.md) | `deliverables.py`, `run_records.py`, `trace.py` |
 | **06** | [PostgreSQL 只插入归档与恢复](modules/06-postgres-archive.md) | `archive.py` |
@@ -52,6 +52,7 @@
 | [CLI 命令参考](reference/cli.md) | 5 个控制台命令（`setup` / `registry` / `test-run` / `inspect` / `archive`）的完整子命令、参数表、互斥约束、退出码与输出格式 |
 | [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 25 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
 | [配置文件契约](reference/configuration.md) | `.runtime/config.json` 与 `.runtime/execution_parameters/*.json` 的完整字段规范、正则校验与安全边界 |
+| [最终启动内容与内部核对](reference/launch.md) | 最终 argv、控制文件、解析结果、差异、脱敏与三家 Provider 对应样例；供消费方独立检查 |
 
 ---
 

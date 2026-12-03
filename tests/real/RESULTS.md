@@ -1,8 +1,68 @@
 # Real CLI acceptance results
 
-Latest validation date: 2026-12-02, Asia/Shanghai. Earlier sections retain their original evidence.
+Latest validation date: 2026-12-04, Asia/Shanghai. Earlier sections retain their original evidence.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
+
+## dev4 candidate: parse and check the final launch input (2026-12-04)
+
+Runtime now freezes request-derived native requirements before rendering, then parses
+the final argv and reads its referenced configuration files after Codex's final MCP
+inventory. It saves `runtime_launch_v1` in the same run record. Local inspection and
+archive reads expose it through `view=launch`; historical records return null.
+Assembly mismatches fail before model execution. This does not attest inherited host
+policy, provider-internal effective permissions, or actual tool usage. Consumer-side
+experimental checks remain independent. The interface, redaction rules and provider
+examples are documented in [Final launch input](../../docs/reference/launch.md).
+
+Validation:
+
+- **340 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and all wheel distribution checks (`.scratch/launch-full-delivery.xml`,
+  71.21s). The archive roundtrip checks the same launch evidence for all three
+  providers. The isolated server was stopped; no central database was changed.
+- **35 focused launch checks passed** (`.scratch/launch-boundary-redaction.xml`):
+  supported native/configured/prompt-only combinations; actual executor argv and
+  file bytes versus the stored facts; corruption of model/effort even when the
+  renderer also changes its configuration copy; tool/schema/agent/settings/stdin
+  mismatches; missing files, unknown flags, duplicate overrides; secret-safe
+  differences; archive readback and old-record replay without inferred fields.
+  A JSON enum containing true is distinguished from one containing integer 1.
+  Environment-variable and tool-name lists are not mistaken for secret CLI args;
+  only the MCP args list uses the paired secret-flag rule.
+- **7 real CLI cases passed** (`.scratch/launch-real.xml`, 99.47s): R03 on Claude,
+  Codex and AGY; R04 on Codex and AGY; R06 selected MCP on Claude and Codex. A
+  pass-through observer captured parameters and control bytes at the real runner
+  boundary, then invoked the real Windows runner unchanged. Saved argv, file
+  text/hash and stdin digest match; business nonce/file/MCP audit assertions remain.
+- After structured parsing of the generated AGY frontmatter was added, its R03
+  and R04 were explicitly rerun: **2 passed, 0 failed, 0 unverified**
+  (`.scratch/launch-real-final.xml`). The original seven records remain under
+  `.scratch/launch-real/`; final AGY records are under `.scratch/launch-real-final/`.
+- Native preparation comparison with `27ccf2a`: **38 equivalent valid combinations,
+  58 equivalent rejections, 0 differences** (`.scratch/launch-policy-differential.json`).
+  This compares arguments/stdin, not 96 model calls. Existing permission ranges,
+  OS sandbox defaults and AGY MCP rejection are unchanged.
+- First focused runs are retained: `.scratch/launch-initial.xml` had **58 passed /
+  1 failed** because the first AGY text comparison did not normalize CRLF. The raw
+  bytes remain preserved, while parsed YAML normalizes line endings. The next
+  `.scratch/launch-focused.xml` had **92 passed / 1 failed** because the MCP inventory
+  test double parsed unrelated duplicate feature overrides before reaching the
+  final-launch rejection. The double now reads only MCP entries. Its corrected
+  run had **93 passed**; the final suite additionally covers the enum-type edge.
+
+- Installed the final dev4 wheel with its dependencies into a fresh isolated venv.
+  Its native inspect.exe read all three real provider samples and the injected
+  mismatch sample identically; historical dev24 launch stayed null and archive
+  CLI help exposes launch. All 28 packaged Python module contents match source
+  after newline normalization. Results: `.scratch/launch-handoff/installed-validation.json`.
+  The one-off metadata checker initially expected LF only; changing that check
+  to compare header lines accepted the wheel's valid CRLF metadata.
+- Documentation validation: **34 tracked/candidate Markdown files, 95 local
+  links/anchors**, no errors (`.scratch/launch-doc-checks.json`).
+
+This is an unpublished **0.3.0.dev4** candidate; shared Runtime remains
+0.3.0.dev2. No Eval Kit or public governance source was changed.
 
 ## dev3 candidate: persist emitted CLI controls (2026-12-02)
 

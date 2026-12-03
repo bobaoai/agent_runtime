@@ -14,6 +14,7 @@ import pytest
 from agent_runtime import TaskDefinition, run_task
 from helpers import (
     ALL_PROVIDERS,
+    LaunchObserver,
     RealProviderConfig,
     assert_completed_record,
     configure_local_mcp,
@@ -73,6 +74,7 @@ def test_r03_structured_output_tool_free_all_providers(
         preset="structured_output",
     )
 
+    launch_observer = LaunchObserver()
     record = run_task(
         tmp_path / "host",
         task,
@@ -82,9 +84,11 @@ def test_r03_structured_output_tool_free_all_providers(
         effort=cfg.effort,
         cli_path=str(cfg.program),
         timeout=120,
+        process_runner=launch_observer,
     )
     evidence_recorder(f"r03_{transport}", record)
     assert_completed_record(record, transport=cfg.transport, requested_model=cfg.model)
+    launch_observer.assert_matches(record)
     assert record["output"] == {
         "echo_nonce": nonce,
         "sum_ab": a + b,
@@ -208,6 +212,7 @@ def test_r04_file_review_materials_and_scratch_write(
     private_temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(private_temp))
     before_temp = snapshot_runtime_temp_dirs()
+    launch_observer = LaunchObserver()
     record = run_task(
         tmp_path / "host",
         task,
@@ -219,9 +224,11 @@ def test_r04_file_review_materials_and_scratch_write(
         material_root=material_root,
         materials=("参考 材料/note.txt",),
         timeout=180,
+        process_runner=launch_observer,
     )
     after_temp = snapshot_runtime_temp_dirs()
     evidence_recorder(f"r04_{transport}", record)
+    launch_observer.assert_matches(record)
 
     assert_completed_record(record, transport=cfg.transport, requested_model=cfg.model)
     assert record["output"]["extracted_nonce"].strip() == nonce
@@ -464,6 +471,7 @@ def test_r06_mcp_data_exposes_only_declared_server(
         mcp_connections=("probe",),
     )
 
+    launch_observer = LaunchObserver()
     record = run_task(
         root,
         task,
@@ -475,8 +483,10 @@ def test_r06_mcp_data_exposes_only_declared_server(
         project_directory=project_dir,
         native_project=False,
         timeout=180,
+        process_runner=launch_observer,
     )
     evidence_recorder(f"r06_{transport}", record)
+    launch_observer.assert_matches(record)
     assert_completed_record(record, transport=cfg.transport, requested_model=cfg.model)
     assert record["output"]["marker_value"].strip() == marker
 

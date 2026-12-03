@@ -49,7 +49,7 @@
 
 ### 3.2 单记录多视图检查（`inspect_test_run_record`）
 
-支持 5 种只读视图，兼容 v0.3（`persistence="local"`）、历史 dev24（`persistence="not_requested"`）及无记录错误文档（`outcome="no_record"`）：
+支持 6 种只读视图，兼容 v0.3（`persistence="local"`）、历史 dev24（`persistence="not_requested"`）及无记录错误文档（`outcome="no_record"`）：
 
 | 视图 | 返回附加内容 | 安全边界 |
 | --- | --- | --- |
@@ -57,6 +57,7 @@
 | `output` | `output`, `failure_detail` | 只读原记录 |
 | `log` | `execution_log`（含原始 base64 流与 `provider_log`） | 只读原记录 |
 | `files` | 每个现存 Attempt 目录的有序文件列表（`path`, `kind`, `size`, `sha256`） | 核验 `.agent_runtime_attempt.json` 归属；链接仅标 `kind="link"` 不跟随；默认预算 10,000 项 / 256 MiB / 深度 64，越界抛 `ValueError` |
+| `launch` | 保存的 `launch`，旧记录为 `null` | 不重新读取临时配置或推算旧记录；见 [启动内容契约](../reference/launch.md) |
 | `tools` | 委托 `extract_tool_trace(document)` | 离线只读归并，不改写原始日志 |
 
 ### 3.3 本地运行列表（`list_local_runs`）

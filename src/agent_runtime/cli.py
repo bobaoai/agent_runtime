@@ -325,7 +325,7 @@ def inspect_main(argv=None):
     parser.add_argument("--status", choices=("running", "completed", "failed", "cancelled"))
     parser.add_argument("--transport", choices=("claude_cli", "codex_cli", "antigravity_cli"))
     parser.add_argument("--limit", type=int)
-    parser.add_argument("--view", choices=("summary", "output", "log", "files", "tools"))
+    parser.add_argument("--view", choices=("summary", "output", "log", "files", "tools", "launch"))
     parser.add_argument("--retention-seconds", type=int)
     parser.add_argument("--apply", action="store_true", help="Execute --discard-local; otherwise it only previews.")
     parser.add_argument("--hold", action="store_true", help="Retain local Attempts still needed by another owner.")

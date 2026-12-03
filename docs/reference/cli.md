@@ -114,7 +114,7 @@ agent-runtime-test-run --root DIR (--task ID | --selection FILE | --workflow-ref
 
 | 模式 | 完整命令形态 | 说明 |
 | --- | --- | --- |
-| **单记录检查** | `agent-runtime-inspect --record FILE [--view {summary,output,log,files,tools}]` | 也接受 `--test-run-record FILE`；默认 `summary`；不可附带 `--root` 或列表／保留期参数 |
+| **单记录检查** | `agent-runtime-inspect --record FILE [--view {summary,output,log,files,tools,launch}]` | 也接受 `--test-run-record FILE`；默认 `summary`；不可附带 `--root` 或列表／保留期参数 |
 | **本地运行列表** | `agent-runtime-inspect --list --root DIR [--task ID] [--status {running,completed,failed,cancelled}] [--transport {claude_cli,codex_cli,antigravity_cli}] [--limit N]` | 默认 `--limit 50`（≥ 1）；不接受 `--view`；Windows 下非抢占探测新版租约状态 |
 | **Provider 能力查询** | `agent-runtime-inspect --providers` | 返回与前置校验同源的 `provider_capabilities()` 字典；不接受任何其他参数 |
 | **本地到期丢弃** | `agent-runtime-inspect --discard-local --root DIR --retention-seconds N [--task ID] [--hold] [--apply]` | `--retention-seconds` 必为正整数；默认只读预览（不拿锁）；加 `--apply` 在排他租约内复核完整归属并删除过期自有 Attempt；不校验 PG 归档 |
@@ -129,5 +129,5 @@ agent-runtime-test-run --root DIR (--task ID | --selection FILE | --workflow-ref
 | --- | --- | --- |
 | **`save`** | `agent-runtime-archive save --root DIR --record FILE --receipt-out FILE [--cleanup]` | `--receipt-out` 必须是已存在目录中的新文件；写入并独立回读验签通过才返回 exit `0`；加 `--cleanup` 在 `verified` 后继续执行清理 |
 | **`list`** | `agent-runtime-archive list --root DIR [--task ID] [--run-id ID] [--request-id ID] [--status STATUS] [--transport T] [--model M] [--since ISO] [--until ISO] [--limit N] [--latest-per-run]` | 仅读元数据列；`--since`（闭区间）与 `--until`（开区间）需带时区且 `--since < --until`（按 `archived_at_utc` 过滤）；`--limit` 范围 `1..1000`（默认 `50`）；`--latest-per-run` 先按已知 `run_id` 去重取最新再过滤 |
-| **`read`** | `agent-runtime-archive read --root DIR (--receipt FILE \| --archive-id ID) [--view {summary,output,log,tools}] [--extract-to DIR]` | `--receipt` 与 `--archive-id`（`^run_archive_[0-9a-f]{32}$`）二选一；每次全量验签；`--extract-to` 必须是已存在父目录下的全新目录，绝不覆盖现有目录 |
+| **`read`** | `agent-runtime-archive read --root DIR (--receipt FILE \| --archive-id ID) [--view {summary,output,log,tools,launch}] [--extract-to DIR]` | `--receipt` 与 `--archive-id`（`^run_archive_[0-9a-f]{32}$`）二选一；每次全量验签；`--extract-to` 必须是已存在父目录下的全新目录，绝不覆盖现有目录 |
 | **`cleanup`** | `agent-runtime-archive cleanup --root DIR (--receipt FILE \| --archive-id ID) [--query] [--hold]` | 重新从 PG 验签并核对现场与交付物未变更；`--query` 仅演练不删除；`--hold` 保留全部目录；所有 Attempt 为 `deleted`/`cleanable`/`absent` 时 `complete=true`（exit `0`） |
