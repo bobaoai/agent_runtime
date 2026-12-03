@@ -30,7 +30,7 @@ def database():
             connection.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
-@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli"])
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli", "antigravity_cli"])
 def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database, transport):
     _, _, store = database
     record = run_task(tmp_path, task, {}, transport=transport, model="test-model", effort="low", cli_path=sys.executable, process_runner=FakeCLI())
@@ -47,6 +47,8 @@ def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database,
         assert restored["record_inspection"]["configuration"]["shell_tool"] is False
     tools = read_test_run_archive(tmp_path, receipt, view="tools", store=reopened)
     assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
+    launch = read_test_run_archive(tmp_path, receipt, view="launch", store=reopened)
+    assert launch["verified"] and launch["record_inspection"]["launch"] == record["launch"]
 
 
 def test_dev24_archive_manifest_and_content_roundtrip_in_postgres(tmp_path, database):

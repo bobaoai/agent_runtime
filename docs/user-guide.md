@@ -198,12 +198,13 @@ agent-runtime-test-run `
 # 按条件列出最近本地运行（支持 --task / --status / --transport / --limit）
 agent-runtime-inspect --list --root C:\work\my_project --task fix_bug --limit 20
 
-# 查看单次运行的 5 种视图
+# 查看单次运行的 6 种视图
 agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view summary
 agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view output
 agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view log
 agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view files
 agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view tools
+agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.json --view launch
 ```
 
 - **`--list` 的 `live_state`**：
@@ -211,6 +212,7 @@ agent-runtime-inspect --record C:\work\my_project\.runtime\runs\run_xxx\record.j
   - `lease_held`：新版连续租约字节当前被内核锁占用（仅表示租约被持有，不代表一定在推理）；
   - `lease_available_unknown_outcome`：记录仍非终态但租约已空闲（常见于异常崩溃），**结果未知，严禁自动重跑**；
   - `unknown`：旧版无 `lease_scope` 记录、缺锁文件、坏配置或非 Windows 宿主。
+- **`--view launch`**：读取同次运行的最终启动参数、控制文件、解析结果与内部差异；旧记录返回 `launch=null`。详见 [启动内容契约](reference/launch.md)。
 - **`--view tools`**：按 `(attempt_index, session_id, call_id)` 归并三家原生工具调用，分别列出 `calls`、`denied_actions`（仅原生结构化拒绝）与 `diagnostics`（Provider 启动／顶层错误）；若 `interpretation_incomplete == true`，不能将空 `calls` 解释为“确定未调用过工具”。
 
 ---

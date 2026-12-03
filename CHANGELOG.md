@@ -4,7 +4,13 @@
 
 ---
 
-## 0.3.0.dev3（未发布候选）
+## 0.3.0.dev4（未发布候选）
+
+- 在生产路径解析最终 argv、内联 JSON/TOML、引用控制文件和 Runtime 生成的 AGY frontmatter，与渲染前冻结的请求侧原生配置逐项核对；错配返回 `LaunchConfigurationMismatch`，不调用模型。
+- 同次记录新增 `launch`，保存经脱敏的启动内容、原始摘要、解析结果及差异；新增 `inspect --view launch` / `archive read --view launch`，旧记录保持未知。
+- Provider 许可范围、默认关闭 OS sandbox、AGY MCP 前置拒绝与原有归档表结构保持；消费方的独立要求检查仍由消费方完成。接口见 [最终启动内容](docs/reference/launch.md)。
+
+## 0.3.0.dev3（历史候选，未单独发布）
 
 - **运行期取证补齐**：
   - 本地运行记录新增 `execution_parameter_sources`（记录 `transport_kind` / `model_id` / `reasoning_profile` / `run_timeout_seconds` 四项参数的解析层级 `call` / `workflow` / `workspace` / `default` 与实际配置文件路径）以及 `run_timeout_seconds`（解析后的本次调用预算）。

@@ -1,6 +1,6 @@
 # 模块 03：三家 Provider 原生适配层
 
-- **对应源码**：`src/agent_runtime/providers.py`、`src/agent_runtime/invocation/invocation_schema_projection.py`
+- **对应源码**：`src/agent_runtime/providers.py`、`src/agent_runtime/launch.py`、`src/agent_runtime/invocation/invocation_schema_projection.py`
 - **对外导出**：`provider_capabilities`（核心内部入口：`validate_provider_request`、`prepare_call`、`parse_response`、`normalize_usage`、`validate_codex_mcp_connections`、`installed_agy_program`）
 
 ---
@@ -60,7 +60,7 @@
 
 ### 3.4 启动配置如何随运行记录保存
 
-`prepare_call` 同时生成启动参数与 `configuration`；配置值由两者共用，并在调用执行器前写入运行记录。stdout/stderr 是 CLI 的输出，不会自动保存启动命令。`configuration` 保存 Runtime 实际组装的显式配置，不能据此声称已观测到 Provider 的全部最终权限。
+`configuration_for_call` 将已解析请求映射为原生配置，`prepare_call` 渲染 argv 与文件。dev4 在渲染前独立冻结请求侧预期，在最终组装及 MCP 核验后解析 argv 并读回实际文件，逐项核对。`configuration` 保留请求侧映射；实际启动内容、解析结果与差异保存在 `launch`，由 `inspect --view launch` 和 `archive read --view launch` 读取。字段契约与三家样例见 [最终启动内容](../reference/launch.md)。
 
 | 保存位置 | 对应的启动事实 |
 | --- | --- |
@@ -73,7 +73,7 @@
 
 运行记录还保存已解析的参数来源与超时，并复用已计算的输入摘要为 `input_sha256`；`input.json`、`prompt.txt` 原本就保存在 Attempt 中。`inspect` 与归档读取返回保存的事实，旧记录缺失字段保持未知，不按当前代码补算。
 
-宿主继承规则、服务端授权及实际工具调用仍需各自的证据；例如 AGY 的 Agent frontmatter 不能证明其实际暴露工具集合。本次不新增权限模型，不保存完整 argv。测试在执行器边界对照实际参数／控制文件与落盘值，Codex 新增了未记录的非 MCP `-c` 项时会直接失败。
+宿主继承规则、服务端授权及实际工具调用仍需各自的证据；例如 AGY 的 Agent frontmatter 不能证明其实际暴露工具集合。最终 argv 按原生参数边界保存，秘密按 launch 契约脱敏。内部错配或解析失败会在模型执行前返回 `LaunchConfigurationMismatch`；消费方仍应按自己的要求独立检查 command/config。
 
 ---
 

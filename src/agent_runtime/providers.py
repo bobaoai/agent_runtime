@@ -76,19 +76,13 @@ def _toml(value):
     raise ValueError("unsupported Codex configuration value")
 
 
-def prepare_call(task, *, transport, program, model, effort, cwd, materials, temporary, control,
-                 prompt, native_project=False, codex_execution_mode="host", command_permits=(),
-                 connections=None, dependencies=(), disabled_mcp=()):
-    """Build provider-native CLI argv, stdin payload, and emitted configuration facts.
+def configuration_for_call(task, *, transport, program, model, effort, cwd, materials, temporary,
+                           native_project=False, codex_execution_mode="host", command_permits=(),
+                           connections=None, dependencies=(), disabled_mcp=()):
+    """Map resolved requests to native controls, without rendering argv or writing files.
 
-    All three transports default to no OS sandbox (Claude ``sandbox.enabled=false``,
-    Codex ``host`` / ``danger-full-access``, Antigravity ``enableTerminalSandbox=false``).
-    Applies preset-specific tool rules, native structured-output schemas, MCP
-    allowlists, and ``native_project`` context loading.
-
-    Recorded controls share their values with argv/control-file generation.
-    They describe Runtime's explicit overrides, not inherited host policy or
-    observed tool use. MCP configuration remains names and hashes, not secrets.
+    Runtime freezes this expected configuration separately from the final assembly.
+    It is an explicit policy projection, not an observation of a CLI's effective policy.
     """
     connections = connections or {}
     tools = task.preset != "structured_output"
@@ -103,7 +97,6 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
               "mcp_connection_sha256": {name: digest(json_bytes(item["config"])) for name, item in connections.items()},
               "sandbox_enabled": transport == "codex_cli" and codex_execution_mode == "configured",
               "filesystem_scope": "task_directed" if native_project or (transport == "codex_cli" and codex_execution_mode == "host") else "provider_configured"}
-    schema = task_plane_output_schema(task.output_schema)
     if transport == "claude_cli":
         native_tools = ["Read", "Grep", "Glob", "Edit", "Write"] if tools else []
         if tools and (native_project or command_permits):
@@ -124,24 +117,12 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
             if tools:
                 settings["permissions"] = {"blockReadsOutsideWorkingDirectories": True,
                     "blockWritesOutsideWorkingDirectories": True, "additionalDirectories": reads}
-        mcp = control / "mcp.json"
-        mcp.write_bytes(json_bytes({"mcpServers": {name: item["config"] for name, item in connections.items()}}))
         config.update(permission_mode="dontAsk", allowed_tools=allowed,
             cli_flags=["-p", *([] if connections or native_project else ["--safe-mode"]),
                 *([] if native_project else ["--disable-slash-commands"]), "--strict-mcp-config",
                 "--no-chrome", "--no-session-persistence", "--verbose"])
-        argv = [str(program), *config["cli_flags"], "--mcp-config", str(mcp), "--model", model, "--effort", effort,
-                "--permission-mode", config["permission_mode"], "--output-format", "stream-json",
-                "--tools", ",".join(native_tools), "--allowedTools", *(config["allowed_tools"] or [""]),
-                "--settings", json_bytes(settings).decode()]
-        if task.output_mode == "native_structured_output":
-            argv += ["--json-schema", json_bytes(claude_native_output_schema(schema)).decode()]
-        for directory in reads:
-            argv += ["--add-dir", directory]
         config.update(settings=settings, tools=native_tools, command_permits=list(command_permits))
-        return PreparedCall(argv, prompt, config)
-    schema_path = control / "schema.json"
-    schema_path.write_bytes(json_bytes(codex_native_output_schema(schema) if transport == "codex_cli" else schema))
+        return config
     if transport == "codex_cli":
         settings = {"model_reasoning_effort": effort, "approval_policy": "never", "web_search": "disabled",
                     "agents.enabled": False, "features.shell_tool": tools, "allow_login_shell": False,
@@ -150,54 +131,33 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
             "browser_use", "computer_use", "skill_search", "tool_suggest", "memories", "view_image", "image_generation", "hooks", "workspace_dependencies")})
         if not native_project:
             settings.update({"project_doc_max_bytes": 0, "skills.include_instructions": False, "features.skip_host_skill_discovery": True})
-        options = [name + "=" + _toml(value) for name, value in settings.items()]
         for name in disabled_mcp:
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", name):
                 raise ValueError("host MCP name cannot be addressed safely")
-            options.append(f"mcp_servers.{name}.enabled=false")
         for name, item in connections.items():
             entry = dict(item["config"])
             if set(entry) & {"env", "http_headers", "bearer_token"}:
                 raise ValueError("Codex MCP secrets must use environment references")
             entry["enabled"] = True
             config["mcp_connection_sha256"][name] = digest(json_bytes(entry))
-            options.append(f"mcp_servers.{name}=" + _toml(entry))
         sandbox = ["-s", "danger-full-access"] if codex_execution_mode == "host" else ["-s", "read-only"]
         if tools and codex_execution_mode != "host":
             permissions = {**{path: "read" for path in reads}, **{path: "write" for path in [*write_roots, str(temporary)]}}
             profile = {"default_permissions": "agent_runtime", "permissions.agent_runtime.extends": ":read-only",
                        "permissions.agent_runtime.filesystem": permissions}
             settings.update(profile)
-            options += [name + "=" + _toml(value) for name, value in profile.items()]
             sandbox = []
         config.update(settings=settings, shell_tool=settings["features.shell_tool"],
             sandbox_mode=sandbox[1] if sandbox else None,
             cli_flags=["--skip-git-repo-check", "--strict-config", "--ephemeral", "--json"])
-        argv = [str(program), "exec", "-m", model]
-        for option in options:
-            argv += ["-c", option]
-        argv += ["-C", str(cwd), *sandbox, *config["cli_flags"],
-                 "--output-schema", str(schema_path), "-"]
         config["disabled_host_mcp"] = list(disabled_mcp)
-        return PreparedCall(argv, prompt, config)
+        return config
     if transport != "antigravity_cli":
         raise ValueError("unsupported transport")
     if connections:
         raise ValueError("Antigravity MCP is not supported")
     commands_enabled = tools and bool(command_permits)
-    agent_tools = ["view_file", "write_to_file", "replace_file_content", "finish"] if tools else ["finish"]
-    if commands_enabled:
-        agent_tools += ["run_command", "command_status"]
     folder = cwd / ".agents" / "agents"
-    if not native_project:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "agent-runtime-task.md").write_text("\n".join([
-        "---", "name: agent-runtime-task", "description: Execute the selected Runtime task.", "mainAgent: true", "subagent: false",
-        "tools:", *("  - " + tool for tool in agent_tools), "mcpServers: []", "skills: []", "plugins: []",
-        'commandExecutionPolicy: "auto"' if commands_enabled else 'commandExecutionPolicy: "off"', "---",
-        "Complete the supplied task and return its result through native structured output.",
-            "No command execution is permitted. Use native file read/write tools directly; do not run shell commands."
-            if tools and not commands_enabled else "", ""]), encoding="utf-8")
     deny = ["mcp(*)", "read_url(*)", "execute_url(*)"]
     # Native tool frontmatter alone does not suppress command exposure in agy.
     if not commands_enabled:
@@ -210,11 +170,68 @@ def prepare_call(task, *, transport, program, model, effort, cwd, materials, tem
         permissions = {"deny": ["read_file(*)", "write_file(*)", *deny]}
     settings = {"enableTerminalSandbox": False, "toolPermission": "request-review", "artifactReviewPolicy": "always-proceed",
                 "agentMode": "accept-edits" if tools else "", "permissions": permissions}
-    settings_path = control / "settings.json"
-    settings_path.write_bytes(json_bytes(settings))
     config.update(settings=settings, command_permits=list(command_permits),
                   agent=None if native_project else "agent-runtime-task",
                   cli_flags=[] if native_project else ["--disable-slash-commands"])
+    return config
+
+
+def agent_definition(configuration):
+    """The generated AGY agent document; native projects keep their own discovery."""
+    tools = configuration["preset"] != "structured_output"
+    commands = tools and bool(configuration["command_permits"])
+    names = ["view_file", "write_to_file", "replace_file_content", "finish"] if tools else ["finish"]
+    if commands:
+        names += ["run_command", "command_status"]
+    return "\n".join([
+        "---", "name: agent-runtime-task", "description: Execute the selected Runtime task.", "mainAgent: true", "subagent: false",
+        "tools:", *("  - " + tool for tool in names), "mcpServers: []", "skills: []", "plugins: []",
+        'commandExecutionPolicy: "auto"' if commands else 'commandExecutionPolicy: "off"', "---",
+        "Complete the supplied task and return its result through native structured output.",
+        "No command execution is permitted. Use native file read/write tools directly; do not run shell commands."
+        if tools and not commands else "", ""])
+
+
+def prepare_call(task, *, transport, program, model, effort, cwd, materials, temporary, control,
+                 prompt, native_project=False, codex_execution_mode="host", command_permits=(),
+                 connections=None, dependencies=(), disabled_mcp=()):
+    """Render native CLI arguments/files; final launch evidence is parsed separately."""
+    connections = connections or {}
+    config = configuration_for_call(task, transport=transport, program=program, model=model, effort=effort,
+        cwd=cwd, materials=materials, temporary=temporary, native_project=native_project,
+        codex_execution_mode=codex_execution_mode, command_permits=command_permits, connections=connections,
+        dependencies=dependencies, disabled_mcp=disabled_mcp)
+    schema = task_plane_output_schema(task.output_schema)
+    if transport == "claude_cli":
+        mcp = control / "mcp.json"
+        mcp.write_bytes(json_bytes({"mcpServers": {name: item["config"] for name, item in connections.items()}}))
+        argv = [str(program), *config["cli_flags"], "--mcp-config", str(mcp), "--model", model, "--effort", effort,
+            "--permission-mode", config["permission_mode"], "--output-format", "stream-json",
+            "--tools", ",".join(config["tools"]), "--allowedTools", *(config["allowed_tools"] or [""]),
+            "--settings", json_bytes(config["settings"]).decode()]
+        if task.output_mode == "native_structured_output":
+            argv += ["--json-schema", json_bytes(claude_native_output_schema(schema)).decode()]
+        for directory in config["read_directories"]:
+            argv += ["--add-dir", directory]
+        return PreparedCall(argv, prompt, config)
+    schema_path = control / "schema.json"
+    schema_path.write_bytes(json_bytes(codex_native_output_schema(schema) if transport == "codex_cli" else schema))
+    if transport == "codex_cli":
+        argv = [str(program), "exec", "-m", model]
+        for name, value in config["settings"].items():
+            argv += ["-c", name + "=" + _toml(value)]
+        for name in disabled_mcp:
+            argv += ["-c", f"mcp_servers.{name}.enabled=false"]
+        for name, item in connections.items():
+            argv += ["-c", f"mcp_servers.{name}=" + _toml({**item["config"], "enabled": True})]
+        sandbox = ["-s", config["sandbox_mode"]] if config["sandbox_mode"] is not None else []
+        return PreparedCall([*argv, "-C", str(cwd), *sandbox, *config["cli_flags"], "--output-schema", str(schema_path), "-"], prompt, config)
+    if config["agent"] is not None:
+        agent_path = cwd / ".agents/agents/agent-runtime-task.md"
+        agent_path.parent.mkdir(parents=True, exist_ok=True)
+        agent_path.write_text(agent_definition(config), encoding="utf-8")
+    settings_path = control / "settings.json"
+    settings_path.write_bytes(json_bytes(config["settings"]))
     return PreparedCall([str(program), "--input-format", "stream-json", "--output-format", "stream-json",
         "--json-schema", str(schema_path), *([] if config["agent"] is None else ["--agent", config["agent"]]), "--model", model,
         "--effort", effort, "--settings", str(settings_path), *config["cli_flags"]],

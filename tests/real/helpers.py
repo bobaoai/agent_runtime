@@ -25,6 +25,41 @@ ALL_PROVIDERS = ("claude_cli", "codex_cli", "antigravity_cli")
 MCP_SERVER_SCRIPT = REPO_ROOT / "tests" / "runtime" / "fixtures" / "mcp_server.py"
 
 
+class LaunchObserver:
+    """Observe the real process boundary, then call the real runner unchanged."""
+
+    def __call__(self, **kwargs):
+        from agent_runtime.invocation.invocation_process_execution import run_cli_process
+        argv = kwargs["argv"]
+        if "--version" not in argv and not ("mcp" in argv and "list" in argv):
+            self.argv = list(argv)
+            self.stdin_sha256 = hashlib.sha256(kwargs["prompt"].encode()).hexdigest()
+            self.files = {}
+            for flag in ("--mcp-config", "--output-schema", "--json-schema", "--settings"):
+                if flag in argv:
+                    value = argv[argv.index(flag) + 1]
+                    if not value.startswith("{"):
+                        self.files[value] = Path(value).read_bytes()
+            if "--agent" in argv:
+                path = kwargs["cwd"] / ".agents/agents/agent-runtime-task.md"
+                self.files[str(path)] = path.read_bytes()
+        return run_cli_process(**kwargs)
+
+    def assert_matches(self, record):
+        from agent_runtime import inspect_test_run_record
+        launch = record["launch"]
+        assert launch["check"] == {"status": "matched", "differences": []}
+        assert launch["dispatch"] == "attempted"
+        assert launch["argv"] == self.argv and launch["redactions"] == []
+        assert launch["argv_sha256"] == hashlib.sha256(json_bytes(self.argv)).hexdigest()
+        assert launch["parsed"]["stdin_sha256"] == self.stdin_sha256
+        for row in launch["files"]:
+            body = self.files[row["path"]]
+            assert not row["redacted"] and row["content"] == body.decode("utf-8")
+            assert row["sha256"] == hashlib.sha256(body).hexdigest()
+        assert inspect_test_run_record(record["record_path"], view="launch")["launch"] == launch
+
+
 @dataclass(frozen=True)
 class RealProviderConfig:
     transport: str

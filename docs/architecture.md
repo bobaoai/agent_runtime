@@ -1,6 +1,6 @@
 # 系统架构与数据契约
 
-本文档说明 **Agent Runtime for Windows（`agent-runtime-core 0.3.0.dev3` 未发布候选）** 的总体分层架构、端到端调用时序、本地目录规范、核心 JSON Schema 契约、标准用量口径、PostgreSQL 数据模型及全局预算上限。各子系统的内部实现与状态机详见 [`docs/modules/`](README.md#分模块详细设计)。
+本文档说明 **Agent Runtime for Windows（`agent-runtime-core 0.3.0.dev4` 未发布候选）** 的总体分层架构、端到端调用时序、本地目录规范、核心 JSON Schema 契约、标准用量口径、PostgreSQL 数据模型及全局预算上限。各子系统的内部实现与状态机详见 [`docs/modules/`](README.md#分模块详细设计)。
 
 ---
 
@@ -25,14 +25,14 @@ flowchart LR
     Arch --> PG[("PostgreSQL<br/>run_archive + archive_content")]
 ```
 
-### 源码模块地图（26 个 Python 文件 → 7 大子系统）
+### 源码模块地图（7 大子系统）
 
 | 层次 | 子系统 | 源码模块 | 详细设计文档 |
 | --- | --- | --- | --- |
 | **入口与配置层** | **07 环境准备与 CLI 网关** | `__init__.py`, `cli.py`, `setup.py`, `foundation/*`, `skills/*` | [07-setup-and-cli.md](modules/07-setup-and-cli.md) |
 | **核心领域层** | **01 任务定义与注册表** | `definitions.py`, `task_store.py`, `legacy.py` | [01-task-registry.md](modules/01-task-registry.md) |
 | | **02 单次执行引擎** | `runtime.py` | [02-execution-engine.md](modules/02-execution-engine.md) |
-| | **03 Provider 原生适配层** | `providers.py`, `invocation/invocation_schema_projection.py` | [03-provider-adapters.md](modules/03-provider-adapters.md) |
+| | **03 Provider 原生适配层** | `providers.py`, `launch.py`, `invocation/invocation_schema_projection.py` | [03-provider-adapters.md](modules/03-provider-adapters.md) |
 | | **05 交付物、观测与轨迹** | `deliverables.py`, `run_records.py`, `trace.py` | [05-deliverables-observability.md](modules/05-deliverables-observability.md) |
 | | **06 PostgreSQL 归档** | `archive.py` | [06-postgres-archive.md](modules/06-postgres-archive.md) |
 | **宿主机底座层** | **04 Windows 原生底座** | `invocation/`（主机分发、Job 进程创建、流采集、目录与文件句柄原语、工作区租约封存） | [04-windows-runtime-core.md](modules/04-windows-runtime-core.md) |

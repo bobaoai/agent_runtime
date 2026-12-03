@@ -71,7 +71,7 @@
 ### 4.3 验签回读与字节级恢复（`read_test_run_archive`）
 
 - 接受互斥的 `receipt`（额外校验 `manifest_sha256`）或 `archive_id`（无回执恢复）。
-- 每次必经 `_verified` 完整哈希验签；调用 `inspect_test_run_record(record, view=view)` 返回 `summary`/`output`/`log`/`tools` 视图。
+- 每次必经 `_verified` 完整哈希验签；调用 `inspect_test_run_record(record, view=view)` 返回 `summary`/`output`/`log`/`tools`/`launch` 视图。
 - 指定 `extract_to` 时（必须是全新目录，绝不覆盖现有目录或项目），经 `_relative_parts` 严防路径穿越，以独占 `"xb"` 模式精确写出全部目录、`record/execution_record.json` 与 `attempts/<attempt_id>/...`（含 `deliverables/`）。
 
 ### 4.4 验签后安全清理（`cleanup_test_run_archive`）

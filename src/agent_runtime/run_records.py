@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from .definitions import ordinary_path, read_json, safe_name, parse_json
 
 TEST_RUN_INSPECTION_SCHEMA_VERSION = "runtime_test_run_inspection_v1"
-TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools")
+TEST_RUN_INSPECTION_VIEWS = ("summary", "output", "log", "files", "tools", "launch")
 _IDENTITY = ("run_id", "task_id", "task_version", "definition_sha256", "input_sha256", "workflow_release_ref", "workflow_release_sha256", "module_release_ref", "module_release_sha256",
              "execution_profile_ref", "execution_profile_sha256", "workflow_execution_id", "module_run_id",
              "attempt_id", "model", "effort", "runtime_version")
@@ -154,7 +154,8 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
             (adds ``output`` and ``failure_detail``), ``log`` (adds
             ``execution_log``), ``files`` (bounded SHA-256 listing of each
             existing owned Attempt folder; links listed, never followed), or
-            ``tools`` (derived ``runtime_tool_trace_v1`` native call summary).
+            ``tools`` (derived ``runtime_tool_trace_v1`` native call summary), or
+            ``launch`` (saved final explicit CLI input and assembly check; None for old records).
         max_entries, max_bytes, max_depth: Positive limits for ``view="files"``.
             Exceeding any limit raises ``ValueError`` rather than returning a
             silently truncated listing.
@@ -211,6 +212,8 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
     elif view == "tools":
         from .trace import extract_tool_trace
         result["tools"] = extract_tool_trace(document)
+    elif view == "launch":
+        result["launch"] = document.get("launch")
     return result
 
 

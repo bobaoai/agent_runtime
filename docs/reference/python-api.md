@@ -70,7 +70,7 @@ run_task(
 ) -> dict
 ```
 
-- **返回值**：权威 `runtime_run_record_v1` 字典（同时落盘在 `record["record_path"]` 与 Attempt 副本中），包含 `status`、`output`、`failure_detail`、`usage`、`usage_format`、`run_timeout_seconds`、`execution_parameter_sources`、`configuration`（含 `mcp_connection_sha256`）、`execution_host`、`context_refs`、`process`、`execution_log`、`attempt_workspaces` 及声明时的 `deliverables` / `deliverable_limits`。
+- **返回值**：权威 `runtime_run_record_v1` 字典（同时落盘在 `record["record_path"]` 与 Attempt 副本中），包含 `status`、`output`、`failure_detail`、`usage`、`usage_format`、`run_timeout_seconds`、`execution_parameter_sources`、`configuration`（含 `mcp_connection_sha256`）、完成最终组装时的 `launch`（[启动内容契约](launch.md)）、`execution_host`、`context_refs`、`process`、`execution_log`、`attempt_workspaces` 及声明时的 `deliverables` / `deliverable_limits`。
 - **关键异常**：前置参数／Schema／路径／`request_id` 冲突抛 `ValueError`；`request_id` 对应前次运行仍在执行或停止未确认抛 `RuntimeError`；进程运行期失败、超时与取消被记录在返回字典中而非直接上抛。
 
 ### `provider_capabilities`
@@ -87,7 +87,7 @@ provider_capabilities() -> dict[str, dict]
 
 | 符号 | 签名概要 | 说明 |
 | --- | --- | --- |
-| `inspect_test_run_record` | `inspect_test_run_record(record, *, view="summary", max_entries=10000, max_bytes=256*1024*1024, max_depth=64) -> dict` | `record` 可为字典或文件路径；`view` 取 `summary`/`output`/`log`/`files`/`tools`；返回 `runtime_test_run_inspection_v1` |
+| `inspect_test_run_record` | `inspect_test_run_record(record, *, view="summary", max_entries=10000, max_bytes=256*1024*1024, max_depth=64) -> dict` | `record` 可为字典或文件路径；`view` 取 `summary`/`output`/`log`/`files`/`tools`/`launch`；返回 `runtime_test_run_inspection_v1` |
 | `list_local_runs` | `list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50, max_records=10000, max_bytes=256*1024*1024) -> dict` | 只读扫描 `.runtime/runs/*/record.json`，返回 `runtime_local_runs_v1`（Windows 非抢占探测连续租约） |
 | `extract_tool_trace` | `extract_tool_trace(record, *, max_bytes=64*1024*1024, max_events=100000) -> dict` | 离线解析三家原始 stdout 流，返回 `runtime_tool_trace_v1`（`calls`、`denied_actions`、`diagnostics`、`interpretation_incomplete`、`summary`） |
 | `discard_local_attempts` | `discard_local_attempts(root, *, retention_seconds, query=True, retention_hold=False, task_id=None, max_records=10000, max_bytes=256*1024*1024) -> dict` | 显式本地到期丢弃（`archive_check="not_performed"`）；默认 `query=True` 只读预览，`query=False` 在排他租约内复核完整归属后清理过期自有 Attempt |

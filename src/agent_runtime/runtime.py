@@ -22,7 +22,8 @@ from .invocation.invocation_workspace_preparation import (
     prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant, validate_project_directory,
     AttemptWorkspaceConflictError,
 )
-from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call, validate_provider_request
+from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call, validate_provider_request, configuration_for_call
+from .launch import launch_expectation, capture_launch, LaunchConfigurationMismatch
 
 
 def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None, _sources=None):
@@ -334,7 +335,15 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                         effort=options["reasoning_profile"], cwd=cwd, materials=material_dir, temporary=temporary,
                         control=control, prompt=prompt, native_project=native_project, codex_execution_mode=codex_execution_mode,
                         command_permits=command_permits, connections=connections, dependencies=dependencies)
-                    call = prepare_call(task, **call_options)
+                    def assemble(disabled_mcp=()):
+                        planned = json.loads(json_bytes(configuration_for_call(task,
+                            **{key: value for key, value in call_options.items() if key not in {"prompt", "control"}},
+                            disabled_mcp=disabled_mcp)))
+                        expected = launch_expectation(task, planned, control=control, cwd=cwd, prompt=prompt,
+                            connections=connections, timeout_seconds=options["run_timeout_seconds"])
+                        return planned, expected, prepare_call(task, **call_options, disabled_mcp=disabled_mcp)
+                    planned, expected, call = assemble()
+                    inventory_error = None
                     if transport == "codex_cli":
                         def inventory(argv, *, omit_declared=False):
                             overrides = []
@@ -350,14 +359,26 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                         # exec; otherwise builtin app servers can become phantom
                         # mcp_servers tables with no native transport.
                         disabled = sorted(inventory(call.argv, omit_declared=True) - set(connections))
-                        call = prepare_call(task, **call_options, disabled_mcp=disabled)
-                        if inventory(call.argv) != set(connections):
-                            raise ValueError("Codex would enable a different MCP server set")
-                    record["configuration"] = call.configuration
+                        planned, expected, call = assemble(disabled)
+                        try:
+                            if inventory(call.argv) != set(connections):
+                                raise ValueError("Codex would enable a different MCP server set")
+                        except (Exception, KeyboardInterrupt) as exc:
+                            inventory_error = exc
+                    record["configuration"] = planned
+                    record["launch"] = capture_launch(call, expected, transport=transport, control=control, cwd=cwd,
+                        timeout_seconds=options["run_timeout_seconds"], secret_values=forwarded.values())
                     atomic_write(attempt / "input.json", input_bytes)
                     atomic_write(attempt / "prompt.txt", prompt.encode("utf-8"))
                     atomic_write(run_path, json_bytes(record))
+                    if record["launch"]["check"]["status"] != "matched":
+                        paths = ", ".join(row["path"] for row in record["launch"]["check"]["differences"])
+                        raise LaunchConfigurationMismatch("final CLI assembly did not match the resolved request: " + paths)
+                    if inventory_error is not None:
+                        raise inventory_error
                     channel = CliProgressChannel(progress_observer) if progress_observer else None
+                    record["launch"]["dispatch"] = "attempted"
+                    atomic_write(run_path, json_bytes(record))
                     outcome = owned_process(argv=call.argv, prompt=call.stdin, cwd=cwd,
                         timeout_seconds=options["run_timeout_seconds"], environment=environment,
                         deadline_monotonic=deadline, user_cancel_requested=cancel_requested,
