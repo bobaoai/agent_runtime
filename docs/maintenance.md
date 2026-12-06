@@ -1,6 +1,15 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：设计交接，**以下新增入口尚未实现**。核对日期：2026-12-06；代码基线 `06920f6` / `0.3.0.dev4`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 第 9 节。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：设计交接，**以下新增入口尚未实现**。核对日期：2026-12-07；代码基线 `06920f6` / `0.3.0.dev4`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+
+## 本条 Eval Kit → Runtime 交接的前置约束
+
+- check 与 run 两条路径均由调用方先对**本次实际 CLI、账号及所选 CODEX_HOME/宿主绑定**确认登录。未登录、无法确认或条件不满足即报错停止；不改写为 not_verified 后继续，不换程序、账号、home 或模型，也不新增 auth-only 宽松 setup 模式或豁免入口。
+- R2 通用 --check 仍是静态校验，不负责登录，不以 valid=true 代替上述登录门禁。后续实际调用若认证失效，仍按真实失败报告，不降级或切换绑定。
+- Eval Kit 在编码 argv 前要求全部适用执行控制明确存在，空集合、false、null 也必须是字段字典允许的明确选择。缺字段、冲突或不满足资源/权限条件直接失败；本链不使用 workspace/provider 缺省去补请求。已声明为必需的宿主引用缺失时，也不能改从同名其他来源补值。下文保留的**通用 API 历史缺省语义不是本链的补值策略**。
+- 已明确 native_project=false 后省略该布尔 flag，或已明确某选项不适用后不编码它，是既有 CLI 表达；原始字段缺失则不能推断为 false/空/不适用。transport/model/effort/timeout/实际程序等本链必需值不能用 null 触发通用解析补齐。
+- Runtime 必须拒绝显式非法值、未支持组合与缺失的必需资源/变量，不删参数后返回成功。调用方只在返回结构完整合法、exit=0、schema_version 匹配、valid=true 且 errors=[] 同时成立时接受 R2；未命中检查、缺字段、未知结果或错误码不产生默认 accepted/pass。
+- Runtime 无法从已经编码的 CLI 还原上游字段是否曾缺失，因此上游完整性门禁由 Eval Kit 保持；Runtime 的成功返回不反证它已执行。保留此分工，不增加调用方识别或另一套协议模式。
 
 ## 1. 已有能力：继续使用公开入口
 
@@ -38,6 +47,25 @@
 实现时须用明确的省略标记（拟将 API `preset` / `mcp_connections` 缺省改为 `None`），不能把 argparse 默认 preset 当作调用方显式要求。对目录/registration 来源，register-module 的 structured_output、register-reviewer 的 file_review、Python task_from_source 的 file_review 缺省行为保持。显式冲突仍走已有校验错误路径，不产生注册或 selection 文件。
 
 定向验证包含：文件源三项显式冲突修复前可复现；省略参数与显式同值正确；显式空连接与省略分开；版本仍被应用；目录/registration 默认行为保持；register --bundle 保留文件声明。此项只修参数消费，不扩展注册体系。
+
+### 定义封套与声明摘要验证（待实现）
+
+Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval Kit 只核对源文件字节摘要、文件/目录及声明选择一致性，不复制 Runtime 的哈希算法。当前 dev4 直接取 `document.get("definition", document)`，不会核验原生封套的外层版本和声明摘要；接受注册不能证明原摘要已验证。
+
+拟在现有入口内明确以下规则：
+
+| 输入项 | Runtime 的接收/验证语义 |
+| --- | --- |
+| 新定义的裸 TaskDefinition JSON | 沿现有定义校验生成规范化定义和新摘要。没有旧摘要声明，就不报告核验了旧摘要。 |
+| 原生封套 `schema_version` | 包含 `definition` 的原生封套须明确提供 `runtime_task_definition_v1`。未知版本、显式 null 或缺版本不通过取内部 definition 来绕过检查。既有 dev24 编译包沿已有专用解析路径，不混同原生封套。 |
+| 原生封套 `definition` | 必须为合法 TaskDefinition 对象，按 Runtime 现有定义验证和规范化规则处理。 |
+| `definition_sha256` 已出现 | 必须为 64 位小写十六进制字符串，并等于 Runtime 对该源 definition 计算的规范化摘要。不匹配、空串或 null 均失败，不以新算摘要替换旧声明后继续。 |
+| `definition_sha256` 未出现 | 作为未声明旧摘要的新定义输入，生成新摘要；不将缺失解释为“旧摘要验证通过”。 |
+| 原生封套其他外层字段 | 仅兼容已存定义的 `registration_order`（若出现必须为正整数且非 bool）；它不属于定义摘要，也不控制目标库的新注册顺序。未知外层字段明确拒绝。 |
+
+验证必须发生在目标注册表写入及 selection 生成之前；同一套原生封套校验供 register --bundle 和 task_from_source 使用。若旧注册入口按已支持的显式 version 生成新版本，先验证源定义的声明摘要，再执行合法版本变更并生成新摘要，不能反过来比较或跳过源验证。
+
+定向验收：正确封套与声明摘要通过；错误摘要、未知/缺失封套版本、显式空/null 摘要拒绝且不落注册结果；无摘要的新定义能由 Runtime 生成摘要；导入不沿用源 registration_order；Eval Kit 不需要重新实现规范化或哈希。
 
 ## 2. R1：显式业务环境
 
@@ -186,7 +214,7 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 
 检查不安装/更新 Skills，不创建 run、Attempt、请求索引或回执，不启动 Provider/MCP 进程。setup 中可复用的写前校验与写入分开；已有初始化入口不被偷偷调用。PG selection 需要只读数据库读取，因此“无模型”不承诺“零网络”。
 
-`valid` 证明当前可检查的输入/资源条件通过，不证明登录、模型可用性、MCP 服务授权、未来写盘或最终启动配置已验证。运行时仍执行同一校验，并保留原有锁、重放和最终 launch 核对；检查结果不授权跳过后续检查。资源在检查后变化时，执行仍应明确失败。
+`valid` 证明当前可检查的输入/资源条件通过，不证明登录、模型可用性、MCP 服务授权、未来写盘或最终启动配置已验证。Eval Kit 本链必须先通过本文开头的登录及完整显式参数门禁，不能以通用检查的这一边界继续未登录调用。运行时仍执行同一校验，并保留原有锁、重放和最终 launch 核对；检查结果不授权跳过后续检查。资源在检查后变化时，执行仍应明确失败。
 
 ## 4. 原生项目发现范围
 
@@ -203,9 +231,9 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 | 顺序 | Runtime 工作 | 验证重点 |
 | --- | --- | --- |
 | 0 | 先收敛已确认的 dev4 启动证据脱敏缺陷 | 短普通变量不损毁模型/摘要，环境引用名保留，明确秘密位置与失败差异正确处理。已有 dev4 包不覆盖，不把 R1 新值接入全局扫描。 |
-| 0a | 既有注册入口的显式参数消费修正 | 原生文件声明与显式 preset/MCP/task_id 冲突时拒绝；省略与默认值分开；目录和 register --bundle 行为保持，不新增入口。 |
+| 0a | 既有注册入口的参数消费与封套/声明摘要验证 | 显式 preset/MCP/task_id 冲突时拒绝；省略与默认值分开；封套版本和声明摘要由 Runtime 验证，新定义由 Runtime 生成摘要；不新增入口或让消费方复制哈希算法。 |
 | 1 | R1 环境输入、共用解析/冲突检查、证据名字/来源、幂等比较 | 无 MCP 的业务变量也能送达；只选中的名字到达；空值、大小写重复、缺值、保留键、MCP 来源冲突、DSN 拒绝；并发 Python 调用不串值；索引/record/错误不包含值。 |
-| 2 | R2 公开检查模式与共享校验整理 | 正常/失败场景与正式调用使用同一判断；selection/schema/resource/MCP/env 错误可定位；零 Provider 调用、工作目录无写入；检查后资源变化仍被 run 拦截；旧请求重放保持。 |
+| 2 | R2 公开检查模式与共享校验整理 | 正常/失败场景与正式调用使用同一判断；selection/schema/resource/MCP/env 错误可定位；显式非法/不支持要求不以默认替换；无默认 accepted；零 Provider 调用、工作目录无写入；检查后资源变化仍被 run 拦截；旧请求重放保持。 |
 | 3 | 安装态与定向真实验收、接口交接 | 安装后的 CLI/API 一致；用可控进程和三家受支持 CLI 场景证明变量确实送达，不以函数参数观察冒充进程接收；变量只回报合成值的摘要/比较结果。PG 任务选择只读，失败记录/旧记录兼容。无需跑业务 240 题。 |
 
 当前缺口已通过公共 run_task + 明确标注的执行器替身复核：普通父环境业务键未转发；声明但缺失的 MCP 变量没有被 Runtime 拒绝。证据在本机 `.scratch/r1-r2-audit/facts.json`，不是模型验收结果。
