@@ -367,7 +367,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                             inventory_error = exc
                     record["configuration"] = planned
                     record["launch"] = capture_launch(call, expected, transport=transport, control=control, cwd=cwd,
-                        timeout_seconds=options["run_timeout_seconds"], secret_values=forwarded.values())
+                        timeout_seconds=options["run_timeout_seconds"])
                     atomic_write(attempt / "input.json", input_bytes)
                     atomic_write(attempt / "prompt.txt", prompt.encode("utf-8"))
                     atomic_write(run_path, json_bytes(record))

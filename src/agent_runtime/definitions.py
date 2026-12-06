@@ -292,20 +292,59 @@ def load_raw_definition(root, subject_id, version=None, *, kind="task"):
     raise FileNotFoundError("definition was not found")
 
 
-def task_from_source(source: Path, *, version: str, preset="file_review", task_id=None, mcp_connections=()):
+def task_from_document(document):
+    """Validate a new definition or native envelope, including any declared source digest."""
+    if not isinstance(document, dict):
+        raise ValueError("task definition must be an object")
+    if "definition" not in document:
+        return TaskDefinition.from_dict(document)
+    if document.get("schema_version") != "runtime_task_definition_v1":
+        raise ValueError("unsupported task definition envelope schema_version")
+    if set(document) - {"schema_version", "definition", "definition_sha256", "registration_order"}:
+        raise ValueError("unknown task definition envelope field")
+    if not isinstance(document["definition"], dict):
+        raise ValueError("envelope definition must be an object")
+    if "registration_order" in document and (type(document["registration_order"]) is not int or document["registration_order"] < 1):
+        raise ValueError("invalid source registration_order")
+    task = TaskDefinition.from_dict(document["definition"])
+    if "definition_sha256" in document:
+        declared = document["definition_sha256"]
+        if not isinstance(declared, str) or not re.fullmatch(r"[0-9a-f]{64}", declared) or declared != task.sha256:
+            raise ValueError("declared definition digest does not match the source definition")
+    return task
+
+
+def task_from_source(source: Path, *, version: str, preset=None, task_id=None, mcp_connections=None):
     """Construct and validate a ``TaskDefinition`` from a ``module_registration.json`` (v2/v3/v4) or saved definition JSON."""
+    return _task_from_source(source, version=version, preset=preset, task_id=task_id, mcp_connections=mcp_connections,
+                             default_preset="file_review")
+
+
+def _task_from_source(source, *, version, preset, task_id, mcp_connections, default_preset):
     source = Path(source).resolve(strict=True)
     registration = source / "module_registration.json" if source.is_dir() else source
     document = read_json(ordinary_path(registration))
     if document.get("schema_version") == "runtime_task_definition_v1":
-        return TaskDefinition.from_dict({**document["definition"], "version": version})
+        task = task_from_document(document)
+        for key, value in (("preset", preset), ("task_id", task_id), ("mcp_connections", mcp_connections)):
+            if value is not None:
+                if key == "mcp_connections":
+                    if not isinstance(value, (list, tuple)):
+                        raise ValueError("mcp_connections must be a sequence")
+                    value = tuple(value)
+                if value != getattr(task, key):
+                    raise ValueError(f"explicit {key} conflicts with native task definition")
+        return TaskDefinition.from_dict({**task.as_dict(), "version": version})
     if document.get("schema_version") not in {"runtime_module_registration_v2", "runtime_module_registration_v3", "runtime_module_registration_v4"}:
         raise ValueError("unsupported task source format")
     folder = registration.parent
     def read(relative):
         return ordinary_path(folder / relative, root=folder).read_text(encoding="utf-8-sig")
-    task = TaskDefinition(task_id or document["module_id"], version, read("prompt.md"),
+    if mcp_connections is not None and not isinstance(mcp_connections, (list, tuple)):
+        raise ValueError("mcp_connections must be a sequence")
+    task = TaskDefinition(document["module_id"] if task_id is None else task_id, version, read("prompt.md"),
                           json.loads(read(document["input_schema_path"])), json.loads(read(document["output_schema_path"])),
-                          preset, tuple(mcp_connections), metadata={"module_id": document["module_id"], "skill_id": document["skill_id"]})
+                          default_preset if preset is None else preset, tuple(mcp_connections or ()),
+                          metadata={"module_id": document["module_id"], "skill_id": document["skill_id"]})
     task.validate()
     return task

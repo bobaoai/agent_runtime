@@ -7,7 +7,7 @@ import sys
 
 from . import __version__
 from .definitions import (PRESETS, TaskDefinition, json_bytes, load_selection, load_task, ordinary_path,
-                          read_json, register_task, task_from_source, task_selection)
+                          read_json, register_task, _task_from_source, task_from_document, task_selection)
 from .foundation.foundation_json_encoding import write_stdout_line
 from .task_store import _store_name
 
@@ -134,8 +134,8 @@ def registry_main(argv=None):
         command.add_argument("--module-id")
         command.add_argument("--workflow-id")
         command.add_argument("--version", required=True)
-        command.add_argument("--preset", choices=PRESETS, default="file_review" if name == "register-reviewer" else "structured_output")
-        command.add_argument("--mcp-connection", action="append", default=[])
+        command.add_argument("--preset", choices=PRESETS)
+        command.add_argument("--mcp-connection", action="append")
         command.add_argument("--max-attempts", type=int, default=1)
         command.add_argument("--selection-out", type=Path)
         command.add_argument("--store", type=_store_name, help="Named PostgreSQL release_stores binding; default is local registration.")
@@ -175,8 +175,9 @@ def registry_main(argv=None):
                 if not args.skill_id or not args.module_id:
                     raise ValueError("provide --source or --skill-id and --module-id")
                 source = (args.source_root or args.root) / ".claude/skills" / args.skill_id / "runtime_modules" / args.module_id
-            task = task_from_source(source, version=args.version, preset=args.preset,
-                                    task_id=args.workflow_id, mcp_connections=args.mcp_connection)
+            task = _task_from_source(source, version=args.version, preset=args.preset,
+                                    task_id=args.workflow_id, mcp_connections=args.mcp_connection,
+                                    default_preset="file_review" if args.command == "register-reviewer" else "structured_output")
             result = save(task)
         elif args.command == "register":
             document = read_json(ordinary_path(args.bundle))
@@ -192,7 +193,7 @@ def registry_main(argv=None):
                 from .legacy import read_legacy_task
                 task = read_legacy_task(document)
             else:
-                task = TaskDefinition.from_dict(document.get("definition", document))
+                task = task_from_document(document)
             result = save(task)
         else:
             if args.raw:
