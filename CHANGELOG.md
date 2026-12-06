@@ -4,7 +4,15 @@
 
 ---
 
-## 0.3.0.dev4（未发布候选）
+## 0.3.0.dev5（2026-12-07，本地候选，未发布）
+
+- 修复启动快照保真与脱敏：停止按转发环境值做全局子串替换；保留模型、摘要和环境引用名；在 MCP 凭据字段、URL 和参数的明确位置遮盖秘密。修复单短横线参数吞并、嵌套秘密差异和解析失败的半份快照。
+- 注册原生定义时验证封套版本、声明摘要和源注册顺序类型；显式 preset/task_id/MCP 参数须与文件一致，省略与空序列分别处理，不再静默忽略。
+- 新增每次调用的 `--agent-env NAME` / `agent_environment`；缺值、保留名或 MCP 来源冲突在启动前失败。记录仅保存所选名字、来源和选择者。
+- 新增 `--check` / `check_task`，与执行共用静态输入及资源校验，返回 `runtime_call_check_v1`；不调用 Provider/MCP、不创建运行现场，也不替代调用方的实际登录检查。
+- 完整回归 424 项通过（含 15 项隔离 PG），安装态 Claude/Codex 的 API/CLI 共 4 次真实调用通过；同次启动与环境选择证据通过隔离 PG 归档读回。详细范围及未覆盖项见 [验证记录](tests/real/RESULTS.md)。
+
+## 0.3.0.dev4（历史候选，未单独发布）
 
 - 在生产路径解析最终 argv、内联 JSON/TOML、引用控制文件和 Runtime 生成的 AGY frontmatter，与渲染前冻结的请求侧原生配置逐项核对；错配返回 `LaunchConfigurationMismatch`，不调用模型。
 - 同次记录新增 `launch`，保存经脱敏的启动内容、原始摘要、解析结果及差异；新增 `inspect --view launch` / `archive read --view launch`，旧记录保持未知。

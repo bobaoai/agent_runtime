@@ -10,7 +10,7 @@ python -B -m pytest -v -rs tests/real -m real_smoke
 python -B -m pytest -v -rs tests/real
 ```
 
-There are 22 test functions / 45 parameterized cases: 17 smoke and 28 full.
+There are 25 test functions / 52 parameterized cases: 22 smoke and 30 full.
 For a subset, set AGENT_RUNTIME_REAL_PROVIDERS to comma-separated transport names.
 AGENT_RUNTIME_REAL_EVIDENCE_DIR saves run records and real_summary.json.
 Optional native executable overrides are AGENT_RUNTIME_CLAUDE_BIN,
@@ -35,6 +35,13 @@ role/failure recovery are tested separately in tests/runtime/test_postgres_index
 R-19 uses the installed native-project CLI to generate and capture a declared file with
 caller context, then uses the real PG store API to archive, lose the receipt, locate the
 archive, clean the Attempt and restore the original snapshot after the project file changed.
+R-22 checks explicit business environment delivery through both the Python API and
+installed console entrypoint for Claude/Codex. It confirms native login first, calls
+the public static check, and observes the actual CLI PID's OS environment during a
+nonce run. Set AGENT_RUNTIME_EXPECT_PACKAGE_ROOT to the candidate venv's
+`Lib/site-packages` and run pytest with that venv's Python; without that binding,
+the console-entrypoint cases are explicitly unverified. Use the same package root
+for the auth probe and execution. Values are never copied into the observation proof.
 
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not

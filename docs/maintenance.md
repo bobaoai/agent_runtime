@@ -1,6 +1,6 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：**dev5 本地候选已实现，仍在验证，未发布或升级共享安装**。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`，实现主提交 `670eaaf`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：**dev5 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。完整回归 424 项、安装态 Claude/Codex API/CLI 共 4 次真实调用及隔离 PG 读回通过；未宣称 AGY 或消费方全部工具矩阵通过，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`，代码候选 `cc572fb`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
 
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
@@ -35,7 +35,7 @@ dev4 没有独立的 per-call 业务环境参数或完整调用的公开无模�
 
 原生定义文件继续使用现成的 `registry register --bundle FILE`，按文件声明注册；不新增同义入口。目录源或 `runtime_module_registration_v2/v3/v4` 文件继续使用 register-module/register-reviewer。来源按格式区分，不仅按路径是文件还是目录判断。
 
-对仍经 `task_from_source` / register-module/register-reviewer 传入的原生定义文件，拟采用以下一致性规则，在写注册表或 selection 前完成：
+对仍经 `task_from_source` / register-module/register-reviewer 传入的原生定义文件，采用以下一致性规则，在写注册表或 selection 前完成：
 
 | CLI / Python 字段 | 省略 | 显式提供 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ dev4 没有独立的 per-call 业务环境参数或完整调用的公开无模�
 | `--mcp-connection` / `mcp_connections` | 保留文件连接序列 | 与文件序列一致才接受；不同则报冲突。API 显式空序列也参与比较，不等于省略。 |
 | `--workflow-id` / `task_id` | 保留文件 task_id | 与文件相同才接受；不同或空字符串均拒绝。 |
 
-实现时须用明确的省略标记（拟将 API `preset` / `mcp_connections` 缺省改为 `None`），不能把 argparse 默认 preset 当作调用方显式要求。对目录/registration 来源，register-module 的 structured_output、register-reviewer 的 file_review、Python task_from_source 的 file_review 缺省行为保持。显式冲突仍走已有校验错误路径，不产生注册或 selection 文件。
+实现使用明确的省略标记（API `preset` / `mcp_connections` 缺省为 `None`），不把 argparse 默认 preset 当作调用方显式要求。对目录/registration 来源，register-module 的 structured_output、register-reviewer 的 file_review、Python task_from_source 的 file_review 缺省行为保持。显式冲突仍走已有校验错误路径，不产生注册或 selection 文件。
 
 定向验证包含：文件源三项显式冲突修复前可复现；省略参数与显式同值正确；显式空连接与省略分开；版本仍被应用；目录/registration 默认行为保持；register --bundle 保留文件声明。此项只修参数消费，不扩展注册体系。
 
@@ -52,7 +52,7 @@ dev4 没有独立的 per-call 业务环境参数或完整调用的公开无模�
 
 Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval Kit 只核对源文件字节摘要、文件/目录及声明选择一致性，不复制 Runtime 的哈希算法。当前 dev4 直接取 `document.get("definition", document)`，不会核验原生封套的外层版本和声明摘要；接受注册不能证明原摘要已验证。
 
-拟在现有入口内明确以下规则：
+现有入口执行以下规则：
 
 | 输入项 | Runtime 的接收/验证语义 |
 | --- | --- |
@@ -157,7 +157,7 @@ Python 的检查输入与 run_task 的执行输入对应如下；不接收 `proc
 | `cli_path` | `str \| Path \| None` | `None` 使用配置及原生程序发现；显式空路径无效；沿现有 `.exe` 解析规则。 |
 | `project_directory` | `str \| Path \| None` | `None` 表示未提供；项目类 preset 必填，非项目类拒绝；空串无效。 |
 | `native_project` | `bool` | 缺省 `False`，不接受字符串/bool 以外类型；模式限制沿现有 Provider 规则。 |
-| `codex_execution_mode` | `Literal['host', 'configured'] \| None` | 拟将 run/check 的缺省统一为 `None` 以识别省略；Codex 省略仍解析为 host，其他 Provider 仅接受省略。显式给其他 Provider 此选项时拒绝，避免吞掉参数。旧请求指纹仍使用解析后的 host，保持缺省重放。 |
+| `codex_execution_mode` | `Literal['host', 'configured'] \| None` | run/check 的缺省统一为 `None` 以识别省略；Codex 省略仍解析为 host，其他 Provider 仅接受省略。显式给其他 Provider 此选项时拒绝，避免吞掉参数。旧请求指纹仍使用解析后的 host，保持缺省重放。 |
 | `command_permits` | `Sequence[str]` | 缺省 `()`；空序列无许可；None/裸字符串无效；规则文本与组合沿原生 Provider 约束。 |
 | `material_root` | `str \| Path \| None` | 缺省 `None`；若选择文件/全部文件必须有根目录；原生模式和无工具模式拒绝材料根。 |
 | `materials` | `Sequence[str] \| None` | 缺省 `()` 不选择文件；`None` 选择全部；空列表等价空元组；非空选择须有 material_root。 |

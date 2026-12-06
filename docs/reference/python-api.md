@@ -1,6 +1,6 @@
 # Python API 权威参考手册
 
-`agent_runtime` 顶层包通过惰性 `__getattr__` 导出 **25 个**公共符号（`__all__`）。直接 `import agent_runtime` 仅依赖 Python 标准库，不会提前加载 `jsonschema` 或可选依赖 `psycopg`。源码内全部公共函数与类的 docstring 保持英文原样。
+`agent_runtime` 顶层包通过惰性 `__getattr__` 导出 **26 个**公共符号（`__all__`）。直接 `import agent_runtime` 仅依赖 Python 标准库，不会提前加载 `jsonschema` 或可选依赖 `psycopg`。源码内全部公共函数与类的 docstring 保持英文原样。
 
 ---
 
@@ -13,7 +13,7 @@
 | `TaskDefinition` | `@dataclass(frozen=True) TaskDefinition(task_id, version, prompt, input_schema, output_schema, preset="structured_output", mcp_connections=(), output_mode="native_structured_output", metadata={})` | 提供 `.validate()`、`.as_dict()`、`.sha256`、`TaskDefinition.from_dict(doc)`；Schema 违规或 Preset/MCP 不匹配抛 `ValueError` |
 | `register_task` | `register_task(root: Path, task: TaskDefinition) -> dict` | 返回 `{"task", "path", "selection"}`；同版本同内容幂等，同版本不同内容抛 `ValueError` |
 | `load_task` | `load_task(root: Path, task_id: str, version: str \| None = None) -> TaskDefinition` | 优先读 `.runtime/tasks/`，回退只读兼容 `dev24` 定义；缺失抛 `FileNotFoundError`，哈希失配抛 `ValueError` |
-| `task_from_source` | `task_from_source(source: Path, *, version: str, preset="file_review", task_id=None, mcp_connections=()) -> TaskDefinition` | 从 `module_registration.json`（v2/v3/v4）或 `runtime_task_definition_v1` 构造并校验 `TaskDefinition` |
+| `task_from_source` | `task_from_source(source: Path, *, version: str, preset=None, task_id=None, mcp_connections=None) -> TaskDefinition` | 目录/registration 来源省略 preset 时仍用 file_review；原生定义先验封套/声明摘要，再应用版本。其他显式参数必须与文件一致，否则拒绝；None 与显式空连接分开。 |
 | `task_selection` | `task_selection(root, task) -> dict` | 生成绑定本机 `root` 的 `runtime_task_selection_v1` 字典 |
 | `load_selection` | `load_selection(root, selection) -> TaskDefinition` | 接收路径或字典，支持本地 Selection、PG Selection 与历史 dev24 Selection，强制核验内容摘要 |
 
@@ -54,7 +54,7 @@ run_task(
     cli_path=None,
     project_directory=None,
     native_project=False,
-    codex_execution_mode="host",
+    codex_execution_mode=None,
     command_permits=(),
     material_root=None,
     materials=(),
@@ -66,12 +66,19 @@ run_task(
     context_refs=None,
     max_deliverable_bytes=64 * 1024 * 1024,
     max_deliverable_total_bytes=256 * 1024 * 1024,
+    agent_environment=None,
     process_runner=run_cli_process,
 ) -> dict
 ```
 
 - **返回值**：权威 `runtime_run_record_v1` 字典（同时落盘在 `record["record_path"]` 与 Attempt 副本中），包含 `status`、`output`、`failure_detail`、`usage`、`usage_format`、`run_timeout_seconds`、`execution_parameter_sources`、`configuration`（含 `mcp_connection_sha256`）、完成最终组装时的 `launch`（[启动内容契约](launch.md)）、`execution_host`、`context_refs`、`process`、`execution_log`、`attempt_workspaces` 及声明时的 `deliverables` / `deliverable_limits`。
 - **关键异常**：前置参数／Schema／路径／`request_id` 冲突抛 `ValueError`；`request_id` 对应前次运行仍在执行或停止未确认抛 `RuntimeError`；进程运行期失败、超时与取消被记录在返回字典中而非直接上抛。
+
+`agent_environment` 是显式字符串映射；新记录的 `environment_selection` 只保存名字、来源和选择者。Codex 执行模式省略时仍为 host，其他 Provider 不接受显式 Codex 专属选项。
+
+### `check_task`
+
+`check_task(root, task, input_payload, ...)` 接收上述执行输入参数，但不接收执行器、取消回调或进度回调。它与 run_task 共用校验，返回 `runtime_call_check_v1` 的 `valid/errors/environment_selection`，不创建运行现场或调用 Provider；登录仍由调用方先确认。selection 通过现有 `load_selection` 加载。完整字段和限制见 [调用输入与静态检查](call-inputs.md)。
 
 ### `provider_capabilities`
 

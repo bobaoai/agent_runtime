@@ -1,8 +1,81 @@
 # Real CLI acceptance results
 
-Latest validation date: 2026-12-04, Asia/Shanghai. Earlier sections retain their original evidence.
+Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their original evidence.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
+
+## dev5 candidate: explicit business environment and shared static checks (2026-12-07)
+
+Code candidate: `cc572fb70fb1469c6900c2089f1c146ded2f7252`, version
+`0.3.0.dev5`. This is local delivery only: no push, merge, release or shared
+installation upgrade. Shared Python was independently checked with `-I` and
+remains `0.3.0.dev2`. No consumer or governance source was changed.
+
+The candidate fixes launch snapshot redaction/fidelity and registration argument
+consumption, validates native definition envelopes, and adds `--agent-env` /
+`agent_environment` and `--check` / `check_task`. The static check and execution
+share validation; `valid=true` does not attest login, future availability, model
+execution or tool use. See [call inputs](../../docs/reference/call-inputs.md).
+
+Validation retained under `.scratch/`:
+
+- **424 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and all distribution tests (`dev5-full-final.xml`, 72.84s). The isolated
+  server was stopped; no central database was touched.
+- **96 focused checks passed** (`dev5-candidate-focused.xml`): input checks,
+  envelope/explicit argument rejection, scoped secret handling, snapshot fidelity,
+  Windows environment identity, setup preflight and provider capabilities.
+  The earlier `dev5-red.xml` retains **26 failures / 7 passes** before the fixes;
+  `dev5-input-edge-red.xml` retains four additional boundary failures. The final
+  suite includes their regressions. Initial compatibility fixture failures are
+  retained in `dev5-shared-initial.xml`; the fixtures now supply required MCP
+  variables and omit Codex-only mode for other providers, without relaxing checks.
+- Fresh installed console entrypoints registered a validated envelope and returned
+  `runtime_call_check_v1`, rejected reserved `PATH` with exit 1, and created no
+  run/Attempt. This made zero model calls. Evidence:
+  `dev5-candidate/installed-check/proof.json`.
+- **Four real installed calls passed**, Claude and Codex through both the Python
+  API and native `agent-runtime-test-run.exe`: `dev5-real-env.xml` (2 API cases)
+  and `dev5-real-cli.xml` (2 CLI cases). The real tests are retained as R-22 in
+  `test_real_call_inputs.py`. Native login status was checked in the same bound
+  account/home environment before each model call. The runner was not replaced.
+  `psutil` read the native CLI PID's actual OS environment: a short value `1`, an
+  empty value, a synthetic canary and Unicode/newline/literal `${...}` values all
+  arrived unchanged; an unselected parent variable was absent. Evidence retains
+  only match booleans. Nonce output, completion/seal, usage, selection metadata,
+  intact stdin digest and absence of the canary in the record were checked.
+  Raw records and OS observations: `dev5-real/` and `dev5-real-cli/`.
+- Installed `agent-runtime-inspect.exe --view launch` read all four real records
+  and returned identical launch and environment-selection fields, without model
+  calls (`dev5-candidate/installed-inspect.json`).
+- Installed registry/test-run console entrypoints loaded a task from real
+  isolated PG and passed `--definition-store ... --check` without creating a run.
+  The installed **Python archive API** then saved the two actual API-run records
+  and read their unchanged `launch` and `environment_selection` by both receipt
+  and archive_id. Evidence: `dev5-candidate/pg-installed/proof.json`.
+  This is not a claim of archive.exe/wscred/central-PG acceptance. Temporary test
+  schemas were dropped and the isolated server stopped.
+
+Immutable candidate wheel:
+`.scratch/dev5-candidate/agent_runtime_core-0.3.0.dev5-py3-none-any.whl`, SHA-256
+`744dc14ca99804afd3cfa1b08c9974b3d3e376275ea8f746160bc8cb949f0b53`.
+It was built from a clean source copy; the first in-repo preview build was rejected
+because stale `build/lib` included removed legacy modules. That preview was never
+handed off or installed. The delivered wheel excludes those directories and its
+Python modules match the code candidate after newline normalization. Later test
+and documentation commits do not replace this wheel.
+
+Eval Kit independently reports 1,653 inputs passing its preparation path and a
+real Claude startup workflow passing with its nonempty skill, business Python,
+explicit environment and final-launch checks. Its evidence is owned by that
+project; these reports are not added to Runtime's test counts.
+
+Not covered by this delivery: a new AGY model invocation or a full rerun of the
+three-provider real matrix, physical OneDrive hydration, desktop Codex alpha,
+central deployment, and Eval Kit's own full Codex/tool checks. R-22 covers actual
+process environment delivery, not every business tool's behavior. Existing AGY
+unit/PG coverage and its explicit MCP rejection remain; static validation is not
+used to substitute for a confirmed login.
 
 ## dev4 candidate: parse and check the final launch input (2026-12-04)
 
