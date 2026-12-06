@@ -1,6 +1,6 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：设计交接，**以下新增入口尚未实现**。核对日期：2026-12-07；代码基线 `06920f6` / `0.3.0.dev4`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：**dev5 本地候选已实现，仍在验证，未发布或升级共享安装**。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`，实现主提交 `670eaaf`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
 
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
@@ -27,9 +27,9 @@
 | 关联与记录 | `--request-id --context-tag --record-out` | `request_id`、`context_refs`；返回 record 含规范 `record_path`，额外 record-out 是 CLI 文件输出。 |
 | 能力查询、事后证据 | `inspect --providers`、`inspect/archive read --view launch` | 能力摘要与实际启动快照已存在；它们不是完整调用的启动前检查。 |
 
-当前没有独立的 per-call 业务环境参数，也没有完整调用的公开无模型检查模式。默认 setup 会探测原生程序/登录并可能写配置；它不是 R2。`launch.check` 在运行现场创建、原生探测与组装后执行，也不能代替 R2。
+dev4 没有独立的 per-call 业务环境参数或完整调用的公开无模型检查模式；dev5 候选补齐下述入口。默认 setup 会探测原生程序/登录并可能写配置；它不是 R2。`launch.check` 在运行现场创建、原生探测与组装后执行，也不能代替 R2。
 
-### 既有注册入口的参数消费修正（待实现）
+### 既有注册入口的参数消费修正（候选实现）
 
 已确认 dev4 的 `task_from_source` 读取 `runtime_task_definition_v1` 时只应用 `version`，直接忽略 `preset`、`mcp_connections`、`task_id`；CLI `register-module/register-reviewer` 因而也会忽略相应的显式实参。
 
@@ -48,7 +48,7 @@
 
 定向验证包含：文件源三项显式冲突修复前可复现；省略参数与显式同值正确；显式空连接与省略分开；版本仍被应用；目录/registration 默认行为保持；register --bundle 保留文件声明。此项只修参数消费，不扩展注册体系。
 
-### 定义封套与声明摘要验证（待实现）
+### 定义封套与声明摘要验证（候选实现）
 
 Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval Kit 只核对源文件字节摘要、文件/目录及声明选择一致性，不复制 Runtime 的哈希算法。当前 dev4 直接取 `document.get("definition", document)`，不会核验原生封套的外层版本和声明摘要；接受注册不能证明原摘要已验证。
 
@@ -69,11 +69,11 @@ Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval K
 
 ## 2. R1：显式业务环境
 
-拟议 CLI：重复的 `agent-runtime-test-run --agent-env NAME`，只传名字。值从调用方为本次 Runtime 子进程准备的环境中读取，不写入 argv、Prompt 或配置文件。
+候选 CLI：重复的 `agent-runtime-test-run --agent-env NAME`，只传名字。值从调用方为本次 Runtime 子进程准备的环境中读取，不写入 argv、Prompt 或配置文件。
 
-拟议 Python：`run_task(..., agent_environment={"NAME": "value"})`。字典的键就是显式选择；值仅在内存中传递。库调用方不必为不同并发任务修改全局 `os.environ`。CLI 只负责把已选名字解析为这个字典，两条路径复用同一校验与环境组装。
+候选 Python：`run_task(..., agent_environment={"NAME": "value"})`。字典的键就是显式选择；值仅在内存中传递。库调用方不必为不同并发任务修改全局 `os.environ`。CLI 只负责把已选名字解析为这个字典，两条路径复用同一校验与环境组装。
 
-### R1 字段合同（待实现）
+### R1 字段合同（候选实现）
 
 | 位置 / 准确名称 | 类型 | 缺省 / 空值 | 处理 |
 | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval K
 | 映射的键 | `[A-Za-z_][A-Za-z0-9_]{0,127}` | 空键无效 | Windows 以大写名作为比较/记录身份；大小写碰撞的键失败。 |
 | 映射的值 | 不含 NUL 的字符串 | `""` 是合法显式值；缺失和 `None` 无效 | Unicode、空格、换行、`=`、`${...}` 都按原字符串传递，不展开或转换。 |
 
-### 保留集合与合并规则（待实现）
+### 保留集合与合并规则（候选实现）
 
 Windows 第一版保留集合为以下 **20 个名字**，比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝：
 
@@ -106,7 +106,7 @@ SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
 
 CLI 上游准备顺序由 Eval Kit 负责：host_env 仅用于 setup/register；Claude setup 可能从 `${VAR}` 自动补充 environment_keys。因此 setup 完成后应读取公开 `root/.runtime/config.json`（或 `load_runtime_config`）中最终所选直连 MCP 的变量名字，再与覆盖前保留的原始宿主值检查冲突，最后构造仅供 --check/run 的 run_env。直连选择由 Eval Kit 确定；它不复制 Claude 引用解析器，也不将解析值写入 resolved_env/manifest。Runtime 无法还原已被上游覆盖的父环境历史；其冲突检查只覆盖收到的本次输入与来源。
 
-### 名字与来源的返回字段（待实现）
+### 名字与来源的返回字段（候选实现）
 
 新增 `environment_selection`，用于新运行记录与 R2 检查结果。它只描述本次显式选择，不列出全部宿主基础环境，不代表已经创建进程：
 
@@ -135,11 +135,11 @@ CLI 上游准备顺序由 Eval Kit 负责：host_env 仅用于 setup/register；
 
 ## 3. R2：完整调用的无模型校验
 
-拟议 CLI：在现有 `agent-runtime-test-run` 上增加 `--check`，其余任务选择、输入、资源、运行选项与正式调用共用。新增模式的有效结果 exit 0，无效结果 exit 1；CLI 语法错误仍为 exit 2。
+候选 CLI：在现有 `agent-runtime-test-run` 上增加 `--check`，其余任务选择、输入、资源、运行选项与正式调用共用。新增模式的有效结果 exit 0，无效结果 exit 1；CLI 语法错误仍为 exit 2。
 
-拟议 Python 公共符号：`agent_runtime.check_task`。必填位置参数是 `root`、`task`、`input_payload`，关键字参数逐项定义于下表。`task` 同 run_task，使用现有 `load_selection` / `load_task` 加载。CLI 的 selection/store/ref 读取、输入文件解析与错误归因共用；无需为检查另注册任务。回调、进程执行器不在检查时调用。
+候选 Python 公共符号：`agent_runtime.check_task`。必填位置参数是 `root`、`task`、`input_payload`，关键字参数逐项定义于下表。`task` 同 run_task，使用现有 `load_selection` / `load_task` 加载。CLI 的 selection/store/ref 读取、输入文件解析与错误归因共用；无需为检查另注册任务。回调、进程执行器不在检查时调用。
 
-### R2 字段合同（待实现）
+### R2 字段合同（候选实现）
 
 CLI 只增加 `--check`，类型为布尔开关、缺省 `False`，不接受值。`--root`、任务目标三选一与 `--input` 仍按现有语法必填，其余参数沿现有名称，不增加同义别名。
 
@@ -238,4 +238,4 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 
 当前缺口已通过公共 run_task + 明确标注的执行器替身复核：普通父环境业务键未转发；声明但缺失的 MCP 变量没有被 Runtime 拒绝。证据在本机 `.scratch/r1-r2-audit/facts.json`，不是模型验收结果。
 
-本轮只交回设计与现状，不声称上述接口已交付。实现后再提供准确提交、版本、安装包及测试结果，发布和共享升级另按授权处理。
+当前只提供本地候选供隔离联调，验证状态与包 SHA 随交接记录提供；发布和共享升级仍需另行授权。

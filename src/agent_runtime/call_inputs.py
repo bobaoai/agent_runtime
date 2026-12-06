@@ -378,5 +378,3 @@ def _materials(root, selected):
         body = path.read_bytes()
         rows.append((tuple(relative.split("/")), body, False))
     return rows
-
-

@@ -50,7 +50,7 @@
 | 参考手册 | 内容覆盖 |
 | --- | --- |
 | [CLI 命令参考](reference/cli.md) | 5 个控制台命令（`setup` / `registry` / `test-run` / `inspect` / `archive`）的完整子命令、参数表、互斥约束、退出码与输出格式 |
-| [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 25 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
+| [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 26 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
 | [配置文件契约](reference/configuration.md) | `.runtime/config.json` 与 `.runtime/execution_parameters/*.json` 的完整字段规范、正则校验与安全边界 |
 | [最终启动内容与内部核对](reference/launch.md) | 最终 argv、控制文件、解析结果、差异、脱敏与三家 Provider 对应样例；供消费方独立检查 |
 | [调用输入与静态检查](reference/call-inputs.md) | dev5 的显式业务环境、无模型检查、严格输入语义及注册/取证修复 |
@@ -62,6 +62,6 @@
 - **可运行业务样例**：[examples/README.md](../examples/README.md)（零 `FakeCLI`，覆盖全部 4 类 Preset、原生项目、交付物快照与隔离 PG 归档）
 - **真实 CLI 验收套件**：[tests/real/README.md](../tests/real/README.md)（运行方法） · [tests/real/RESULTS.md](../tests/real/RESULTS.md)（历史实测留证）
 
-## 待实现的维护项
+## 维护合同与候选状态
 
-- [R1 显式业务环境与 R2 完整调用检查](maintenance.md)：现有入口对照、拟议 CLI/API、原生上下文边界与验证安排。新增接口尚未实现。
+- [R1 显式业务环境与 R2 完整调用检查](maintenance.md)：现有入口对照、拟议 CLI/API、原生上下文边界与验证安排。dev5 本地候选已实现，验证状态见交接记录。
