@@ -1,6 +1,6 @@
 # 系统架构与数据契约
 
-本文档说明 **Agent Runtime for Windows（`agent-runtime-core 0.3.0.dev4` 未发布候选）** 的总体分层架构、端到端调用时序、本地目录规范、核心 JSON Schema 契约、标准用量口径、PostgreSQL 数据模型及全局预算上限。各子系统的内部实现与状态机详见 [`docs/modules/`](README.md#分模块详细设计)。
+本文档说明 **Agent Runtime for Windows（`agent-runtime-core 0.3.0.dev5` 未发布候选）** 的总体分层架构、端到端调用时序、本地目录规范、核心 JSON Schema 契约、标准用量口径、PostgreSQL 数据模型及全局预算上限。各子系统的内部实现与状态机详见 [`docs/modules/`](README.md#分模块详细设计)。
 
 ---
 

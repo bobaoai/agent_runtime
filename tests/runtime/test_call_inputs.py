@@ -1,0 +1,229 @@
+"""Public check/run parity and explicit business environment, without model substitutes claiming live acceptance."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+from agent_runtime import check_task, cli, register_task, run_task
+from agent_runtime.call_inputs import RESERVED_ENVIRONMENT, CallValidationError
+from agent_runtime.definitions import json_bytes
+from test_runtime import task, FakeCLI
+
+
+def options():
+    return {"transport": "claude_cli", "model": "test-model", "effort": "low", "cli_path": sys.executable}
+
+
+def mcp_root(root, variable):
+    (root / ".runtime").mkdir(parents=True, exist_ok=True)
+    (root / "project").mkdir(exist_ok=True)
+    (root / ".runtime/config.json").write_bytes(json_bytes({"mcp_servers": {"claude_cli": {"selected": {
+        "config": {"command": "python", "args": ["server.py"], "env": {"VALUE": "${" + variable + "}"}},
+        "environment_keys": [variable]}}}}))
+
+
+def test_static_check_has_no_processes_or_filesystem_writes(tmp_path, task, monkeypatch):
+    from agent_runtime.foundation import foundation_environment_setup as setup
+    from agent_runtime.invocation import invocation_process_execution as process
+    def forbidden(*args, **kwargs):
+        raise AssertionError("static check attempted a write or process")
+    monkeypatch.setattr(setup, "_write", forbidden)
+    monkeypatch.setattr(process, "run_cli_process", forbidden)
+    root = tmp_path / "absent"
+    result = check_task(root, task, {}, **options(), agent_environment={"REGION": ""})
+    assert result == {"schema_version": "runtime_call_check_v1", "valid": True, "errors": [],
+                      "environment_selection": [{"name": "REGION", "source": "call", "selected_by": ["agent"]}]}
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("field,kwargs", [
+    ("/agent_environment", {"agent_environment": []}),
+    ("/agent_environment", {"agent_environment": {"BAD=NAME": "private-canary"}}),
+    ("/agent_environment/KEY", {"agent_environment": {"KEY": None}}),
+    ("/agent_environment/KEY", {"agent_environment": {"KEY": "private-canary\0"}}),
+    ("/native_project", {"native_project": "false"}),
+    ("/codex_execution_mode", {"codex_execution_mode": []}),
+    ("/codex_execution_mode", {"codex_execution_mode": "host"}),
+    ("/material_root", {"materials": None}),
+    ("/command_permits", {"command_permits": "python *"}),
+    ("/read_only_dependencies", {"read_only_dependencies": None}),
+    ("/timeout", {"timeout": True}),
+    ("/cli_path", {"cli_path": ""}),
+])
+def test_bad_inputs_have_the_same_field_error_before_run(tmp_path, task, field, kwargs):
+    args = {**options(), **kwargs}
+    result = check_task(tmp_path, task, {}, **args)
+    assert result["valid"] is False and result["errors"][0]["field"] == field
+    assert result["environment_selection"] == []
+    assert "private-canary" not in json_bytes(result).decode()
+    with pytest.raises(CallValidationError) as error:
+        run_task(tmp_path, task, {}, **args, process_runner=FakeCLI())
+    assert error.value.field == field
+
+
+@pytest.mark.parametrize("name", sorted(RESERVED_ENVIRONMENT))
+def test_all_reserved_names_reject_business_override(tmp_path, task, name):
+    result = check_task(tmp_path, task, {}, **options(), agent_environment={name.lower(): "canary"})
+    assert result["valid"] is False and result["errors"][0]["code"] == "reserved_environment"
+
+
+def test_business_values_are_explicit_call_local_and_never_recorded(tmp_path, task, monkeypatch):
+    monkeypatch.setenv("REGION", "parent")
+    monkeypatch.setenv("UNSELECTED_BUSINESS", "not-selected")
+    def invoke(index):
+        runner = FakeCLI()
+        record = run_task(tmp_path / str(index), task, {}, **options(), agent_environment={"REGION": str(index),
+            "BUSINESS_SECRET": "private-call-" + str(index), "EMPTY": "", "LITERAL": "中文 $VALUE=${NO_EXPAND}\n=a"}, process_runner=runner)
+        assert record["status"] == "completed"
+        actual = runner.calls[0]["environment"]
+        assert actual["REGION"] == str(index) and actual["EMPTY"] == ""
+        assert actual["LITERAL"] == "中文 $VALUE=${NO_EXPAND}\n=a"
+        assert "UNSELECTED_BUSINESS" not in actual
+        assert "private-call-" not in json_bytes(record).decode()
+        request = next((tmp_path / str(index) / ".runtime/requests").glob("*.json"))
+        assert "private-call-" not in request.read_text()
+        return record
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(invoke, (1, 2)))
+    assert os.environ["REGION"] == "parent"
+    assert all(row["source"] == "call" for result in results for row in result["environment_selection"])
+
+
+def test_case_collision_and_definition_store_environment_are_rejected(tmp_path, task):
+    if os.name == "nt":
+        result = check_task(tmp_path, task, {}, **options(), agent_environment={"KEY": "same", "key": "same"})
+        assert result["errors"][0]["code"] == "duplicate_environment"
+    (tmp_path / ".runtime").mkdir()
+    (tmp_path / ".runtime/config.json").write_bytes(json_bytes({"release_stores": {"shared": {
+        "database_url_env": "DEFINITION_DSN", "schema": "definitions"}}}))
+    result = check_task(tmp_path, task, {}, **options(), agent_environment={"DEFINITION_DSN": "private-dsn"})
+    assert result["errors"][0]["code"] == "reserved_environment"
+    assert "private-dsn" not in json_bytes(result).decode()
+
+
+@pytest.mark.parametrize("parent,explicit,valid,code", [
+    (None, None, False, "missing_environment"), ("one", "two", False, "environment_conflict"),
+    ("one", "one", True, None), (None, "one", True, None), ("", None, True, None),
+])
+def test_mcp_business_source_agreement(tmp_path, task, monkeypatch, parent, explicit, valid, code):
+    key = "REQUIRED_MCP_VALUE"
+    monkeypatch.delenv(key, raising=False)
+    if parent is not None:
+        monkeypatch.setenv(key, parent)
+    mcp_root(tmp_path, key)
+    task = replace(task, preset="mcp_data", mcp_connections=("selected",))
+    args = {**options(), "project_directory": tmp_path / "project", "agent_environment": None if explicit is None else {key: explicit}}
+    report = check_task(tmp_path, task, {}, **args)
+    assert report["valid"] is valid
+    if not valid:
+        assert report["errors"][0]["code"] == code
+        with pytest.raises(CallValidationError):
+            run_task(tmp_path, task, {}, **args, process_runner=FakeCLI())
+    else:
+        runner = FakeCLI()
+        record = run_task(tmp_path, task, {}, **args, process_runner=runner)
+        assert runner.calls[0]["environment"][key] == (parent if explicit is None else explicit)
+        assert record["environment_selection"] == report["environment_selection"]
+
+
+def test_environment_changes_request_identity_without_storing_values(tmp_path, task):
+    runner = FakeCLI()
+    args = {**options(), "request_id": "same", "process_runner": runner}
+    record = run_task(tmp_path, task, {}, **args, agent_environment={"VALUE": "first-private-value"})
+    assert run_task(tmp_path, task, {}, **args, agent_environment={"VALUE": "first-private-value"}) == record
+    with pytest.raises(ValueError, match="different"):
+        run_task(tmp_path, task, {}, **args, agent_environment={"VALUE": "second-private-value"})
+    assert len(runner.calls) == 1
+
+
+def test_completed_mcp_replay_does_not_revalidate_current_credentials(tmp_path, task, monkeypatch):
+    mcp_root(tmp_path, "REQUIRED_MCP_VALUE")
+    monkeypatch.setenv("REQUIRED_MCP_VALUE", "first")
+    task = replace(task, preset="mcp_data", mcp_connections=("selected",))
+    runner = FakeCLI()
+    args = {**options(), "project_directory": tmp_path / "project", "request_id": "same", "process_runner": runner}
+    record = run_task(tmp_path, task, {}, **args)
+    monkeypatch.delenv("REQUIRED_MCP_VALUE")
+    assert run_task(tmp_path, task, {}, **args) == record and len(runner.calls) == 1
+
+
+def test_check_then_resource_change_is_not_an_execution_permit(tmp_path, task):
+    root = tmp_path / "host"
+    material = tmp_path / "materials"; material.mkdir(); (material / "file.txt").write_text("material")
+    task = replace(task, preset="file_review")
+    args = {**options(), "material_root": material, "materials": ["file.txt"]}
+    assert check_task(root, task, {}, **args)["valid"]
+    (material / "file.txt").unlink()
+    with pytest.raises(CallValidationError):
+        run_task(root, task, {}, **args, process_runner=FakeCLI())
+    assert not root.exists()
+
+
+def test_cli_check_returns_full_report_without_output_files(tmp_path, task, monkeypatch, capsys):
+    registration = register_task(tmp_path, task)
+    selection = tmp_path / "selection.json"; selection.write_bytes(json_bytes(registration["selection"]))
+    input_path = tmp_path / "input.json"; input_path.write_text("{}")
+    monkeypatch.setenv("BUSINESS", "1")
+    args = ["--root", str(tmp_path), "--selection", str(selection), "--input", str(input_path), "--cli-path", sys.executable,
+            "--transport", "claude_cli", "--model", "test-model", "--effort", "low", "--agent-env", "BUSINESS", "--check",
+            "--record-out", str(tmp_path / "not-written.json")]
+    before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    assert cli.run_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["valid"] is True and report["errors"] == []
+    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before
+    monkeypatch.delenv("BUSINESS")
+    assert cli.run_main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["valid"] is False and report["errors"][0]["code"] == "missing_environment"
+    with pytest.raises(SystemExit) as exc:
+        cli.run_main(args + ["--material", "x", "--all-materials"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows environment-name semantics")
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli"])
+def test_mcp_reference_names_use_windows_case_rules(tmp_path, task, monkeypatch, transport):
+    monkeypatch.setenv("MIXED_CASE", "1")
+    (tmp_path / ".runtime").mkdir(); (tmp_path / "project").mkdir()
+    config = {"command": "python", "args": ["server.py"]}
+    config.update({"env": {"VALUE": "${mixed_case}"}} if transport == "claude_cli" else {"env_vars": ["mixed_case"]})
+    (tmp_path / ".runtime/config.json").write_bytes(json_bytes({"mcp_servers": {transport: {"selected": {
+        "config": config, "environment_keys": ["MIXED_CASE"]}}}}))
+    report = check_task(tmp_path, replace(task, preset="mcp_data", mcp_connections=("selected",)), {},
+        **{**options(), "transport": transport}, project_directory=tmp_path / "project")
+    assert report["valid"] is True, report
+
+
+def test_material_directory_and_empty_dependency_are_not_silently_ignored(tmp_path, task):
+    material = tmp_path / "materials"; material.mkdir(); (material / "subdir").mkdir()
+    task = replace(task, preset="file_review")
+    assert check_task(tmp_path / "host", task, {}, **options(), material_root=material, materials=["subdir"])["valid"] is False
+    assert check_task(tmp_path / "host", task, {}, **options(), read_only_dependencies=[""])["valid"] is False
+
+
+def test_invalid_native_reference_does_not_echo_its_value(tmp_path, task):
+    (tmp_path / ".runtime").mkdir(); (tmp_path / "project").mkdir()
+    (tmp_path / ".runtime/config.json").write_bytes(json_bytes({"mcp_servers": {"codex_cli": {"selected": {
+        "config": {"url": "https://example.invalid", "env_http_headers": {"Authorization": "Bearer PRIVATE_REFERENCE_CANARY"}},
+        "environment_keys": []}}}}))
+    report = check_task(tmp_path, replace(task, preset="mcp_data", mcp_connections=("selected",)), {},
+        **{**options(), "transport": "codex_cli"}, project_directory=tmp_path / "project")
+    assert report["valid"] is False and "PRIVATE_REFERENCE_CANARY" not in json_bytes(report).decode()
+
+
+@pytest.mark.parametrize("transport,preset,permits,field", [
+    ("codex_cli", "file_review", ["python *"], "/command_permits"),
+    ("antigravity_cli", "mcp_data", [], "/task/preset"),
+    ("antigravity_cli", "code_change", [], "/native_project"),
+])
+def test_unsupported_combinations_name_the_actual_input_field(tmp_path, task, transport, preset, permits, field):
+    project = tmp_path / "project"; project.mkdir()
+    task = replace(task, preset=preset, mcp_connections=("selected",) if preset == "mcp_data" else ())
+    report = check_task(tmp_path / "host", task, {}, **{**options(), "transport": transport},
+        project_directory=project if preset in {"code_change", "mcp_data"} else None, command_permits=permits)
+    assert report["valid"] is False and report["errors"][0]["field"] == field

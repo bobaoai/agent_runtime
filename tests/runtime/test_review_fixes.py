@@ -237,10 +237,11 @@ def test_final_record_and_attempt_archive_agree(tmp_path, task):
 def test_missing_mcp_connection_has_actionable_error(tmp_path, task):
     project = tmp_path / "project"
     project.mkdir()
-    result = run_task(tmp_path / "host", replace(task, preset="mcp_data", mcp_connections=("missing",)), {},
-        project_directory=project, cli_path=sys.executable, process_runner=FakeCLI())
-    assert result["status"] == "failed"
-    assert "missing" in result["failure_detail"]["message"] and "config.json" in result["failure_detail"]["message"]
+    runner = FakeCLI()
+    with pytest.raises(ValueError, match="missing.*config.json"):
+        run_task(tmp_path / "host", replace(task, preset="mcp_data", mcp_connections=("missing",)), {},
+            project_directory=project, cli_path=sys.executable, process_runner=runner)
+    assert not runner.calls and not (tmp_path / "host/.runtime/attempt_workspaces").exists()
 
 
 def test_request_lock_conflict_is_reported_as_busy(tmp_path, task):

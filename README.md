@@ -2,9 +2,11 @@
 
 **Agent Runtime 在 Windows 上运行版本化的 Agent 任务，也支持直接接入带项目指令、业务 Skills、MCP 连接与独立 Python 环境的 Claude Code、Codex 与 Antigravity 原生项目。每次执行通过统一入口启动，按任务声明组装原生 CLI 配置与资源，并交回结构化结果与可审计的运行证据。**
 
-> **版本状态**：当前源码为 `0.3.0.dev4` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
+> **版本状态**：当前源码为 `0.3.0.dev5` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。
 
-> **English Summary** — `agent-runtime-core 0.3.0.dev4` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
+dev5 新增显式业务环境 `--agent-env NAME` / `agent_environment`，以及零 Provider 调用的 `--check` / `check_task`。完整说明见 [调用输入与静态检查](docs/reference/call-inputs.md)。调用方的登录门禁与业务完整性检查继续独立执行。
+
+> **English Summary** — `agent-runtime-core 0.3.0.dev5` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).
 
 ---
 

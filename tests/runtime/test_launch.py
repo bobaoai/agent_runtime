@@ -47,7 +47,7 @@ def invoke(root, task, transport, executor, *, native=False, mode="host", connec
         folder.mkdir(exist_ok=True)
         (folder / "config.json").write_bytes(json_bytes({"mcp_servers": {transport: {"selected": connection}}}))
     return run_task(root, task, {"note": "Unicode 参数"}, transport=transport, model="test-model", effort="low",
-        cli_path=sys.executable, process_runner=executor, native_project=native, codex_execution_mode=mode,
+        cli_path=sys.executable, process_runner=executor, native_project=native, codex_execution_mode=mode if transport == "codex_cli" else None,
         project_directory=project if task.preset in {"code_change", "mcp_data"} else None, **kwargs)
 
 
@@ -66,8 +66,8 @@ def test_snapshot_matches_actual_executor_and_survives_control_cleanup(tmp_path,
     task = replace(task, preset=preset, output_mode=output_mode, mcp_connections=("selected",) if preset == "mcp_data" else ())
     connection = {"config": {"command": sys.executable, "args": ["server.py"]}, "environment_keys": []} if task.mcp_connections else None
     if transport == "codex_cli" and connection:
-        monkeypatch.delenv("TOKEN", raising=False)
-        monkeypatch.delenv("NEXT_NAME", raising=False)
+        monkeypatch.setenv("TOKEN", "1")
+        monkeypatch.setenv("NEXT_NAME", "dev")
         connection["config"].update(env_vars=["TOKEN", "NEXT_NAME"], enabled_tools=["token", "read"])
         connection["environment_keys"] = ["TOKEN", "NEXT_NAME"]
     executor = ObservingCLI()
@@ -167,8 +167,9 @@ def test_native_tool_file_and_parser_mismatches_stop_before_model(tmp_path, task
 def test_mcp_content_is_checkable_but_secrets_never_escape_even_in_differences(tmp_path, task, monkeypatch):
     original = runtime.prepare_call
     task = replace(task, preset="mcp_data", mcp_connections=("selected",))
+    monkeypatch.setenv("REQUEST_SECRET", "request-canary")
     connection = {"config": {"command": sys.executable, "args": ["server.py", "--token", "args-canary"],
-                            "env": {"TOKEN": "request-canary"}}, "environment_keys": []}
+                            "env": {"TOKEN": "${REQUEST_SECRET}"}}, "environment_keys": ["REQUEST_SECRET"]}
     def corrupt(*args, **kwargs):
         call = original(*args, **kwargs)
         path = Path(call.argv[call.argv.index("--mcp-config") + 1])

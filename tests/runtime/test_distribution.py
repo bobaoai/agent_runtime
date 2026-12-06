@@ -42,7 +42,7 @@ def test_wheel_import_uses_only_standard_library_before_api_access(wheel, tmp_pa
     site = tmp_path / "installed"
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(site)
-    script = f"import sys;sys.path.insert(0,{str(site)!r});import agent_runtime;assert agent_runtime.__version__=='0.3.0.dev4';assert 'jsonschema' not in sys.modules;print(agent_runtime.__file__)"
+    script = f"import sys;sys.path.insert(0,{str(site)!r});import agent_runtime;assert agent_runtime.__version__=='0.3.0.dev5';assert 'jsonschema' not in sys.modules;print(agent_runtime.__file__)"
     result = subprocess.run([sys.executable, "-I", "-S", "-c", script], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert str(site) in result.stdout

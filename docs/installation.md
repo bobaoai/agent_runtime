@@ -1,6 +1,6 @@
 # 统一安装与部署手册
 
-本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev4` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
+本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev5` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
 
 ---
 
@@ -49,7 +49,7 @@ python -m pip install ".\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl[pos
 
 ```
 
-验证未发布的 dev4 候选时，在独立测试虚拟环境中从当前源码目录安装：
+验证未发布的 dev5 候选时，在独立测试虚拟环境中从当前源码目录安装：
 
 ```powershell
 # 候选源码安装，含本地 MCP 工具样例与 PostgreSQL 支持

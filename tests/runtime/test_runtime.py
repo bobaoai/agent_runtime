@@ -133,7 +133,7 @@ def test_native_project_keeps_project_and_skills(tmp_path, task, transport):
     cli = FakeCLI()
     result = run_task(tmp_path / "host", replace(task, preset="code_change"), {}, transport=transport,
         model="test-model", effort="high", project_directory=project, native_project=True,
-        codex_execution_mode="host", cli_path=sys.executable, process_runner=cli)
+        codex_execution_mode="host" if transport == "codex_cli" else None, cli_path=sys.executable, process_runner=cli)
     assert result["status"] == "completed", result["failure_detail"]
     argv = cli.calls[0]["argv"]
     assert "--safe-mode" not in argv and "project_doc_max_bytes=0" not in argv
