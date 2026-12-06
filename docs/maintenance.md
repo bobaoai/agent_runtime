@@ -1,0 +1,191 @@
+# 启动调用接口维护计划：R1 / R2
+
+状态：设计交接，**以下新增入口尚未实现**。核对日期：2026-12-06；代码基线 `06920f6` / `0.3.0.dev4`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 第 9 节。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+
+## 1. 已有能力：继续使用公开入口
+
+| 需求 | 现有 CLI | 现有 Python API / 语义 |
+| --- | --- | --- |
+| 安装、运行根与原生程序 | `agent-runtime-setup --root --provider --claude-path/--codex-path/--antigravity-path`；运行用 `--root --cli-path` | `setup_runtime` 安装操作 Skills；`load_runtime_config` 读取配置；`run_task(..., cli_path=...)` 选择本次程序。`setup_runtime` 本身不替代 CLI 的程序/登录探测。 |
+| 任务定义、版本和 selection | `registry register/register-module/register-reviewer/load/select`；`--selection` 或 `--task --version`；已有 PG `--store` / `--definition-store` | `TaskDefinition`、`task_from_source`、`register_task`、`load_selection`、`load_task` 及现有 PG task-store 接口。 |
+| 完整 JSON 输入 | `test-run --input FILE` | `run_task(..., input_payload=...)` 按任务 input_schema 校验，不解释题库字段。 |
+| 模型、强度、超时 | `--transport --model --effort --run-timeout-seconds` | `run_task(..., transport=..., model=..., effort=..., timeout=...)`；现有四层来源解析。 |
+| 项目上下文 | `--project-directory --native-project --codex-execution-mode` | 同名 Python 参数，后者为 `codex_execution_mode`。项目类 preset 必须有项目目录，是否原生加载是另一项设置。 |
+| 资料与额外依赖 | `--material-root --material/--all-materials --read-only-dependency` | `material_root`、`materials`、`read_only_dependencies`；原生模式的互斥限制保留。配置文件中的依赖不自动继承。 |
+| MCP | setup 的 `--mcp/--mcp-config`；定义的 `mcp_connections`；配置的 `environment_keys` | 现有选择、原生配置、变量引用机制；AGY MCP 仍不支持。缺值与冲突处理需补齐，见下文。 |
+| 原生能力与命令许可 | 定义 preset；`--command-permit`；Codex 执行模式 | `provider_capabilities()`、`command_permits` 与现有 Provider 组合校验。Eval Kit 不复制原生开关表。 |
+| 输出与文件声明 | 定义 output_schema/output_mode；`--deliverable` 及两个字节限额 | `deliverables`、`max_deliverable_bytes`、`max_deliverable_total_bytes`。 |
+| 关联与记录 | `--request-id --context-tag --record-out` | `request_id`、`context_refs`；返回 record 含规范 `record_path`，额外 record-out 是 CLI 文件输出。 |
+| 能力查询、事后证据 | `inspect --providers`、`inspect/archive read --view launch` | 能力摘要与实际启动快照已存在；它们不是完整调用的启动前检查。 |
+
+当前没有独立的 per-call 业务环境参数，也没有完整调用的公开无模型检查模式。默认 setup 会探测原生程序/登录并可能写配置；它不是 R2。`launch.check` 在运行现场创建、原生探测与组装后执行，也不能代替 R2。
+
+## 2. R1：显式业务环境
+
+拟议 CLI：重复的 `agent-runtime-test-run --agent-env NAME`，只传名字。值从调用方为本次 Runtime 子进程准备的环境中读取，不写入 argv、Prompt 或配置文件。
+
+拟议 Python：`run_task(..., agent_environment={"NAME": "value"})`。字典的键就是显式选择；值仅在内存中传递。库调用方不必为不同并发任务修改全局 `os.environ`。CLI 只负责把已选名字解析为这个字典，两条路径复用同一校验与环境组装。
+
+### R1 字段合同（待实现）
+
+| 位置 / 准确名称 | 类型 | 缺省 / 空值 | 处理 |
+| --- | --- | --- | --- |
+| CLI `--agent-env NAME` | 可重复的单个名字字符串，不接受 `NAME=value` | 不传为空选择；`""` 名字无效；不提供值参数 | 从 Runtime 调用进程环境取值；名字缺失则失败。同名或大小写碰撞的重复选择失败。 |
+| API `agent_environment` | `Mapping[str, str] \| None` | 缺省 `None`；`None` 与 `{}` 都表示不额外选择 | 复制调用方映射，不修改调用方对象或 `os.environ`。不接受列表、非字符串键或非字符串值。 |
+| 映射的键 | `[A-Za-z_][A-Za-z0-9_]{0,127}` | 空键无效 | Windows 以大写名作为比较/记录身份；大小写碰撞的键失败。 |
+| 映射的值 | 不含 NUL 的字符串 | `""` 是合法显式值；缺失和 `None` 无效 | Unicode、空格、换行、`=`、`${...}` 都按原字符串传递，不展开或转换。 |
+
+### 保留集合与合并规则（待实现）
+
+Windows 第一版保留集合为以下 **20 个名字**，比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝：
+
+```text
+PATH TEMP TMP TMPDIR CLAUDE_CODE_TMPDIR PYTHONDONTWRITEBYTECODE
+HOME USER LOGNAME USERPROFILE APPDATA LOCALAPPDATA
+CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CODE_GIT_BASH_PATH
+SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
+```
+
+此外，配置中 `release_stores.*.database_url_env` 的名字，以及当前 CLI/旧 selection 使用的 `release_database_url_env` 名字，动态加入保留集合。只按已知绑定的名字判断，不扫描变量值猜测它是不是 DSN。上述集合不等于全部宿主继承白名单：例如 `LANG`、`TZ` 不在此保留集合中。
+
+| 同一 Windows 变量身份的来源 | 结果 |
+| --- | --- |
+| 只有业务显式映射 | 使用显式值，覆盖同名非保留的普通宿主继承值。 |
+| 只有所选 MCP 声明 | 从 Runtime 进程环境读取；缺失则失败；空字符串保留。 |
+| 业务映射 + 所选 MCP，父环境也有值 | 值完全相等才合并；不同则 `environment_conflict`，不回显两边值。 |
+| 业务映射 + 所选 MCP，父环境无该名字 | 显式调用值满足该 MCP 选择；只有一个实际值来源。 |
+| 多个所选 MCP 选择同一名字 | 读取同一个本次值并合并选择者，不生成多份变量。 |
+| 保留名、大小写重复、任何必需值仍无法解析 | 整个调用校验失败，不删除该键后继续执行。 |
+
+### 名字与来源的返回字段（待实现）
+
+新增 `environment_selection`，用于新运行记录与 R2 检查结果。它只描述本次显式选择，不列出全部宿主基础环境，不代表已经创建进程：
+
+```json
+[
+  {"name": "RESEARCH_REGION", "source": "call", "selected_by": ["agent"]},
+  {"name": "RESEARCH_API_TOKEN", "source": "runtime_process_environment", "selected_by": ["mcp:research"]}
+]
+```
+
+每项 `name` 为 Windows 大写身份；`source` 只能是 `call`（来自 API 映射，CLI 解析的映射也归此类）或 `runtime_process_environment`（只有 MCP 选择时的父环境来源）；`selected_by` 是去重、排序的非空字符串数组，成员为 `agent` 或 `mcp:<连接名>`。数组按 name 排序。无显式选择为 `[]`；旧记录缺此字段保持未知，不补写。Project 的原始普通值/宿主引用等业务来源由 Eval Kit 保留。
+
+规则：
+
+- 省略参数保持已有宿主过滤，不自动转发任意父进程变量。三家 Provider 使用同一显式环境合并路径；接收范围是本次 CLI 进程及按原生规则继承它的子进程，不承诺 MCP 之间隔离。
+- 名称沿用现有环境名形式 `[A-Za-z_][A-Za-z0-9_]{0,127}`；Windows 按大小写不敏感检查重复和冲突。值必须是无 NUL 的字符串；空字符串是显式值，缺失与空值分开，不做模板或 shell 展开。
+- `--agent-env` 选中的名字在调用环境中缺失时直接失败。所选 MCP 所声明的变量也必须能从本次显式业务值或 Runtime 进程环境解析；不能继续用当前 `if key in os.environ` 静默跳过。
+- 业务值与 MCP 对同名变量有不同来源值时报告冲突；一致则合并并保留选择来源。只有业务显式值、父环境没有该名字时，该值可以满足同名 MCP 选择。未选中 MCP 的变量不因此开放。
+- 已有普通宿主继承值可由非保留的显式业务值覆盖；覆盖是明确的本次调用选择。MCP 的显式选择有上述一致性要求。
+- 保留名严格按上述集合及动态定义库绑定判断；不先接受再被 Runtime 覆盖。集合由 Runtime 实现与文档共同维护，Eval Kit 只消费错误，不复制此表。
+- Runtime 任务定义库的 DSN 环境变量也不得通过业务入口转发。需同时覆盖配置中的 release_stores 和 CLI/旧 selection 指定的数据库变量，复用现有防转发约束。
+- 运行证据记录已接受的名字、来源类别及关联 MCP 选择，不转储值或完整环境。不把环境值送入全局子串扫描。CLI 与 Python 的来源均归为显式调用，Project 自身的值解析来源由 Eval Kit 保留。
+- 显式业务环境属于调用参数：同一 request_id 改变业务值不能复用旧结果。沿用现有请求指纹保存其内容摘要，原值不写入请求索引；未使用新参数时保留旧指纹及重放兼容。
+
+这里没有新增业务 YAML 解释器、Provider 权限翻译或 Python 安装职责。CODEX_HOME 等已有宿主绑定仍由调用方的系统准备负责，不通过业务变量入口修改。
+
+## 3. R2：完整调用的无模型校验
+
+拟议 CLI：在现有 `agent-runtime-test-run` 上增加 `--check`，其余任务选择、输入、资源、运行选项与正式调用共用。新增模式的有效结果 exit 0，无效结果 exit 1；CLI 语法错误仍为 exit 2。
+
+拟议 Python 公共符号：`agent_runtime.check_task`。必填位置参数是 `root`、`task`、`input_payload`，关键字参数逐项定义于下表。`task` 同 run_task，使用现有 `load_selection` / `load_task` 加载。CLI 的 selection/store/ref 读取、输入文件解析与错误归因共用；无需为检查另注册任务。回调、进程执行器不在检查时调用。
+
+### R2 字段合同（待实现）
+
+CLI 只增加 `--check`，类型为布尔开关、缺省 `False`，不接受值。`--root`、任务目标三选一与 `--input` 仍按现有语法必填，其余参数沿现有名称，不增加同义别名。
+
+Python 的检查输入与 run_task 的执行输入对应如下；不接收 `process_runner`、`progress_observer`、`cancel_requested` 这些执行期对象：
+
+| API 字段 | 类型 | 缺省 / 空值与语义 |
+| --- | --- | --- |
+| `root` | `str \| Path` | 必填，非空，沿用现有根目录解析。 |
+| `task` | `TaskDefinition` | 必填，不接受 `None`；用现有定义校验及原生 Schema 投影。 |
+| `input_payload` | `dict` | 必填，不把 `None`/假值改成 `{}`；`{}` 是否有效由 input_schema 决定。 |
+| `transport` | `str \| None` | `None` 按现有优先级解析；显式值限三家 CLI，空串无效。 |
+| `model` | `str \| None` | `None` 按现有优先级解析；显式空串/全空白无效，不改模型标识。 |
+| `effort` | `str \| None` | 同现有解析规则，显式空串/全空白无效。 |
+| `timeout` | `int \| None` | `None` 沿现有优先级，最终默认 1200；范围 1..86400，bool 无效。 |
+| `cli_path` | `str \| Path \| None` | `None` 使用配置及原生程序发现；显式空路径无效；沿现有 `.exe` 解析规则。 |
+| `project_directory` | `str \| Path \| None` | `None` 表示未提供；项目类 preset 必填，非项目类拒绝；空串无效。 |
+| `native_project` | `bool` | 缺省 `False`，不接受字符串/bool 以外类型；模式限制沿现有 Provider 规则。 |
+| `codex_execution_mode` | `Literal['host', 'configured'] \| None` | 拟将 run/check 的缺省统一为 `None` 以识别省略；Codex 省略仍解析为 host，其他 Provider 仅接受省略。显式给其他 Provider 此选项时拒绝，避免吞掉参数。旧请求指纹仍使用解析后的 host，保持缺省重放。 |
+| `command_permits` | `Sequence[str]` | 缺省 `()`；空序列无许可；None/裸字符串无效；规则文本与组合沿原生 Provider 约束。 |
+| `material_root` | `str \| Path \| None` | 缺省 `None`；若选择文件/全部文件必须有根目录；原生模式和无工具模式拒绝材料根。 |
+| `materials` | `Sequence[str] \| None` | 缺省 `()` 不选择文件；`None` 选择全部；空列表等价空元组；非空选择须有 material_root。 |
+| `read_only_dependencies` | `Sequence[str \| Path]` | 缺省 `()`，空序列无依赖；None/裸字符串无效；不从 config 自动继承。 |
+| `request_id` | `str \| None` | 缺省 `None`；非空值沿 safe_name 校验。检查不生成索引、不取得请求锁，不承诺将来是否重放；执行保留原有幂等与锁行为。 |
+| `deliverables` | `Sequence[str]` | 缺省 `()`；空序列无声明；原有相对路径、数量与冲突校验保留。 |
+| `context_refs` | `dict[str, JSONScalar] \| None` | 缺省 `None`，空字典无标签；沿原有 normalize_context 约束，不进入 Prompt。 |
+| `max_deliverable_bytes` | `int` | 缺省 67108864；必须正整数且非 bool；CLI 显式限额仍要求 --deliverable。 |
+| `max_deliverable_total_bytes` | `int` | 缺省 268435456；同上。 |
+| `agent_environment` | `Mapping[str, str] \| None` | 缺省 `None`，完全沿 R1 字段合同。 |
+
+这里的 `Sequence` 只接受可遍历的字符串/路径列表或元组，不把裸字符串逐字符解释。路径相对基准沿现有调用入口，已存入 config 的相对路径仍相对 root，本次不重定义全部路径语义。
+
+Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败保持现有异常；`check_task` 接收的是加载后的 TaskDefinition，不假装它直接接收 selection 文件。CLI 的 --check 将这一步的失败归到 `/selection` 或相应定义来源字段，统一返回下述结构。CLI 专有的 record-out/archive/receipt/cleanup/progress 选项由同一 CLI 前置检查处理，不另加到 run_task/check_task 的 Python 参数中。
+
+最小结果：
+
+```json
+{
+  "schema_version": "runtime_call_check_v1",
+  "valid": false,
+  "errors": [
+    {"field": "/agent_environment/RESEARCH_REGION", "code": "missing_environment", "message": "Selected environment variable is missing"}
+  ],
+  "environment_selection": []
+}
+```
+
+| 返回字段 | 类型 / 约束 |
+| --- | --- |
+| `schema_version` | 固定字符串 `runtime_call_check_v1`。 |
+| `valid` | bool；仅在全部本次检查通过时为 true。 |
+| `errors` | 数组；valid=true 时为 `[]`，valid=false 时至少一项。 |
+| `errors[].field` | 指向调用输入的 JSON Pointer，如 `/input_payload/question`、`/selection`、`/agent_environment/NAME`；不在路径中夹带值。 |
+| `errors[].code` | 非空机器可读字符串。首批使用 `invalid_type`、`invalid_value`、`invalid_selection`、`invalid_schema`、`missing_resource`、`unsupported_combination`、`missing_environment`、`duplicate_environment`、`reserved_environment`、`environment_conflict`。消费者对未知错误码仍按失败处理。 |
+| `errors[].message` | 非空可读说明；不包含环境值、DSN 或整份输入转储。 |
+| `environment_selection` | R1 所定义的数组。valid=false 时为 `[]`，避免把部分校验当作整体接受；valid=true 时列出已解析选择，仍不表示已送达子进程。 |
+
+`field` 的根使用实际调用参数名；CLI 专有参数把连字符转成下划线，例如 `/selection`、`/input`（文件读取）、`/record_out`。输入内容的 Schema 错误使用 `/input_payload/...`；引用配置错误使用 `/config/...`，例如 `/config/mcp_servers/codex_cli/research/environment_keys/0`。无效环境名字尚未能形成合法键时使用 `/agent_environment`；合法名字的缺值/冲突再定位到 `/agent_environment/NAME`。JSON Pointer 中的 `~`、`/` 按 RFC 6901 转义，不把错误原值拼入路径。
+
+`check_task` 的正常校验失败返回这个对象；未预料的内部错误不伪装成 valid。CLI 对正常 valid/invalid 分别返回 0/1，原有 argparse 语法/前置错误返回 2，内部故障按现有 stderr 错误 JSON 返回 1，中断返回 130。--check 不执行 record-out、archive、cleanup 或进度回调，但会检查这些选项的合法组合与可静态检查条件。
+
+首先返回可定位的错误即可，不要求一次遍历所有相互依赖的失败。错误文本不回显环境值或 DSN。
+
+实现方式：提取现有解析/校验为少量私有函数，由 check 和 run 共用，不再复制一套规则。当前早期检查散落在 run_task 前半段，而 MCP 选择、环境和程序解析仍位于 Attempt 租约内，必须把可提前完成的部分移到共享校验阶段。
+
+检查范围：
+
+1. selection 身份/摘要与任务定义、input schema、输出 schema 的原生投影支持、运行参数类型及优先级。
+2. 项目/材料/依赖的模式约束、路径与重叠、输出声明及限额。
+3. Provider/preset/output_mode/native_project/许可组合，所选 MCP 配置和变量引用，R1 的值与冲突。
+4. 程序路径的本地解析、Runtime root/config 的可检查条件；若带 CLI 输出/归档选项，检查其组合、路径和已有绑定，不执行保存或清理。
+5. 检查与正式调用都拒绝会被忽略的显式参数，例如 `--material` 与 `--all-materials` 同传、给 selection 再传无效版本覆盖、把 Codex 专属选项显式交给其他 Provider。实现须区分“省略后的默认值”与“调用方显式传入”。
+
+检查不安装/更新 Skills，不创建 run、Attempt、请求索引或回执，不启动 Provider/MCP 进程。setup 中可复用的写前校验与写入分开；已有初始化入口不被偷偷调用。PG selection 需要只读数据库读取，因此“无模型”不承诺“零网络”。
+
+`valid` 证明当前可检查的输入/资源条件通过，不证明登录、模型可用性、MCP 服务授权、未来写盘或最终启动配置已验证。运行时仍执行同一校验，并保留原有锁、重放和最终 launch 核对；检查结果不授权跳过后续检查。资源在检查后变化时，执行仍应明确失败。
+
+## 4. 原生项目发现范围
+
+`native_project=True` 沿用 CLI 的原生项目与宿主发现规则，不是“只加载指定业务 Skills”的接口：
+
+- Claude 保留原生 CLAUDE.md / Skills 发现；原生模式不再设置普通模式的 claudeMdExcludes/enabledPlugins 限制，也不加 safe-mode/disable-slash-commands。
+- Codex 保留所选 CODEX_HOME，原生模式不设置 project_doc_max_bytes=0、skills.include_instructions=false 或 skip_host_skill_discovery；不能据此排除宿主指令/Skills。
+- AGY 原生模式不生成专用 Agent、不传 --agent，也不禁用 slash commands；实际 Agent 由原生发现确定。
+
+可发现/实际加载的完整集合由 CLI 版本、项目与宿主配置决定。Runtime 不新增 Skills 排他 allowlist、空宿主目录或上下文管理平台；业务 Skills 安装和独立检查仍由 Project/Eval Kit 负责。
+
+## 5. 最小推进与验证安排
+
+| 顺序 | Runtime 工作 | 验证重点 |
+| --- | --- | --- |
+| 0 | 先收敛已确认的 dev4 启动证据脱敏缺陷 | 短普通变量不损毁模型/摘要，环境引用名保留，明确秘密位置与失败差异正确处理。已有 dev4 包不覆盖，不把 R1 新值接入全局扫描。 |
+| 1 | R1 环境输入、共用解析/冲突检查、证据名字/来源、幂等比较 | 无 MCP 的业务变量也能送达；只选中的名字到达；空值、大小写重复、缺值、保留键、MCP 来源冲突、DSN 拒绝；并发 Python 调用不串值；索引/record/错误不包含值。 |
+| 2 | R2 公开检查模式与共享校验整理 | 正常/失败场景与正式调用使用同一判断；selection/schema/resource/MCP/env 错误可定位；零 Provider 调用、工作目录无写入；检查后资源变化仍被 run 拦截；旧请求重放保持。 |
+| 3 | 安装态与定向真实验收、接口交接 | 安装后的 CLI/API 一致；用可控进程和三家受支持 CLI 场景证明变量确实送达，不以函数参数观察冒充进程接收；变量只回报合成值的摘要/比较结果。PG 任务选择只读，失败记录/旧记录兼容。无需跑业务 240 题。 |
+
+当前缺口已通过公共 run_task + 明确标注的执行器替身复核：普通父环境业务键未转发；声明但缺失的 MCP 变量没有被 Runtime 拒绝。证据在本机 `.scratch/r1-r2-audit/facts.json`，不是模型验收结果。
+
+本轮只交回设计与现状，不声称上述接口已交付。实现后再提供准确提交、版本、安装包及测试结果，发布和共享升级另按授权处理。

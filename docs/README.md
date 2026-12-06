@@ -60,3 +60,7 @@
 
 - **可运行业务样例**：[examples/README.md](../examples/README.md)（零 `FakeCLI`，覆盖全部 4 类 Preset、原生项目、交付物快照与隔离 PG 归档）
 - **真实 CLI 验收套件**：[tests/real/README.md](../tests/real/README.md)（运行方法） · [tests/real/RESULTS.md](../tests/real/RESULTS.md)（历史实测留证）
+
+## 待实现的维护项
+
+- [R1 显式业务环境与 R2 完整调用检查](maintenance.md)：现有入口对照、拟议 CLI/API、原生上下文边界与验证安排。新增接口尚未实现。
