@@ -20,6 +20,25 @@
 
 当前没有独立的 per-call 业务环境参数，也没有完整调用的公开无模型检查模式。默认 setup 会探测原生程序/登录并可能写配置；它不是 R2。`launch.check` 在运行现场创建、原生探测与组装后执行，也不能代替 R2。
 
+### 既有注册入口的参数消费修正（待实现）
+
+已确认 dev4 的 `task_from_source` 读取 `runtime_task_definition_v1` 时只应用 `version`，直接忽略 `preset`、`mcp_connections`、`task_id`；CLI `register-module/register-reviewer` 因而也会忽略相应的显式实参。
+
+原生定义文件继续使用现成的 `registry register --bundle FILE`，按文件声明注册；不新增同义入口。目录源或 `runtime_module_registration_v2/v3/v4` 文件继续使用 register-module/register-reviewer。来源按格式区分，不仅按路径是文件还是目录判断。
+
+对仍经 `task_from_source` / register-module/register-reviewer 传入的原生定义文件，拟采用以下一致性规则，在写注册表或 selection 前完成：
+
+| CLI / Python 字段 | 省略 | 显式提供 |
+| --- | --- | --- |
+| `--version` / `version` | 仍必填 | 沿既有行为指定新版本，重新验证定义；不在本项改变这个已支持的语义。 |
+| `--preset` / `preset` | 保留文件 preset | 与文件相同则接受为一致性约束；不同则报冲突，不改写或忽略。 |
+| `--mcp-connection` / `mcp_connections` | 保留文件连接序列 | 与文件序列一致才接受；不同则报冲突。API 显式空序列也参与比较，不等于省略。 |
+| `--workflow-id` / `task_id` | 保留文件 task_id | 与文件相同才接受；不同或空字符串均拒绝。 |
+
+实现时须用明确的省略标记（拟将 API `preset` / `mcp_connections` 缺省改为 `None`），不能把 argparse 默认 preset 当作调用方显式要求。对目录/registration 来源，register-module 的 structured_output、register-reviewer 的 file_review、Python task_from_source 的 file_review 缺省行为保持。显式冲突仍走已有校验错误路径，不产生注册或 selection 文件。
+
+定向验证包含：文件源三项显式冲突修复前可复现；省略参数与显式同值正确；显式空连接与省略分开；版本仍被应用；目录/registration 默认行为保持；register --bundle 保留文件声明。此项只修参数消费，不扩展注册体系。
+
 ## 2. R1：显式业务环境
 
 拟议 CLI：重复的 `agent-runtime-test-run --agent-env NAME`，只传名字。值从调用方为本次 Runtime 子进程准备的环境中读取，不写入 argv、Prompt 或配置文件。
@@ -56,6 +75,8 @@ SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
 | 业务映射 + 所选 MCP，父环境无该名字 | 显式调用值满足该 MCP 选择；只有一个实际值来源。 |
 | 多个所选 MCP 选择同一名字 | 读取同一个本次值并合并选择者，不生成多份变量。 |
 | 保留名、大小写重复、任何必需值仍无法解析 | 整个调用校验失败，不删除该键后继续执行。 |
+
+CLI 上游准备顺序由 Eval Kit 负责：host_env 仅用于 setup/register；Claude setup 可能从 `${VAR}` 自动补充 environment_keys。因此 setup 完成后应读取公开 `root/.runtime/config.json`（或 `load_runtime_config`）中最终所选直连 MCP 的变量名字，再与覆盖前保留的原始宿主值检查冲突，最后构造仅供 --check/run 的 run_env。直连选择由 Eval Kit 确定；它不复制 Claude 引用解析器，也不将解析值写入 resolved_env/manifest。Runtime 无法还原已被上游覆盖的父环境历史；其冲突检查只覆盖收到的本次输入与来源。
 
 ### 名字与来源的返回字段（待实现）
 
@@ -182,6 +203,7 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 | 顺序 | Runtime 工作 | 验证重点 |
 | --- | --- | --- |
 | 0 | 先收敛已确认的 dev4 启动证据脱敏缺陷 | 短普通变量不损毁模型/摘要，环境引用名保留，明确秘密位置与失败差异正确处理。已有 dev4 包不覆盖，不把 R1 新值接入全局扫描。 |
+| 0a | 既有注册入口的显式参数消费修正 | 原生文件声明与显式 preset/MCP/task_id 冲突时拒绝；省略与默认值分开；目录和 register --bundle 行为保持，不新增入口。 |
 | 1 | R1 环境输入、共用解析/冲突检查、证据名字/来源、幂等比较 | 无 MCP 的业务变量也能送达；只选中的名字到达；空值、大小写重复、缺值、保留键、MCP 来源冲突、DSN 拒绝；并发 Python 调用不串值；索引/record/错误不包含值。 |
 | 2 | R2 公开检查模式与共享校验整理 | 正常/失败场景与正式调用使用同一判断；selection/schema/resource/MCP/env 错误可定位；零 Provider 调用、工作目录无写入；检查后资源变化仍被 run 拦截；旧请求重放保持。 |
 | 3 | 安装态与定向真实验收、接口交接 | 安装后的 CLI/API 一致；用可控进程和三家受支持 CLI 场景证明变量确实送达，不以函数参数观察冒充进程接收；变量只回报合成值的摘要/比较结果。PG 任务选择只读，失败记录/旧记录兼容。无需跑业务 240 题。 |
