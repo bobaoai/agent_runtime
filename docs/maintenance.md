@@ -8,10 +8,12 @@
 
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
+本节按 2026-12-07 Worker 配置收口方案同步：账号目录为调用方机器配置，CLI 路径/版本锁可选，固定保护默认值可由 Worker 解析；业务声明的完整性门禁继续由 Worker 保持。对外的通用接入合同见 [参考手册](reference/call-inputs.md)，不把此项目的必填策略加入 Runtime 通用 API。
+
 - check 与 run 两条路径均由调用方先对**本次实际 CLI、账号及所选 CODEX_HOME/宿主绑定**确认登录。未登录、无法确认或条件不满足即报错停止；不改写为 not_verified 后继续，不换程序、账号、home 或模型，也不新增 auth-only 宽松 setup 模式或豁免入口。
 - R2 通用 --check 仍是静态校验，不负责登录，不以 valid=true 代替上述登录门禁。后续实际调用若认证失效，仍按真实失败报告，不降级或切换绑定。
-- Eval Kit 在编码 argv 前要求全部适用执行控制明确存在，空集合、false、null 也必须是字段字典允许的明确选择。缺字段、冲突或不满足资源/权限条件直接失败；本链不使用 workspace/provider 缺省去补请求。已声明为必需的宿主引用缺失时，也不能改从同名其他来源补值。下文保留的**通用 API 历史缺省语义不是本链的补值策略**。
-- 已明确 native_project=false 后省略该布尔 flag，或已明确某选项不适用后不编码它，是既有 CLI 表达；原始字段缺失则不能推断为 false/空/不适用。transport/model/effort/timeout/实际程序等本链必需值不能用 null 触发通用解析补齐。
+- Eval Kit 先按自己的配置合同解析可选系统值、固定默认值与 setup 实测程序，再编码 argv；无需用户手填所有系统字段。业务必填字段与已声明必需的宿主引用仍须满足，不能用 Runtime 通用缺省掩盖缺项。空集合、false、null 只在该字段允许时表示明确选择。
+- 已解析 native_project=false 后省略该布尔 flag，或已明确某选项不适用后不编码它，是既有 CLI 表达。transport/model/effort/timeout 继续来自业务要求；实际程序可由 setup 发现后固定传入，不要求它原本就是用户手填项。
 - Runtime 必须拒绝显式非法值、未支持组合与缺失的必需资源/变量，不删参数后返回成功。调用方只在返回结构完整合法、exit=0、schema_version 匹配、valid=true 且 errors=[] 同时成立时接受 R2；未命中检查、缺字段、未知结果或错误码不产生默认 accepted/pass。
 - Runtime 无法从已经编码的 CLI 还原上游字段是否曾缺失，因此上游完整性门禁由 Eval Kit 保持；Runtime 的成功返回不反证它已执行。保留此分工，不增加调用方识别或另一套协议模式。
 
@@ -25,7 +27,7 @@
 | 模型、强度、超时 | `--transport --model --effort --run-timeout-seconds` | `run_task(..., transport=..., model=..., effort=..., timeout=...)`；现有四层来源解析。 |
 | 项目上下文 | `--project-directory --native-project --codex-execution-mode` | 同名 Python 参数，后者为 `codex_execution_mode`。项目类 preset 必须有项目目录，是否原生加载是另一项设置。 |
 | 资料与额外依赖 | `--material-root --material/--all-materials --read-only-dependency` | `material_root`、`materials`、`read_only_dependencies`；原生模式的互斥限制保留。配置文件中的依赖不自动继承。 |
-| MCP | setup 的 `--mcp/--mcp-config`；定义的 `mcp_connections`；配置的 `environment_keys` | 现有选择、原生配置、变量引用机制；AGY MCP 仍不支持。缺值与冲突处理需补齐，见下文。 |
+| MCP | setup 的 `--mcp/--mcp-config`；定义的 `mcp_connections`；配置的 `environment_keys` | 现有选择、原生配置、变量引用及缺值/冲突校验；AGY MCP 仍不支持。 |
 | 原生能力与命令许可 | 定义 preset；`--command-permit`；Codex 执行模式 | `provider_capabilities()`、`command_permits` 与现有 Provider 组合校验。Eval Kit 不复制原生开关表。 |
 | 输出与文件声明 | 定义 output_schema/output_mode；`--deliverable` 及两个字节限额 | `deliverables`、`max_deliverable_bytes`、`max_deliverable_total_bytes`。 |
 | 关联与记录 | `--request-id --context-tag --record-out` | `request_id`、`context_refs`；返回 record 含规范 `record_path`，额外 record-out 是 CLI 文件输出。 |
@@ -88,14 +90,7 @@ Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval K
 
 ### 保留集合与合并规则（候选实现）
 
-Windows 保留集合为以下 **21 个名字**（dev7 增加 CLAUDE_CONFIG_DIR），比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝：
-
-```text
-PATH TEMP TMP TMPDIR CLAUDE_CODE_TMPDIR PYTHONDONTWRITEBYTECODE
-HOME USER LOGNAME USERPROFILE APPDATA LOCALAPPDATA
-CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH
-SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
-```
+Windows 保留集合当前为 21 个名字（dev7 增加 CLAUDE_CONFIG_DIR），公开清单移至 [环境变量参考](reference/configuration.md#3-宿主机环境变量参考)。比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝。
 
 此外，配置中 `release_stores.*.database_url_env` 的名字，以及当前 CLI/旧 selection 使用的 `release_database_url_env` 名字，动态加入保留集合。只按已知绑定的名字判断，不扫描变量值猜测它是不是 DSN。上述集合不等于全部宿主继承白名单：例如 `LANG`、`TZ` 不在此保留集合中。
 

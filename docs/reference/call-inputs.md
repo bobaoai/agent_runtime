@@ -1,12 +1,57 @@
-# 调用输入与静态检查（dev5 起）
+# 外部接入、调用输入与静态检查
 
-本地候选接口。登录门禁属于调用方：Eval Kit 必须在实际 CLI、账号和 CODEX_HOME 下确认登录并明确给齐所有适用控制，缺项/冲突不回退或降级。静态检查不证明登录、模型可用、MCP 授权或未来资源状态。Runtime 通用 API 保留已公开的缺省解析，但不能用这些缺省替代 Eval Kit 缺失的请求。
+本文描述 dev7 本地候选的公开接入合同；显式业务环境与静态检查从 dev5 起提供。不要求接入方读取 Runtime 内部模块或历史维护计划。CLI 完整参数见 [CLI 参考](cli.md)，Python 签名见 [API 参考](python-api.md)。
+
+## 宿主与 Worker 的接入顺序
+
+| 步骤 | 公开入口 | 消费方读取和判定 |
+| --- | --- | --- |
+| 1. 确认 Runtime 安装 | 用实际绑定的 Python 执行 `-I -c "import agent_runtime; print(agent_runtime.__version__)"` | 得到该解释器实际加载的版本；如需核对安装来源，同次读取 `agent_runtime.__file__`。不要用仓库目录中的版本或另一个 PATH 上的命令代替。 |
+| 2. 绑定宿主环境并准备 | 同一安装环境的 `agent-runtime-setup --root DIR --provider claude` 或 `codex`，可选 `--claude-path` / `--codex-path` | 登录要求严格的调用方必须同时要求 exit 0、`status="prepared"`、`missing=[]`，且所选 `providers[transport].started=true`、`login="logged_in"`。读取 `program` 与 `version`，见 [setup 输出合同](cli.md#1-agent-runtime-setup)。 |
+| 3. 注册/加载与 MCP 回读 | `registry register --bundle`（原生文件）、`register-module`（目录源）、`load`；Python `load_selection` / `load_runtime_config` | 保留实际 selection 与定义身份；若导入 MCP，从 `root/.runtime/config.json` 或 `load_runtime_config(root)` 读取最终所选连接的 `environment_keys`。setup 的 MCP 输出只描述导入动作。 |
+| 4. 校验完整调用 | `test-run ... --check` 或 `check_task(...)` | 使用准备时同一程序、账号环境和实际调用参数；只接受完整合法的 `runtime_call_check_v1`，且 exit 0、valid=true、errors=[]。这一步不证明登录或 MCP 授权。 |
+| 5. 执行 | 同一 `test-run` 参数去掉 `--check`，或 `run_task(...)` | 将步骤 2 的实际程序显式传入 `--cli-path` / `cli_path`，避免执行时重新发现其他程序。检查退出码、运行 `status`、输出及声明的交付物结果。归档是独立结果。 |
+| 6. 读取实际证据 | 返回 record、`inspect --view launch/log/tools`、`archive read` | 依据下面的字段表核对本次实际版本、程序、命令与工具事实。历史记录缺字段保持未知，不按当前配置补算。 |
+
+上述步骤不构成跨进程事务；版本、文件、登录和授权在 setup 后仍可能变化。运行时会重新校验并报告真实结果。要求严格版本锁定的调用方保留准备时的观测值和自己的期望值，在执行后分别比较。
+
+`account_dirs`、`runtime_python`、`required_runtime_version`、`required_cli_versions`、Worker 的 slots/内存/CPU 等是调用方配置字段，Runtime 不接收它们作为新的 JSON 或 YAML 封套。调用方先按自己的配置规则补齐固定默认值或发现实际程序，再编码现有公开参数；不能把业务必需值缺失解释为 Runtime 已确认。Runtime 自己的可选参数与缺省解析继续按 API 参考执行。
+
+## 系统账号绑定与业务环境的区别
+
+| 宿主环境键 | Runtime 行为 | 外部 Worker 的职责 |
+| --- | --- | --- |
+| `CLAUDE_CONFIG_DIR` | 仅转发给 Claude；显式值须非空绝对路径，setup 与 check/run 共用校验；不设置时由原生 CLI 使用默认目录。 | 将选定账号目录放入 setup、检查和执行的同一子进程环境。若 Worker 合同要求必须显式选择，则缺键也应由 Worker 拒绝。 |
+| `CODEX_HOME` | 仅转发给 Codex；执行时拒绝显式空值；未设置时使用现有 `~/.codex` 缺省。 | 要求持久且显式绑定的 Worker 先拒绝缺键、空值、相对路径或不存在目录，不能依赖 Runtime 的通用缺省满足自己的必填要求。 |
+| `CLAUDE_CODE_GIT_BASH_PATH` | 现有宿主白名单保留此值，不替部署方选择 Git 安装。 | 需要固定 Bash 时绑定实际 `bash.exe` 路径，并用原生事件及实际命令验收工具可用性。 |
+
+这些是系统宿主绑定，不通过 `--agent-env` / `agent_environment` 或 MCP 环境选择来覆盖。它们不出现在业务 `environment_selection` 中；该字段不能用作实际账号身份的证明。Python API 的宿主绑定来自 Runtime 进程环境；多个账号的并发调用应由调用方使用各自固定环境的独立 Runtime 进程，不靠并发修改全局 `os.environ`。
+
+账号目录是否已存在、是否与 Worker 的 work_root/project_root/清理目标重叠，由拥有这些目录及清理操作的 Worker 校验。Runtime 不拥有账号目录、不复制认证模板，也不递归快照或哈希宿主账号目录。原生 CLI 仍会读取其配置；Codex 现有 `mcp list` 探测用于隔离未选择连接，不等于账号目录内容审计。
+
+## 运行事实的公开字段
+
+| 事实 | 准备时读取 | 执行后读取原始 record |
+| --- | --- | --- |
+| Runtime 版本 | 绑定 Python 的 `agent_runtime.__version__` | `runtime_version` |
+| CLI 程序路径 | `setup.providers[transport].program` | `launch.parsed.program` / `launch.argv[0]`；`configuration.cli_program` 是组装侧值 |
+| CLI 版本文本 | `setup.providers[transport].version`（原生 `--version` 首行，至多 200 字符） | `execution_log.attempts[].provider_log.cli_version`（原生 `--version` 输出去首尾空白） |
+| 请求参数及来源 | 调用方解析结果 | `model`、`effort`、`run_timeout_seconds`、`execution_parameter_sources` |
+| 最终命令及引用配置 | 尚未执行，不作为实际启动证据 | `launch.argv`、`launch.files`、`launch.parsed`，字段含义见 [启动内容合同](launch.md) |
+| 业务/MCP 环境选择 | `check.environment_selection` | `environment_selection`，只记录名字、来源、选择者 |
+| 工具实际可用/调用与产物 | setup/check 不证明 | 原生日志、`inspect --view tools` 摘要、任务输出与 `deliverables`；`launch.check=matched` 仅证明组装核对 |
+
+CLI 版本不是 Runtime 统一规范化的 SemVer 字段，可能含 `Claude Code`、`codex-cli`、预发布后缀等文本。要求锁版本的调用方应保留原文并明确自己的版本解析/比较规则。未执行到版本探测或最终组装时，相应字段可能缺失。
+
+`inspect` 会将原始记录整理为 inspection 对象，例如版本身份在 `identity.runtime_version`，日志视图在 `execution_log`；归档读取将 inspection 放在 `record_inspection`。不要把原始 record 路径直接套到所有返回对象上。
+
+目录资源不必为了接入 Runtime 而整树哈希。Runtime 保留的定义/输入摘要、显式材料内容校验、控制文件摘要、请求幂等与归档完整性各有实际用途，不等于 Worker 的项目/账号目录快照规则。账号环境变化不会自动变成新的 request_id；同一已完成请求仍重放原记录，需要新执行时由调用方给新的请求身份。
 
 ## 显式业务环境
 
-CLI 重复 `--agent-env NAME`，只传名字，从本次 Runtime 进程环境读取值。Python 使用 `run_task(..., agent_environment={"NAME": "value"})`，不需要修改全局 os.environ。省略或 None/空字典表示不额外选择。键为 ASCII 环境标识符；Windows 大小写冲突拒绝。值必须是无 NUL 字符串，空字符串合法，不做模板或 shell 展开。
+CLI 重复 `--agent-env NAME`，只传名字，从本次 Runtime 进程环境读取值。Python 使用 `run_task(..., agent_environment={"NAME": "value"})`，不需要修改全局 os.environ。省略或 None/空字典表示不额外选择。键须匹配 `[A-Za-z_][A-Za-z0-9_]{0,127}`；Windows 大小写冲突拒绝。值必须是无 NUL 字符串，空字符串合法，不做模板或 shell 展开。
 
-选中但缺失、保留名、与所选 MCP 父环境值不一致均报错；不删键继续运行。多个 MCP 同名选择合并。业务显式值可以满足父环境没有的 MCP 同名选择；上游若规定必须来自某个宿主引用，则由上游先检查，不以别处值补位。保留集合与来源规则见 [维护合同](../maintenance.md)。
+选中但缺失、保留名、与所选 MCP 父环境值不一致均报错；不删键继续运行。多个 MCP 同名选择合并。业务显式值可以满足父环境没有的 MCP 同名选择；上游若规定必须来自某个宿主引用，则由上游先检查，不以别处值补位。保留集合见 [环境变量参考](configuration.md#3-宿主机环境变量参考)。
 
 新记录的 `environment_selection` 只含名字、`source`（`call` / `runtime_process_environment`）及 `selected_by`（`agent` / `mcp:<name>`），不包含值。变量值只在内存中传递；显式业务值的摘要参与已有 request_id 比较，不把原值写进请求索引。旧记录不回填。
 

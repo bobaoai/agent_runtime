@@ -123,3 +123,14 @@ Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维�
 `CLAUDE_CONFIG_DIR` 与 `CLAUDE_CODE_GIT_BASH_PATH` 是系统宿主绑定，不能通过 `--agent-env` / `agent_environment` 或 MCP 的 `environment_keys` 选择来覆盖。部署方应让 setup、Worker 和实际 Runtime 调用继承相同绑定；Runtime 不复制凭据、不自动切账号。未设置 `CLAUDE_CONFIG_DIR` 时继续使用原生 CLI 的默认目录规则。
 
 Windows 的 Git Bash 可用性受宿主安装和 PATH 顺序影响。部署方可将 `CLAUDE_CODE_GIT_BASH_PATH` 明确设为已安装 Git for Windows 的 `bash.exe` 绝对路径，Runtime 原样传给 Claude。`launch.check=matched` 只证明最终启动内容符合请求，不证明 CLI 启动后实际提供 Bash 或某个工具已经调用成功；这些事实仍读原始事件与任务结果。
+
+dev7 的系统保留名共 21 个；业务环境与 MCP `environment_keys` 均不得选择，即使值与宿主相同。Windows 名字比较不区分大小写：
+
+```text
+PATH TEMP TMP TMPDIR CLAUDE_CODE_TMPDIR PYTHONDONTWRITEBYTECODE
+HOME USER LOGNAME USERPROFILE APPDATA LOCALAPPDATA
+CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH
+SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
+```
+
+此外，配置中 `release_stores.*.database_url_env` 及当前 CLI/旧 selection 所用 `release_database_url_env` 的名字动态保留。这份集合不等于转发白名单；它规定调用方不能通过业务/MCP 入口改写哪些系统绑定。完整调用与环境选择规则见 [外部接入合同](call-inputs.md)。

@@ -31,6 +31,19 @@ agent-runtime-setup --root DIR --provider {antigravity,both,claude,codex} [OPTIO
 
 **输出要点**：返回 JSON 对象含 `root`、`status`（`prepared` / `incomplete` / `failed` / `cancelled`）、`changed_paths`、`providers`、`mcp_servers`、`missing`、`next_steps`、`note`，以及启用 `--smoke` 时的 `smoke`（`status` / `transport` / `run_status` / `run_id` / `record_path` / `failure_detail`）。
 
+`providers` 以实际 transport 名 `claude_cli` / `codex_cli` / `antigravity_cli` 为键，只包含本次选中的 Provider。接入方读取以下字段：
+
+| 字段 | 类型与含义 |
+| --- | --- |
+| `program` | 字符串或 null；本次选中的原生程序绝对路径。路径已选择但程序无法启动时也可能有值，必须结合 started 判断。 |
+| `source` | `explicit`、`configured`、`path`、`npm_package`、`installed_path` 或 null，说明发现来源。 |
+| `started` | 布尔值；`--version` 探测是否成功，不代表已调用模型。 |
+| `version` | started=true 时提供：原生 `--version` 输出的首行，至多 200 字符。不是已去产品名前缀的纯版本号。 |
+| `login` | 探测后的 `logged_in` / `not_logged_in` / `unknown`；AGY 为 `not_verified`。未启动程序时缺此字段，不能补成成功。 |
+| `auth_method` | Claude 状态输出提供时的简短认证方式或 null；可能缺失，不是账号身份/授权证明。 |
+
+省略 `--*-path` 会沿配置路径、PATH 和原生安装位置发现程序；显式选择或已有配置的程序启动失败时，不换另一个程序继续。准备后应把报告的 `program` 显式传给 `test-run --cli-path`，并在同一安装环境执行命令。严格接入的完整顺序见 [外部接入合同](call-inputs.md)。
+
 消费方同时检查退出码、`status`、`missing` 与所选 `providers.<transport>.login`。Claude 只有原生 `auth status --json` 返回 exit 0 且 `loggedIn` 为布尔 true 才标为 `logged_in`；非零却报告 true 为 `unknown`，明确 false 为 `not_logged_in`。Codex 使用原生 `login status` 的退出码；无法完成探测为 `unknown`。这两家的非就绪登录使 `missing` 非空、`status=incomplete`、exit 1。未找到/无法启动程序时 `started=false`，没有登录结论。
 
 AGY 的 `login=not_verified` 表示没有受支持的登录状态探测，不等于已登录；Runtime 支持 AGY 不代表某个消费方已经接入它。setup 成功也不证明 MCP 授权。导入后的实际连接配置从公开 `load_runtime_config(root)["mcp_servers"][transport][name]` 或 `root/.runtime/config.json` 读取，其中 `environment_keys` 包含导入时补齐的原生环境引用。setup 的 `mcp_servers` 输出是动作报告，不是最终配置副本。setup 失败时 `changed_paths` 仍列出失败前已写入的文件。

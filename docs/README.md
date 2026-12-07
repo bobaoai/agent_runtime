@@ -11,6 +11,7 @@
 | **首次了解产品与能力边界** | [产品总览与职责边界](overview.md) → [可运行业务样例](../examples/README.md) |
 | **首次在 Windows 上安装并跑通** | [统一安装与部署手册](installation.md) → [用户使用指南](user-guide.md) |
 | **日常业务任务开发与集成** | [用户使用指南](user-guide.md) → [CLI 命令参考](reference/cli.md) / [Python API 参考](reference/python-api.md) / [配置契约](reference/configuration.md) |
+| **外部平台／Worker 接入** | [外部接入、调用输入与静态检查](reference/call-inputs.md) → [setup 返回与 CLI 参数](reference/cli.md) → [启动内容证据](reference/launch.md) |
 | **运维上线、PG 建库升级与排障** | [统一安装与部署手册 §5](installation.md#5-可选中央-postgresql-部署与升级dba--owner) → [运维排障与恢复 Runbook](runbook.md) |
 | **架构评审与二次开发** | [系统架构与数据契约](architecture.md) → [分模块详细设计](#分模块详细设计) |
 | **从 `0.2.0.dev24` 老版本升级** | [迁移指南](../MIGRATION.md) → [版本记录](../CHANGELOG.md) |
@@ -36,7 +37,7 @@
 | 模块编号 | 设计文档 | 对应源码模块 |
 | --- | --- | --- |
 | **01** | [任务定义与版本注册表](modules/01-task-registry.md) | `definitions.py`, `task_store.py`, `legacy.py` |
-| **02** | [单次执行引擎与幂等控制](modules/02-execution-engine.md) | `runtime.py` |
+| **02** | [单次执行引擎与幂等控制](modules/02-execution-engine.md) | `runtime.py`, `call_inputs.py` |
 | **03** | [三家 Provider 原生适配层](modules/03-provider-adapters.md) | `providers.py`, `launch.py`, `invocation/invocation_schema_projection.py` |
 | **04** | [Windows 原生运行时底座](modules/04-windows-runtime-core.md) | `invocation/`（进程与 Job、租约与零抢占观察、POSIX 替换与句柄目录操作、流采集与进度通道） |
 | **05** | [交付物快照、本地观测与轨迹分析](modules/05-deliverables-observability.md) | `deliverables.py`, `run_records.py`, `trace.py` |
@@ -53,7 +54,7 @@
 | [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 26 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
 | [配置文件契约](reference/configuration.md) | `.runtime/config.json` 与 `.runtime/execution_parameters/*.json` 的完整字段规范、正则校验与安全边界 |
 | [最终启动内容与内部核对](reference/launch.md) | 最终 argv、控制文件、解析结果、差异、脱敏与三家 Provider 对应样例；供消费方独立检查 |
-| [调用输入与静态检查](reference/call-inputs.md) | dev5 的显式业务环境、无模型检查、严格输入语义及注册/取证修复 |
+| [外部接入、调用输入与静态检查](reference/call-inputs.md) | 当前 dev7 的完整接入顺序、系统账号与业务环境、准备/执行事实字段、无模型检查及责任边界 |
 
 ---
 
@@ -64,4 +65,4 @@
 
 ## 维护合同与候选状态
 
-- [R1 显式业务环境与 R2 完整调用检查](maintenance.md)：现有入口对照、拟议 CLI/API、原生上下文边界与验证安排。dev5 本地候选已实现，验证状态见交接记录。
+- [R1 / R2 维护记录](maintenance.md)：已审设计、消费方约束与 dev5–dev7 修订沿革；对外接入以以上参考手册为准，验证证据见 [RESULTS.md](../tests/real/RESULTS.md)。

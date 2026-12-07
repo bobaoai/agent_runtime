@@ -35,6 +35,8 @@
 | `setup_runtime` | `setup_runtime(root: Path) -> tuple[Path, ...]` | 幂等安装／升级 3 个内置操作 Skills 并写入 `.runtime/setup.json`；发现未受管的同名本地改写抛 `ValueError` 且不写入；返回实际变更路径元组 |
 | `load_runtime_config` | `load_runtime_config(root: Path) -> dict[str, object]` | 只读解析 `root/.runtime/config.json`（缺失时返回默认结构），返回 `provider_cli_paths`、`read_only_dependencies`、`attempt_workspace_root`、`mcp_servers`、`release_stores`、`run_archive` |
 
+`setup_runtime()` 只负责 Runtime 根的操作 Skills 与托管文件，**不发现原生程序、不探测登录，也不返回 setup CLI 的 providers 报告**。需要准备/登录事实时，调用同一安装环境的 `agent-runtime-setup`；不要把 Python 函数返回的路径元组当作登录门禁。版本、账号环境、准备与执行的衔接见 [外部接入合同](call-inputs.md)。
+
 ---
 
 ## 3. 单次任务执行与 Provider 能力（`agent_runtime.runtime` / `agent_runtime.providers`）
@@ -75,6 +77,8 @@ run_task(
 - **关键异常**：前置参数／Schema／路径／`request_id` 冲突抛 `ValueError`；`request_id` 对应前次运行仍在执行或停止未确认抛 `RuntimeError`；进程运行期失败、超时与取消被记录在返回字典中而非直接上抛。
 
 `agent_environment` 是显式字符串映射；新记录的 `environment_selection` 只保存名字、来源和选择者。Codex 执行模式省略时仍为 host，其他 Provider 不接受显式 Codex 专属选项。
+
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` 从 Runtime 进程的系统环境绑定，不是 `agent_environment` 的业务键；不同账号并发时由宿主隔离进程环境。原始记录还保存 `runtime_version` 与原生 CLI 版本；各项准备/执行事实的准确字段路径见 [运行事实字段表](call-inputs.md#运行事实的公开字段)。
 
 ### `check_task`
 
