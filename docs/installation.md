@@ -1,6 +1,6 @@
 # 统一安装与部署手册
 
-本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev7` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
+本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev8` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
 
 ---
 
@@ -26,6 +26,8 @@
 ### 1.3 Claude 账号目录与 Git Bash 的宿主绑定
 
 若部署已选择独立 Claude 账号目录，在启动 setup 与 Worker 的**同一宿主环境**设置 `CLAUDE_CONFIG_DIR` 为该目录的绝对路径。dev7 将该值保留到 Claude 子进程；空值或相对路径直接拒绝，避免 setup 根与执行项目目录不同造成账号目录偏移。不要为了通过登录检查删除变量或改用默认账号目录。
+
+dev8 同样在 setup 与 check/run 校验所选 Codex 的 `CODEX_HOME`，显式空值或相对路径直接拒绝；未设置时统一使用既有 `~/.codex` 缺省。setup 探针与执行准备共用 Provider 基础环境过滤，不通过父进程中未选择的 API Key 替代目录登录。要求账号显式必填的 Worker 仍应先检查目录存在与自身工作/清理目录不重叠。
 
 依赖 Bash 命令许可的 Windows 部署还应明确绑定已安装的 Git Bash，避免 Git Bash 与 PowerShell 启动 Worker 时的 PATH 顺序差异：
 
@@ -65,7 +67,7 @@ python -m pip install ".\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl[pos
 
 ```
 
-验证未发布的 dev7 候选时，在独立测试虚拟环境中从当前源码目录安装：
+验证未发布的 dev8 候选时，在独立测试虚拟环境中从当前源码目录安装：
 
 ```powershell
 # 候选源码安装，含本地 MCP 工具样例与 PostgreSQL 支持

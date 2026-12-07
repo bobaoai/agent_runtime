@@ -1,10 +1,12 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：**dev7 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，保留其安装态四次真实调用及 PG 读回证据；dev7 完整回归 454 项，并通过明确账号/Git Bash 绑定的真实命令任务，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：**dev8 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，此前各候选实测证据保留；dev8 完整回归 464 项，安装态实际登录正反例及 Claude/Codex 两次真实调用通过，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
 
 同日补充核对形成 **dev6 本地修订**：仅修 setup 在 Claude 登录状态命令非零退出却返回 true 时的误报，保持 R1/R2 接口与 dev5 包原样。完整回归 444 项（含 15 项隔离 PG）及安装态实际 Claude/Codex setup、规范化 MCP 环境名回读通过。单文件与总量限额保持独立正整数预算，不新增消费方专属的大小关系限制。详见同一验证记录的 dev6 节；仍不发布或升级共享环境。
 
 **dev7 宿主绑定修订**：保留 Claude 的 `CLAUDE_CONFIG_DIR`，与 Git Bash 路径同属部署方选择的系统绑定；拒绝空/相对账号目录和业务/MCP 覆盖。变量透传、登录状态、启动工具列表与实际工具调用分开留证，不把 launch matched 当作工具可用保证，也不新增运行后检查服务。
+
+**dev8 探针环境修订**：后续 review 确认 dev7 仍有 setup 继承完整父环境、CODEX_HOME 校验不对称及 PG 防转发遗漏。现由 setup 与执行准备共用 Provider 基础环境，统一显式账号目录校验，PG 防转发复用同一环境名表。实际空目录加合成 API Key 的原生探针验证了 dev7 假阳性与 dev8 拒绝；先前“只补文档即可”的判断已由这次代码修订纠正。
 
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
@@ -92,7 +94,7 @@ Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval K
 
 Windows 保留集合当前为 21 个名字（dev7 增加 CLAUDE_CONFIG_DIR），公开清单移至 [环境变量参考](reference/configuration.md#3-宿主机环境变量参考)。比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝。
 
-此外，配置中 `release_stores.*.database_url_env` 的名字，以及当前 CLI/旧 selection 使用的 `release_database_url_env` 名字，动态加入保留集合。只按已知绑定的名字判断，不扫描变量值猜测它是不是 DSN。上述集合不等于全部宿主继承白名单：例如 `LANG`、`TZ` 不在此保留集合中。
+此外，配置中 `release_stores.*.database_url_env` 的名字，以及 CLI `--workflow-ref` 显式使用的 `--release-database-url-env` 名字，动态加入保留集合；旧 selection 通过 `release_store` 选择前述命名绑定。只按已知绑定的名字判断，不扫描变量值猜测它是不是 DSN。上述集合不等于全部宿主继承白名单：例如 `LANG`、`TZ` 不在此保留集合中。
 
 | 同一 Windows 变量身份的来源 | 结果 |
 | --- | --- |

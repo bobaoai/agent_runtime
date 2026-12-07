@@ -4,6 +4,13 @@
 
 ---
 
+## 0.3.0.dev8（2026-12-07，本地候选，未发布）
+
+- setup 的版本、登录与 Codex MCP 配置探针改为复用执行准备的 Provider 宿主基础环境，不再透传完整父环境；未选择的宿主 API Key 和 Worker 密钥不再进入探针。
+- `CODEX_HOME` 与 `CLAUDE_CONFIG_DIR` 对称校验：所选 Provider 的显式值须非空绝对路径，setup 写文件前及 check/run 共用；未设置 CODEX_HOME 时两条路径统一使用既有默认目录。
+- PG 原生任务库与旧版读取入口复用三家 Provider 白名单并集进行防转发检查，补齐 CLAUDE_CONFIG_DIR。
+- 同步版本文本比较口径、旧 selection 的 release_store 语义及配置程序路径优先级说明；保持已交付 dev5–dev7 包原样。
+
 ## 0.3.0.dev7（2026-12-07，本地候选，未发布）
 
 - 修复 Claude setup 与执行环境的账号目录不一致：Claude 子进程保留宿主 `CLAUDE_CONFIG_DIR`，该名加入系统保留集合，不允许业务或 MCP 选择覆盖；空值、相对路径在 setup 与 check/run 明确拒绝。

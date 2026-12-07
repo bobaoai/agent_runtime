@@ -1,6 +1,6 @@
 # Agent Runtime 文档中心
 
-本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev7` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
+本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev8` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
 
 ---
 
@@ -54,7 +54,7 @@
 | [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 26 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
 | [配置文件契约](reference/configuration.md) | `.runtime/config.json` 与 `.runtime/execution_parameters/*.json` 的完整字段规范、正则校验与安全边界 |
 | [最终启动内容与内部核对](reference/launch.md) | 最终 argv、控制文件、解析结果、差异、脱敏与三家 Provider 对应样例；供消费方独立检查 |
-| [外部接入、调用输入与静态检查](reference/call-inputs.md) | 当前 dev7 的完整接入顺序、系统账号与业务环境、准备/执行事实字段、无模型检查及责任边界 |
+| [外部接入、调用输入与静态检查](reference/call-inputs.md) | 当前 dev8 的完整接入顺序、系统账号与业务环境、准备/执行事实字段、无模型检查及责任边界 |
 
 ---
 
@@ -65,4 +65,4 @@
 
 ## 维护合同与候选状态
 
-- [R1 / R2 维护记录](maintenance.md)：已审设计、消费方约束与 dev5–dev7 修订沿革；对外接入以以上参考手册为准，验证证据见 [RESULTS.md](../tests/real/RESULTS.md)。
+- [R1 / R2 维护记录](maintenance.md)：已审设计、消费方约束与 dev5–dev8 修订沿革；对外接入以以上参考手册为准，验证证据见 [RESULTS.md](../tests/real/RESULTS.md)。

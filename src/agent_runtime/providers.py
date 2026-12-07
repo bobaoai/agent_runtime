@@ -5,15 +5,21 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from .definitions import digest, json_bytes
 from .foundation.foundation_json_encoding import decode_cli_event
 from .invocation.invocation_schema_projection import claude_native_output_schema, codex_native_output_schema, task_plane_output_schema
-from .invocation.invocation_host_platform_selection import environment_value
+from .invocation.invocation_host_platform_selection import HOST_PLATFORM, environment_value, merge_environment
 
 TRANSPORTS = {"claude_cli": "claude", "codex_cli": "codex", "antigravity_cli": "agy"}
 ENVIRONMENT_KEYS = frozenset({"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLAUDE_CODE_GIT_BASH_PATH"})
+PROVIDER_ENVIRONMENT_KEYS = {
+    "claude_cli": ENVIRONMENT_KEYS | {"CLAUDE_CONFIG_DIR"},
+    "codex_cli": ENVIRONMENT_KEYS | {"CODEX_HOME", "CODEX_CA_CERTIFICATE"},
+    "antigravity_cli": ENVIRONMENT_KEYS,
+}
 
 
 def provider_capabilities():
@@ -38,11 +44,21 @@ class ProviderRequestError(ValueError):
         self.field = field
 
 
-def validate_claude_config_directory(environment):
-    """Keep an explicit account binding independent of setup/run working directories."""
-    directory = environment_value(environment, "CLAUDE_CONFIG_DIR")
+def provider_environment(transport, source):
+    """One filtered host environment for setup probes and fresh execution preparation.
+
+    Runtime adds only explicitly selected business/MCP values and its private
+    temporary-directory bindings for execution after this shared base is built.
+    """
+    account = {"claude_cli": "CLAUDE_CONFIG_DIR", "codex_cli": "CODEX_HOME"}.get(transport)
+    directory = environment_value(source, account) if account else None
     if directory is not None and (not directory.strip() or not Path(directory).is_absolute()):
-        raise ProviderRequestError("/config/CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR must be an absolute nonempty directory path")
+        raise ProviderRequestError("/config/" + account, account + " must be an absolute nonempty directory path")
+    environment = HOST_PLATFORM.provider_environment(source, PROVIDER_ENVIRONMENT_KEYS[transport])
+    if transport == "codex_cli" and directory is None:
+        environment = merge_environment(environment, {"CODEX_HOME": str(Path.home() / ".codex")})
+    parts = [part for part in (environment_value(environment, "PATH") or "").split(os.pathsep) if part.strip().strip('"')]
+    return merge_environment(environment, {"PATH": os.pathsep.join([str(Path(sys.executable).parent), *parts]), "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def validate_provider_request(task, *, transport, native_project=False, codex_execution_mode="host",

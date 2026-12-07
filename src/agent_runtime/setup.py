@@ -25,7 +25,7 @@ from .foundation.foundation_environment_setup import (
     load_runtime_config, setup_runtime, validate_mcp_connection_entries,
 )
 from .providers import installed_agy_program
-from .providers import validate_codex_mcp_connections, validate_claude_config_directory
+from .providers import validate_codex_mcp_connections, provider_environment
 from .invocation.invocation_host_platform_selection import HOST_PLATFORM
 from .invocation.invocation_process_execution import run_cli_process
 
@@ -82,11 +82,11 @@ def _npm_package_program(name: str) -> str | None:
     return None
 
 
-def _probe(program: str, arguments: list[str], root: Path) -> tuple[int | None, str]:
+def _probe(transport: str, program: str, arguments: list[str], root: Path) -> tuple[int | None, str]:
     """Run one short non-interactive native command; (exit code, stdout) or (None, reason)."""
     try:
         completed = run_cli_process(argv=[program, *arguments], prompt="", cwd=root,
-                                    timeout_seconds=_PROBE_SECONDS, environment=dict(os.environ),
+                                    timeout_seconds=_PROBE_SECONDS, environment=provider_environment(transport, os.environ),
                                     max_output_bytes=_PROBE_OUTPUT_BYTES, contain_process_tree=True)
     except OSError as exc:
         return None, "cannot be started: " + (exc.strerror or type(exc).__name__)
@@ -105,7 +105,7 @@ def _login(transport: str, program: str, root: Path) -> dict:
     if transport == "antigravity_cli":
         return {"login": "not_verified"}
     if transport == "claude_cli":
-        code, output = _probe(program, ["auth", "status", "--json"], root)
+        code, output = _probe(transport, program, ["auth", "status", "--json"], root)
         try:
             status = json.loads(output) if code is not None else None
         except ValueError:
@@ -117,7 +117,7 @@ def _login(transport: str, program: str, root: Path) -> dict:
             return {"login": "logged_in" if status["loggedIn"] else "not_logged_in",
                     "auth_method": method if type(method) is str and len(method) <= 64 else None}
         return {"login": "unknown"}
-    code, _ = _probe(program, ["login", "status"], root)
+    code, _ = _probe(transport, program, ["login", "status"], root)
     return {"login": "unknown" if code is None else "logged_in" if code == 0 else "not_logged_in"}
 
 
@@ -142,7 +142,7 @@ def _prepare_program(transport: str, explicit: Path | None, configured: Path | N
         return {"program": None, "source": None, "started": False}, None
     failures = []
     for program, source in candidates:
-        code, output = _probe(program, ["--version"], root)
+        code, output = _probe(transport, program, ["--version"], root)
         if code == 0:
             report = {"program": program, "source": source, "started": True,
                       "version": (output.strip().splitlines() or [""])[0][:200],
@@ -251,7 +251,7 @@ def _codex_native_entry(name: str, program: str | None, root: Path,
     """Read one selected server from the Codex program; return (entry, kind, reason, disabled)."""
     if program is None:
         return None, "missing", "the Codex program is unavailable, so its MCP configuration cannot be read", False
-    code, output = _probe(program, ["mcp", "get", name, "--json"], root)
+    code, output = _probe("codex_cli", program, ["mcp", "get", name, "--json"], root)
     if code != 0:
         return None, "missing", (f"codex mcp get {name} {output}" if code is None else
                                  f"Codex has no MCP server named {name} (codex mcp get exited {code})"), False
@@ -485,8 +485,8 @@ def main(argv=None):
     if args.smoke:
         report["smoke"] = {**_smoke_report(transports[0], "not_run"), "reason": "preparation_not_completed"}
     try:
-        if "claude_cli" in transports:
-            validate_claude_config_directory(os.environ)
+        for transport in transports:
+            provider_environment(transport, os.environ)  # Reject ambiguous account bindings before any writes.
         report["changed_paths"] = [str(path) for path in setup_runtime(root)]
         config_path = _target(root, ".runtime", "config.json")
         before = _read(config_path)

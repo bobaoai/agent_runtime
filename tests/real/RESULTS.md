@@ -4,6 +4,61 @@ Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev8 local revision: shared setup/execution host environment (2026-12-07)
+
+Review of `7dc04eb` found that dev7's account-variable fix did not close the whole
+boundary: setup probes still inherited every parent environment variable while
+execution used a whitelist. Codex account validation also differed between setup
+and execution, and both PG task readers omitted the newly forwarded Claude name.
+The earlier assessment that only documentation needed changing was incomplete.
+
+Setup version/login/Codex-MCP probes and fresh execution now share the same
+Provider-scoped host-environment function. Explicit business/MCP selections and
+private execution temporary directories remain separate additions. Both explicit
+CLAUDE_CONFIG_DIR and CODEX_HOME must be absolute and nonempty for their selected
+provider; absent CODEX_HOME uses the same existing default in both paths. PG task
+readers use the union of the same Provider key table before DSN construction or
+connection. No new public API, credential forwarding permission or account store
+was added.
+
+Validation:
+
+- **10 failures before the fix** (`dev8-review-red.xml`), using named substitute
+  probes for API-key-dependent login, cross-provider filtering, Codex default and
+  invalid directory cases, and both PG collision paths. **151 focused cases
+  passed** after the fix (`dev8-focused.xml`).
+- **464 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`dev8-full.xml`). The test server was stopped.
+- **Actual native Claude login false positive reproduced in installed dev7:**
+  setup pointed at an empty owned account directory while its parent contained
+  a synthetic, unusable ANTHROPIC_API_KEY and Worker canary. It returned prepared,
+  logged_in, auth_method=api_key and exit 0. With the same directory and synthetic
+  parent, installed dev8 returned incomplete, not_logged_in, auth_method=none,
+  nonempty missing and exit 1. Native auth using dev8's final execution environment
+  also returned loggedIn=false/exit 1. This involved **zero model calls and no real
+  API key**. Both installed PG reader paths rejected a CLAUDE_CONFIG_DIR/DSN name
+  collision before connecting. Evidence: `dev8-candidate/installed-audit/proof.json`.
+- Installed dev8 setup confirmed actual Codex login using the explicitly bound
+  existing directory even with synthetic, unselected parent API keys present.
+  Four invalid CODEX_HOME values (empty, whitespace, relative, drive-relative)
+  failed setup before writes; public check named `/config/CODEX_HOME` and created
+  no root. Evidence: `dev8-candidate/installed-audit/codex-proof.json`.
+- **Two actual installed model calls passed** (`dev8-real.xml`): Codex R-22 API
+  environment/nonce and Claude R-23 account/Git Bash/script. Native login was
+  confirmed first, the real runner was used, OS process environment observations
+  and business output assertions remained intact. Records under `dev8-real/`.
+
+Wheel: `.scratch/dev8-candidate/agent_runtime_core-0.3.0.dev8-py3-none-any.whl`.
+SHA-256: `c2a276ba61a8e7b17735b2075f0cd5ad4a85622fc94663d65f2a867ae18df8df`.
+It was built from a clean copy and installed in a new private venv. Earlier
+candidate wheels remain unchanged; shared Runtime remains dev2. No push, merge,
+release, central deployment or consumer source change was performed.
+
+Not covered: a new AGY model call, full provider/tool matrix, authenticated account
+identity attestation, or consumer Worker acceptance. CLI version text was not
+changed: setup retains its first-line limit, execution retains full trimmed text;
+the public documentation now specifies consistent comparison by consumers.
+
 ## dev7 local revision: Claude account-directory binding (2026-12-07)
 
 Fable's external report tested dev5, not dev6. Runtime independently reproduced

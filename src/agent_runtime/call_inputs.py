@@ -4,7 +4,6 @@ from collections.abc import Mapping
 import os
 from pathlib import Path, PurePosixPath
 import re
-import sys
 from uuid import uuid4
 
 from .definitions import TaskDefinition, digest, json_bytes, ordinary_path, read_json, safe_name
@@ -13,7 +12,7 @@ from .foundation.foundation_environment_setup import load_runtime_config, setup_
 from .invocation.invocation_host_platform_selection import HOST_PLATFORM, environment_value, merge_environment
 from .invocation.invocation_workspace_preparation import validate_project_directory
 from .invocation.invocation_schema_projection import task_plane_output_schema, claude_native_output_schema, codex_native_output_schema
-from .providers import TRANSPORTS, ENVIRONMENT_KEYS, validate_provider_request, validate_codex_mcp_connections, validate_claude_config_directory
+from .providers import TRANSPORTS, provider_environment, validate_provider_request, validate_codex_mcp_connections
 
 CALL_CHECK_SCHEMA = "runtime_call_check_v1"
 RESERVED_ENVIRONMENT = frozenset({"PATH", "TEMP", "TMP", "TMPDIR", "CLAUDE_CODE_TMPDIR", "PYTHONDONTWRITEBYTECODE",
@@ -241,18 +240,7 @@ def resolve_startup(prepared, *, cwd=None):
             rows[name]["selected_by"].append("mcp:" + connection)
     for row in rows.values():
         row["selected_by"] = sorted(set(row["selected_by"]))
-    allowed = ENVIRONMENT_KEYS | ({"CODEX_HOME", "CODEX_CA_CERTIFICATE"} if transport == "codex_cli" else set())
-    if transport == "claude_cli":
-        checked("/config/CLAUDE_CONFIG_DIR", "invalid_value", lambda: validate_claude_config_directory(host))
-        allowed |= {"CLAUDE_CONFIG_DIR"}
-    environment = merge_environment(HOST_PLATFORM.provider_environment(host, allowed), selected)
-    if transport == "codex_cli":
-        home = environment_value(environment, "CODEX_HOME")
-        if home is not None and not home.strip():
-            invalid("/config/CODEX_HOME", "invalid_value", "Explicit CODEX_HOME is empty")
-        environment = merge_environment(environment, {"CODEX_HOME": home if home is not None else str(Path.home() / ".codex")})
-    parts = [part for part in (environment_value(environment, "PATH") or "").split(os.pathsep) if part.strip().strip('"')]
-    environment = merge_environment(environment, {"PATH": os.pathsep.join([str(Path(sys.executable).parent), *parts]), "PYTHONDONTWRITEBYTECODE": "1"})
+    environment = merge_environment(checked("/config", "invalid_value", lambda: provider_environment(transport, host)), selected)
     program = p["cli_path"] if p["cli_path"] is not None else config["provider_cli_paths"].get(transport)
     if program is None:
         program = HOST_PLATFORM.resolve_cli_program(TRANSPORTS[transport], environment)

@@ -67,7 +67,7 @@ dev5 的 `prepare_inputs` 供 run/check 共用，在触碰 Attempt 或拉起 Pro
    - 创建两个受 ACL 保护的私有临时目录：`runtime_cli_`（绑定为子进程 `TEMP`/`TMP`/`TMPDIR`/`CLAUDE_CODE_TMPDIR`）与 `runtime_control_`（存放私有 `mcp.json` / `schema.json` / `settings.json`）；若子进程未确认停止（`retain=lambda: not log["stop_confirmed"]`），退出时自动保留而非删除。
    - 创建 `attempt/scratch/`，将只读材料写入 `attempt/materials/` 并记录 `before_materials`（哈希＋属性快照）。
 3. **最小化子进程环境构建**：
-   - 从宿主环境仅过滤白名单键 `ENVIRONMENT_KEYS`（Codex 额外允许 `CODEX_HOME` 与 `CODEX_CA_CERTIFICATE`，并显式固定 `CODEX_HOME` 默认值避免打包客户端漂移）；
+   - 与 setup 探针共用 `provider_environment`：按 `PROVIDER_ENVIRONMENT_KEYS` 过滤基础环境，Claude 保留 CLAUDE_CONFIG_DIR，Codex 保留 CODEX_HOME/CODEX_CA_CERTIFICATE；所选 Provider 的显式账号目录须非空绝对路径，Codex 未设时统一固定默认值；
    - 使用启动前已经校验的业务显式变量与所选 MCP environment_keys；缺值/冲突已被拒绝，environment_selection 记录名字和来源；
    - 强制将当前 Runtime Python 所在目录置于 `PATH` 首位，并设 `PYTHONDONTWRITEBYTECODE=1`；
    - **绝不透传**未声明的宿主密钥、`release_stores` DSN 变量或业务凭据。

@@ -44,11 +44,13 @@ agent-runtime-setup --root DIR --provider {antigravity,both,claude,codex} [OPTIO
 
 省略 `--*-path` 会沿配置路径、PATH 和原生安装位置发现程序；显式选择或已有配置的程序启动失败时，不换另一个程序继续。准备后应把报告的 `program` 显式传给 `test-run --cli-path`，并在同一安装环境执行命令。严格接入的完整顺序见 [外部接入合同](call-inputs.md)。
 
+首次发现的程序会写入 root 的 `provider_cli_paths`，后续复用该 root 时 configured 优先于 PATH。机器迁移或 CLI 重装后，即使当前 PATH 已有新程序，旧配置失效仍会报错；调用方应显式传新 `--*-path` 更新绑定，或按自身目录管理规则建立新的 Runtime root。
+
 消费方同时检查退出码、`status`、`missing` 与所选 `providers.<transport>.login`。Claude 只有原生 `auth status --json` 返回 exit 0 且 `loggedIn` 为布尔 true 才标为 `logged_in`；非零却报告 true 为 `unknown`，明确 false 为 `not_logged_in`。Codex 使用原生 `login status` 的退出码；无法完成探测为 `unknown`。这两家的非就绪登录使 `missing` 非空、`status=incomplete`、exit 1。未找到/无法启动程序时 `started=false`，没有登录结论。
 
 AGY 的 `login=not_verified` 表示没有受支持的登录状态探测，不等于已登录；Runtime 支持 AGY 不代表某个消费方已经接入它。setup 成功也不证明 MCP 授权。导入后的实际连接配置从公开 `load_runtime_config(root)["mcp_servers"][transport][name]` 或 `root/.runtime/config.json` 读取，其中 `environment_keys` 包含导入时补齐的原生环境引用。setup 的 `mcp_servers` 输出是动作报告，不是最终配置副本。setup 失败时 `changed_paths` 仍列出失败前已写入的文件。
 
-dev7 起，宿主明确设置的 `CLAUDE_CONFIG_DIR` 必须为非空绝对路径，setup 与 check/run 共用校验并保留该 Claude 绑定；不能经业务环境或 MCP 选择覆盖。Git Bash 的宿主绑定与验证边界见 [安装部署](../installation.md) 和 [环境变量参考](configuration.md)。
+dev8 的 setup 与 check/run 对所选 Provider 的 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 共用非空绝对路径校验，并使用同一过滤宿主基础环境。所有版本、登录和 Codex MCP 配置探针都不再继承完整父环境。账号键不能经业务环境或 MCP 选择覆盖。Git Bash 的宿主绑定与验证边界见 [安装部署](../installation.md) 和 [环境变量参考](configuration.md)。
 
 ---
 

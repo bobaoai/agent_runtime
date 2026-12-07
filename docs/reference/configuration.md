@@ -113,7 +113,7 @@ Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维�
 | 变量名 | 用途 | 是否转发给模型子进程 |
 | --- | --- | --- |
 | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `CLAUDE_CODE_GIT_BASH_PATH` | Runtime 转发给原生 CLI 的最小基础环境白名单（外加 Windows 必需启动变量） | 是（按平台白名单过滤） |
-| `CODEX_HOME`, `CODEX_CA_CERTIFICATE` | 仅 `codex_cli` 额外允许的环境键（未设 `CODEX_HOME` 时自动固定为 `~/.codex`） | 仅 `codex_cli` |
+| `CODEX_HOME`, `CODEX_CA_CERTIFICATE` | 仅 `codex_cli` 额外允许的环境键；dev8 的 setup 与 check/run 均要求显式 CODEX_HOME 为非空绝对路径，未设时统一固定为 `~/.codex` | 仅 `codex_cli` |
 | `CLAUDE_CONFIG_DIR` | dev7 起保留宿主明确选择的 Claude 账号/配置目录；设置时必须是非空绝对路径，setup 与 check/run 共用校验，不改为默认目录 | 仅 `claude_cli` |
 | `mcp_servers.<transport>.<name>.environment_keys` 中的变量 | 仅当任务声明了对应 MCP 连接时转发 | 仅限选中连接 |
 | `release_stores.<name>.database_url_env` 指定的变量 | 共享 PG 任务定义库 DSN（仅由 `open_task_store` 读取） | **严禁转发**（冲突时直接报错拒绝） |
@@ -133,4 +133,6 @@ CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH
 SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
 ```
 
-此外，配置中 `release_stores.*.database_url_env` 及当前 CLI/旧 selection 所用 `release_database_url_env` 的名字动态保留。这份集合不等于转发白名单；它规定调用方不能通过业务/MCP 入口改写哪些系统绑定。完整调用与环境选择规则见 [外部接入合同](call-inputs.md)。
+此外，配置中 `release_stores.*.database_url_env`，以及 CLI `--workflow-ref` 使用的 `--release-database-url-env` 名字动态保留。旧 selection 用 `release_store` 选择前述命名绑定，不携带一个同名的 `release_database_url_env` 字段。这份集合不等于转发白名单；它规定调用方不能通过业务/MCP 入口改写哪些系统绑定。完整调用与环境选择规则见 [外部接入合同](call-inputs.md)。
+
+setup 探针也遵守相同的 Provider 基础白名单；不会透传完整父环境。PG 原生任务库和旧版读取入口以三家 Provider 白名单的并集检查数据库变量名，包含 CLAUDE_CONFIG_DIR，先拒绝会被转发的绑定，再构造 DSN 或连接数据库。

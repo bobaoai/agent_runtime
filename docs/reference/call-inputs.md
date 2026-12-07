@@ -1,6 +1,6 @@
 # 外部接入、调用输入与静态检查
 
-本文描述 dev7 本地候选的公开接入合同；显式业务环境与静态检查从 dev5 起提供。不要求接入方读取 Runtime 内部模块或历史维护计划。CLI 完整参数见 [CLI 参考](cli.md)，Python 签名见 [API 参考](python-api.md)。
+本文描述 dev8 本地候选的公开接入合同；显式业务环境与静态检查从 dev5 起提供。不要求接入方读取 Runtime 内部模块或历史维护计划。CLI 完整参数见 [CLI 参考](cli.md)，Python 签名见 [API 参考](python-api.md)。
 
 ## 宿主与 Worker 的接入顺序
 
@@ -22,10 +22,12 @@
 | 宿主环境键 | Runtime 行为 | 外部 Worker 的职责 |
 | --- | --- | --- |
 | `CLAUDE_CONFIG_DIR` | 仅转发给 Claude；显式值须非空绝对路径，setup 与 check/run 共用校验；不设置时由原生 CLI 使用默认目录。 | 将选定账号目录放入 setup、检查和执行的同一子进程环境。若 Worker 合同要求必须显式选择，则缺键也应由 Worker 拒绝。 |
-| `CODEX_HOME` | 仅转发给 Codex；执行时拒绝显式空值；未设置时使用现有 `~/.codex` 缺省。 | 要求持久且显式绑定的 Worker 先拒绝缺键、空值、相对路径或不存在目录，不能依赖 Runtime 的通用缺省满足自己的必填要求。 |
+| `CODEX_HOME` | 仅转发给 Codex；显式值须非空绝对路径，setup 与 check/run 共用校验；未设置时两条路径均使用现有 `~/.codex` 缺省。 | 要求持久且显式绑定的 Worker 仍须拒绝缺键或不存在目录，不能依赖 Runtime 的通用缺省满足自己的必填要求。 |
 | `CLAUDE_CODE_GIT_BASH_PATH` | 现有宿主白名单保留此值，不替部署方选择 Git 安装。 | 需要固定 Bash 时绑定实际 `bash.exe` 路径，并用原生事件及实际命令验收工具可用性。 |
 
 这些是系统宿主绑定，不通过 `--agent-env` / `agent_environment` 或 MCP 环境选择来覆盖。它们不出现在业务 `environment_selection` 中；该字段不能用作实际账号身份的证明。Python API 的宿主绑定来自 Runtime 进程环境；多个账号的并发调用应由调用方使用各自固定环境的独立 Runtime 进程，不靠并发修改全局 `os.environ`。
+
+dev8 的 setup 版本/登录/MCP 配置探针与执行准备共用按 Provider 过滤的宿主基础环境。父进程的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、Worker 自身密钥等不会隐式传入探针，也不会借这些变量让未登录的账号目录通过门禁。实际执行在相同基础上另外加入显式选择的业务/MCP 变量和 Runtime 私有临时目录；这不表示 setup 会模拟这些附加配置的授权结果。
 
 账号目录是否已存在、是否与 Worker 的 work_root/project_root/清理目标重叠，由拥有这些目录及清理操作的 Worker 校验。Runtime 不拥有账号目录、不复制认证模板，也不递归快照或哈希宿主账号目录。原生 CLI 仍会读取其配置；Codex 现有 `mcp list` 探测用于隔离未选择连接，不等于账号目录内容审计。
 
@@ -41,7 +43,7 @@
 | 业务/MCP 环境选择 | `check.environment_selection` | `environment_selection`，只记录名字、来源、选择者 |
 | 工具实际可用/调用与产物 | setup/check 不证明 | 原生日志、`inspect --view tools` 摘要、任务输出与 `deliverables`；`launch.check=matched` 仅证明组装核对 |
 
-CLI 版本不是 Runtime 统一规范化的 SemVer 字段，可能含 `Claude Code`、`codex-cli`、预发布后缀等文本。要求锁版本的调用方应保留原文并明确自己的版本解析/比较规则。未执行到版本探测或最终组装时，相应字段可能缺失。
+CLI 版本不是 Runtime 统一规范化的 SemVer 字段，可能含 `Claude Code`、`codex-cli`、预发布后缀等文本。多行输出时，setup 的首行与运行日志的整段文本可能不等；调用方应保留原文，按相同首行截取口径或明确提取的版本号比较，不能直接把整段文本不等当作版本漂移。未执行到版本探测或最终组装时，相应字段可能缺失。
 
 `inspect` 会将原始记录整理为 inspection 对象，例如版本身份在 `identity.runtime_version`，日志视图在 `execution_log`；归档读取将 inspection 放在 `record_inspection`。不要把原始 record 路径直接套到所有返回对象上。
 
