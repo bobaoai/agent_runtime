@@ -1,4 +1,4 @@
-# dev5 调用输入与静态检查
+# 调用输入与静态检查（dev5 起）
 
 本地候选接口。登录门禁属于调用方：Eval Kit 必须在实际 CLI、账号和 CODEX_HOME 下确认登录并明确给齐所有适用控制，缺项/冲突不回退或降级。静态检查不证明登录、模型可用、MCP 授权或未来资源状态。Runtime 通用 API 保留已公开的缺省解析，但不能用这些缺省替代 Eval Kit 缺失的请求。
 
@@ -36,6 +36,8 @@ record = run_task(root, task, complete_input, **options)
 检查不启动任何 Provider/MCP 进程，不初始化/更新 Skills，不创建 run/Attempt/请求索引/回执，不执行 record-out/archive/cleanup/progress。PG selection 可能只读访问数据库。它检查新启动的当前输入条件，不预占请求锁，也不承诺后续重放或资源仍然可用。run 继续保留原有幂等与最终启动核对；真正启动时复用同一组校验。
 
 `codex_execution_mode` 缺省为 None：Codex 解析为 host，其他 Provider 不能显式接收该选项。`--material` 与 `--all-materials` 互斥；全选必须有材料根；显式材料项必须是文件；空依赖路径拒绝。选择文件已经固定版本时，不再接受无效的 --version 覆盖或无目标的 release-reference 参数。
+
+输入文件无法读取或解析时错误定位 `/input`；已读取 JSON 的对象类型/Schema 错误定位 `/input_payload` 及其子路径。交付物最多 64 个，context_refs 最多 32 项、单字符串最多 1024 UTF-8 字节、整份规范 JSON 最多 16 KiB；context 的保留凭据键拒绝。单文件和总量字节限额分别为正整数（拒绝 bool），是独立预算，允许总量小于单文件上限；采集时两者都生效。消费方可以要求更严格的预算关系，但那不是 Runtime 的通用约束。
 
 ## 注册与启动证据修复
 

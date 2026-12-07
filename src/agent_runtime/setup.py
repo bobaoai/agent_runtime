@@ -111,6 +111,8 @@ def _login(transport: str, program: str, root: Path) -> dict:
         except ValueError:
             status = None
         if type(status) is dict and type(status.get("loggedIn")) is bool:
+            if status["loggedIn"] and code != 0:
+                return {"login": "unknown"}
             method = status.get("authMethod")
             return {"login": "logged_in" if status["loggedIn"] else "not_logged_in",
                     "auth_method": method if type(method) is str and len(method) <= 64 else None}

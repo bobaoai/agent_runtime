@@ -1,6 +1,6 @@
 # Agent Runtime 文档中心
 
-本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev5` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
+本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev6` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
 
 ---
 

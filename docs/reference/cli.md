@@ -31,6 +31,10 @@ agent-runtime-setup --root DIR --provider {antigravity,both,claude,codex} [OPTIO
 
 **输出要点**：返回 JSON 对象含 `root`、`status`（`prepared` / `incomplete` / `failed` / `cancelled`）、`changed_paths`、`providers`、`mcp_servers`、`missing`、`next_steps`、`note`，以及启用 `--smoke` 时的 `smoke`（`status` / `transport` / `run_status` / `run_id` / `record_path` / `failure_detail`）。
 
+消费方同时检查退出码、`status`、`missing` 与所选 `providers.<transport>.login`。Claude 只有原生 `auth status --json` 返回 exit 0 且 `loggedIn` 为布尔 true 才标为 `logged_in`；非零却报告 true 为 `unknown`，明确 false 为 `not_logged_in`。Codex 使用原生 `login status` 的退出码；无法完成探测为 `unknown`。这两家的非就绪登录使 `missing` 非空、`status=incomplete`、exit 1。未找到/无法启动程序时 `started=false`，没有登录结论。
+
+AGY 的 `login=not_verified` 表示没有受支持的登录状态探测，不等于已登录；Runtime 支持 AGY 不代表某个消费方已经接入它。setup 成功也不证明 MCP 授权。导入后的实际连接配置从公开 `load_runtime_config(root)["mcp_servers"][transport][name]` 或 `root/.runtime/config.json` 读取，其中 `environment_keys` 包含导入时补齐的原生环境引用。setup 的 `mcp_servers` 输出是动作报告，不是最终配置副本。setup 失败时 `changed_paths` 仍列出失败前已写入的文件。
+
 ---
 
 ## 2. `agent-runtime-registry`

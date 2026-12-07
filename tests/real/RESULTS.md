@@ -4,6 +4,54 @@ Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev6 local revision: setup status and consumer-boundary audit (2026-12-07)
+
+The consumer's protocol/linter review requested a Runtime-only audit of setup,
+shared input checks, limits, static-call side effects and provider scope. Exactly
+one product defect was reproduced: Claude `auth status --json` could exit nonzero
+while printing `loggedIn: true`, and setup incorrectly reported a ready login.
+Two production lines now return `login=unknown` for that contradictory result;
+the existing caller reports `status=incomplete`, nonempty `missing` and exit 1.
+No new API, consumer adapter, permission range or fallback was added.
+
+Validation:
+
+- Before the fix, **2 failed / 4 passed** in `dev6-auth-red.xml`, using named
+  synthetic native CLI responses (exit 1 and 7 with true). After the fix,
+  **102 focused cases passed** in `dev6-boundaries.xml`.
+- **444 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`dev6-full.xml`). The server was stopped.
+- Built a new **0.3.0.dev6** wheel from a clean copy and installed it in a fresh
+  private venv. Installed setup.exe probed the actual bound Claude/Codex programs
+  and login status (explicit Codex home); both returned prepared, logged_in and
+  empty missing. Synthetic direct-MCP references were imported without data
+  calls. Their normalized environment_keys matched both the saved public config
+  and installed `load_runtime_config` readback. A missing selected connection
+  still returned incomplete/exit 1 despite valid login. A separate synthetic
+  native launcher returning exit 7 plus true returned unknown/exit 1 through the
+  installed console. Evidence: `dev6-candidate/installed-audit/proof.json`.
+  These are setup/login checks, **zero model and zero MCP data calls**.
+
+Audit disposition:
+
+| Item | Result and existing public contract |
+| --- | --- |
+| Setup failure/login/MCP readback | Login exit-code defect fixed above. Check exit/status/missing/providers; read selected `environment_keys` from `root/.runtime/config.json` or `load_runtime_config(root)`. The setup MCP report describes actions, not the final config. |
+| Common check/run validation | Already shared through `prepare_inputs` and fresh-start `resolve_startup`. CLI check identifies unreadable/malformed input at `/input`; parsed content/schema errors at `/input_payload/...`, with JSON Pointer escaping. New regressions check these paths. |
+| Counts and byte limits | Already enforced: 64 deliverables, 32 context entries, 1024 UTF-8 bytes per context string, 16 KiB canonical context JSON, reserved credential keys and positive non-bool capture budgets. Added boundary acceptance/rejection and check/run parity tests. Total capture budget may be smaller than per-file budget; they are independent upper bounds. |
+| Static side effects and execution evidence | Static checks of selected Claude/Codex MCP configurations run with process creation forbidden and unchanged filesystem. Final argv/files/environment selection code is unchanged from dev5, whose actual API/CLI calls, inspect and PG readback remain documented below. |
+| AGY versus consumer scope | Existing Runtime capability endpoint remains `inspect --providers` / `provider_capabilities()`. AGY MCP remains rejected; its login status is not_verified. Eval Kit's narrower Claude/Codex scope does not remove Runtime capability or require a new adapter here. |
+
+Wheel: `.scratch/dev6-candidate/agent_runtime_core-0.3.0.dev6-py3-none-any.whl`.
+SHA-256: `e8d073625d3ef913b67b081926b303cec399b86f36c5c634bc5570b322df02ee`.
+The previously delivered dev5 wheel remains byte-for-byte unchanged. Both are
+local candidates; no push, merge, release, shared upgrade or consumer edit occurred.
+
+Not reverified on dev6: model invocations (unchanged execution code), full real
+provider/tool matrix, AGY login/model behavior, MCP endpoint authorization, or
+central deployment. Consumer protocol/schema/linter and lease-state defects stay
+with Eval Kit. Its independent acceptance is not implied by this Runtime audit.
+
 ## dev5 candidate: explicit business environment and shared static checks (2026-12-07)
 
 Code candidate: `cc572fb70fb1469c6900c2089f1c146ded2f7252`, version

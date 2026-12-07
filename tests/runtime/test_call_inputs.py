@@ -227,3 +227,75 @@ def test_unsupported_combinations_name_the_actual_input_field(tmp_path, task, tr
     report = check_task(tmp_path / "host", task, {}, **{**options(), "transport": transport},
         project_directory=project if preset in {"code_change", "mcp_data"} else None, command_permits=permits)
     assert report["valid"] is False and report["errors"][0]["field"] == field
+
+
+@pytest.mark.parametrize("kwargs,field", [
+    ({"deliverables": [f"out/{i}.txt" for i in range(65)]}, "/deliverables"),
+    ({"context_refs": {f"k{i}": i for i in range(33)}}, "/context_refs"),
+    ({"context_refs": {"note": "研" * 342}}, "/context_refs"),
+    ({"context_refs": {f"k{i}": "x" * 1024 for i in range(16)}}, "/context_refs"),
+    ({"context_refs": {"Authorization": "do-not-echo"}}, "/context_refs"),
+    ({"max_deliverable_bytes": True}, "/max_deliverable_bytes"),
+    ({"max_deliverable_total_bytes": 0}, "/max_deliverable_total_bytes"),
+])
+def test_output_limits_reject_identically_before_check_or_run(tmp_path, task, monkeypatch, kwargs, field):
+    from agent_runtime import runtime
+    project = tmp_path / "project"; project.mkdir()
+    root = tmp_path / "host"
+    task = replace(task, preset="code_change")
+    args = {**options(), "project_directory": project, **kwargs}
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid input reached the execution environment")
+    monkeypatch.setattr(runtime, "setup_runtime", forbidden)
+    result = check_task(root, task, {}, **args)
+    assert result["valid"] is False and result["errors"][0]["field"] == field
+    with pytest.raises(CallValidationError) as error:
+        run_task(root, task, {}, **args, process_runner=forbidden)
+    assert error.value.as_dict() == result["errors"][0]
+    assert not root.exists()
+
+
+def test_output_count_boundaries_and_independent_byte_budgets_are_valid(tmp_path, task):
+    project = tmp_path / "project"; project.mkdir()
+    root = tmp_path / "host"
+    report = check_task(root, replace(task, preset="code_change"), {}, **options(), project_directory=project,
+        deliverables=[f"out/{i}.txt" for i in range(64)], context_refs={f"k{i}": i for i in range(32)},
+        max_deliverable_bytes=100, max_deliverable_total_bytes=10)
+    assert report["valid"] is True and report["errors"] == []
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("body,field", [
+    (None, "/input"), ("{bad json", "/input"), ("[]", "/input_payload"),
+    ('{"a/b~c": "not-an-integer"}', "/input_payload/a~1b~0c"),
+])
+def test_cli_input_file_and_content_errors_have_distinct_locations(tmp_path, task, capsys, body, field):
+    task = replace(task, input_schema={"type": "object", "properties": {"a/b~c": {"type": "integer"}}})
+    selection = tmp_path / "selection.json"
+    selection.write_bytes(json_bytes(register_task(tmp_path, task)["selection"]))
+    payload = tmp_path / "input.json"
+    if body is not None:
+        payload.write_text(body, encoding="utf-8")
+    code = cli.run_main(["--root", str(tmp_path), "--selection", str(selection), "--input", str(payload),
+        "--cli-path", sys.executable, "--transport", "claude_cli", "--model", "test-model", "--effort", "low", "--check"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1 and report["valid"] is False and report["errors"][0]["field"] == field
+    assert not (tmp_path / ".runtime/runs").exists()
+
+
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli"])
+def test_static_mcp_check_never_starts_a_process(tmp_path, task, monkeypatch, transport):
+    import subprocess
+    from agent_runtime.invocation import invocation_process_execution as process
+    def forbidden(*args, **kwargs):
+        pytest.fail("static check started a Provider or MCP process")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(process, "run_cli_process", forbidden)
+    (tmp_path / ".runtime").mkdir(); (tmp_path / "project").mkdir()
+    (tmp_path / ".runtime/config.json").write_bytes(json_bytes({"mcp_servers": {transport: {"data": {
+        "config": {"command": "deliberately-missing-mcp-server"}, "environment_keys": []}}}}))
+    before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    report = check_task(tmp_path, replace(task, preset="mcp_data", mcp_connections=("data",)), {},
+        **{**options(), "transport": transport}, project_directory=tmp_path / "project")
+    assert report["valid"] is True
+    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before

@@ -2,6 +2,8 @@
 
 状态：**dev5 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。完整回归 424 项、安装态 Claude/Codex API/CLI 共 4 次真实调用及隔离 PG 读回通过；未宣称 AGY 或消费方全部工具矩阵通过，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`，代码候选 `cc572fb`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
 
+同日补充核对形成 **dev6 本地修订**：仅修 setup 在 Claude 登录状态命令非零退出却返回 true 时的误报，保持 R1/R2 接口与 dev5 包原样。完整回归 444 项（含 15 项隔离 PG）及安装态实际 Claude/Codex setup、规范化 MCP 环境名回读通过。单文件与总量限额保持独立正整数预算，不新增消费方专属的大小关系限制。详见同一验证记录的 dev6 节；仍不发布或升级共享环境。
+
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
 - check 与 run 两条路径均由调用方先对**本次实际 CLI、账号及所选 CODEX_HOME/宿主绑定**确认登录。未登录、无法确认或条件不满足即报错停止；不改写为 not_verified 后继续，不换程序、账号、home 或模型，也不新增 auth-only 宽松 setup 模式或豁免入口。
