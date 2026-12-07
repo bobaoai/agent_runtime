@@ -1,8 +1,10 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：**dev5 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。完整回归 424 项、安装态 Claude/Codex API/CLI 共 4 次真实调用及隔离 PG 读回通过；未宣称 AGY 或消费方全部工具矩阵通过，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`，代码候选 `cc572fb`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：**dev7 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，保留其安装态四次真实调用及 PG 读回证据；dev7 完整回归 454 项，并通过明确账号/Git Bash 绑定的真实命令任务，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
 
 同日补充核对形成 **dev6 本地修订**：仅修 setup 在 Claude 登录状态命令非零退出却返回 true 时的误报，保持 R1/R2 接口与 dev5 包原样。完整回归 444 项（含 15 项隔离 PG）及安装态实际 Claude/Codex setup、规范化 MCP 环境名回读通过。单文件与总量限额保持独立正整数预算，不新增消费方专属的大小关系限制。详见同一验证记录的 dev6 节；仍不发布或升级共享环境。
+
+**dev7 宿主绑定修订**：保留 Claude 的 `CLAUDE_CONFIG_DIR`，与 Git Bash 路径同属部署方选择的系统绑定；拒绝空/相对账号目录和业务/MCP 覆盖。变量透传、登录状态、启动工具列表与实际工具调用分开留证，不把 launch matched 当作工具可用保证，也不新增运行后检查服务。
 
 ## 本条 Eval Kit → Runtime 交接的前置约束
 
@@ -86,12 +88,12 @@ Runtime 负责 `register --bundle` 接收格式和规范化定义摘要，Eval K
 
 ### 保留集合与合并规则（候选实现）
 
-Windows 第一版保留集合为以下 **20 个名字**，比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝：
+Windows 保留集合为以下 **21 个名字**（dev7 增加 CLAUDE_CONFIG_DIR），比较不区分大小写；业务入口及 MCP 的父环境选择均不得占用，即使值碰巧等于现值也拒绝：
 
 ```text
 PATH TEMP TMP TMPDIR CLAUDE_CODE_TMPDIR PYTHONDONTWRITEBYTECODE
 HOME USER LOGNAME USERPROFILE APPDATA LOCALAPPDATA
-CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CODE_GIT_BASH_PATH
+CODEX_HOME CODEX_CA_CERTIFICATE CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH
 SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE
 ```
 

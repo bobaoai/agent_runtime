@@ -4,6 +4,57 @@ Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev7 local revision: Claude account-directory binding (2026-12-07)
+
+Fable's external report tested dev5, not dev6. Runtime independently reproduced
+the missing `CLAUDE_CONFIG_DIR` in the **installed dev6** startup environment
+without model calls (`dev7-candidate/dev6-binding-reproduction.json`). Setup used
+the parent environment while execution filtered this system binding out.
+
+The fix adds that name only to Claude's host environment and to Runtime's reserved
+names, rejecting business/MCP selection overrides. Shared setup/check/run validation
+requires an explicitly set directory to be nonempty and absolute; relative paths
+would otherwise depend on setup versus execution cwd. An omitted binding still
+follows the native default; no fallback account, credential copy or login attempt
+is introduced. Existing `CLAUDE_CODE_GIT_BASH_PATH` forwarding and permissions are
+unchanged; deployment owns the actual Git installation binding.
+
+Validation:
+
+- Nine new regressions failed before implementation (`dev7-binding-red.xml`).
+  The first focused run retained four failures from an overbroad test assertion
+  that rejected even run's existing request lock directory. The assertion now
+  distinguishes zero-write setup/check from run's no-Provider/no-run-record
+  failure. **93 focused cases passed** (`dev7-focused-final.xml`).
+- **454 passed, 0 failed, 0 skipped**, including **15 real isolated PG cases**
+  and distribution checks (`dev7-full.xml`). The test server was stopped.
+- **Installed dev7, empty account directory, zero model calls:** actual setup
+  reported not_logged_in/exit 1; the native auth status command using the final
+  run environment also returned loggedIn=false/exit 1. The directory binding
+  remained present. Public static check correctly stayed valid: it does not
+  attest login. Evidence: `dev7-candidate/account-rejection/proof.json`.
+- **One actual installed Claude call passed** (R-23, `dev7-real.xml`, 17.25s).
+  The test explicitly bound the already-used default Claude directory and the
+  installed Git for Windows `bin/bash.exe`, confirmed actual setup login, then
+  ran a non-native code_change task with `python *` permission. It observed both
+  bindings in the native PID's OS environment, found Bash in the raw Claude init
+  tool list, verified an actual Bash tool-use event, and checked the unchanged
+  script's nonce and environment output. No runner replacement or account retry
+  was used. Evidence: `dev7-real/claude-host-binding-proof.json` and its record.
+
+Wheel: `.scratch/dev7-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+SHA-256: `e212a02c9dedf85f79f391586451f221b9712b8e1baf7ba4bdbff3a327772154`.
+Built from a clean source copy and installed in a separate venv; previously
+delivered dev5/dev6 wheels remain unchanged. No shared installation, consumer
+source, publishing or central database change occurred.
+
+Limits: this proves directory propagation and observed native behavior, **not the
+identity of the account that authenticated the model request**. It does not newly
+repeat Fable's Git Bash-versus-PowerShell Worker comparison or establish Claude's
+internal Git discovery algorithm. Launch matched remains an assembly statement;
+actual tool availability/use requires native events and task evidence. Full
+cross-provider/tool acceptance and consumer review remain separate.
+
 ## dev6 local revision: setup status and consumer-boundary audit (2026-12-07)
 
 The consumer's protocol/linter review requested a Runtime-only audit of setup,

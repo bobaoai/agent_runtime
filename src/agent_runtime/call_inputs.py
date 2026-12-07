@@ -13,12 +13,12 @@ from .foundation.foundation_environment_setup import load_runtime_config, setup_
 from .invocation.invocation_host_platform_selection import HOST_PLATFORM, environment_value, merge_environment
 from .invocation.invocation_workspace_preparation import validate_project_directory
 from .invocation.invocation_schema_projection import task_plane_output_schema, claude_native_output_schema, codex_native_output_schema
-from .providers import TRANSPORTS, ENVIRONMENT_KEYS, validate_provider_request, validate_codex_mcp_connections
+from .providers import TRANSPORTS, ENVIRONMENT_KEYS, validate_provider_request, validate_codex_mcp_connections, validate_claude_config_directory
 
 CALL_CHECK_SCHEMA = "runtime_call_check_v1"
 RESERVED_ENVIRONMENT = frozenset({"PATH", "TEMP", "TMP", "TMPDIR", "CLAUDE_CODE_TMPDIR", "PYTHONDONTWRITEBYTECODE",
     "HOME", "USER", "LOGNAME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "CODEX_CA_CERTIFICATE",
-    "CLAUDE_CODE_GIT_BASH_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE"})
+    "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE"})
 
 
 class CallValidationError(ValueError):
@@ -242,6 +242,9 @@ def resolve_startup(prepared, *, cwd=None):
     for row in rows.values():
         row["selected_by"] = sorted(set(row["selected_by"]))
     allowed = ENVIRONMENT_KEYS | ({"CODEX_HOME", "CODEX_CA_CERTIFICATE"} if transport == "codex_cli" else set())
+    if transport == "claude_cli":
+        checked("/config/CLAUDE_CONFIG_DIR", "invalid_value", lambda: validate_claude_config_directory(host))
+        allowed |= {"CLAUDE_CONFIG_DIR"}
     environment = merge_environment(HOST_PLATFORM.provider_environment(host, allowed), selected)
     if transport == "codex_cli":
         home = environment_value(environment, "CODEX_HOME")

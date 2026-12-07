@@ -18,7 +18,7 @@ only until an API is accessed:
 """
 from importlib import import_module
 
-__version__ = "0.3.0.dev6"
+__version__ = "0.3.0.dev7"
 _EXPORTS = {
     "TaskDefinition": "definitions", "register_task": "definitions", "load_task": "definitions",
     "task_from_source": "definitions", "load_selection": "definitions", "task_selection": "definitions",

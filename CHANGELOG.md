@@ -4,6 +4,12 @@
 
 ---
 
+## 0.3.0.dev7（2026-12-07，本地候选，未发布）
+
+- 修复 Claude setup 与执行环境的账号目录不一致：Claude 子进程保留宿主 `CLAUDE_CONFIG_DIR`，该名加入系统保留集合，不允许业务或 MCP 选择覆盖；空值、相对路径在 setup 与 check/run 明确拒绝。
+- 明确既有 `CLAUDE_CODE_GIT_BASH_PATH` 的部署绑定职责，以及 launch 组装一致性与启动后实际工具可用性的区别；不增加工具许可或日志后检机制。
+- 保留 dev5/dev6 已交付包，使用独立本地候选验证，不升级共享安装。
+
 ## 0.3.0.dev6（2026-12-07，本地候选，未发布）
 
 - 修复 setup 的 Claude 登录探测：原生状态命令非零退出时，即使 JSON 声称 `loggedIn=true`，也返回 `unknown`、`missing` 非空和 exit 1。成功登录与明确未登录的既有行为保持。

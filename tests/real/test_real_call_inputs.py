@@ -104,3 +104,60 @@ def test_r22_selected_business_values_reach_the_real_cli_process(tmp_path, provi
         "provider": transport, "login_confirmed": True, "installed_module": agent_runtime.__file__,
         "record_path": record["record_path"], "observations": observed,
         "secret_in_record": False, "source": "psutil read of the native CLI PID, not an argv substitute"}, indent=2), encoding="utf-8")
+
+
+@pytest.mark.real_smoke
+def test_r23_claude_keeps_explicit_account_and_git_bash_bindings(tmp_path, provider_config, evidence_recorder):
+    import base64
+    import sys
+    cfg = provider_config("claude_cli")
+    names = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH")
+    bindings = {name: os.environ.get(name) for name in names}
+    if not all(bindings.values()):
+        pytest.skip("unverified: supply explicit account directory and Git Bash host bindings")
+    assert Path(bindings["CLAUDE_CONFIG_DIR"]).is_absolute()
+    assert Path(bindings["CLAUDE_CODE_GIT_BASH_PATH"]).is_file()
+    package_root = os.environ.get("AGENT_RUNTIME_EXPECT_PACKAGE_ROOT")
+    if not package_root:
+        pytest.skip("unverified: installed package root was not supplied")
+    assert Path(agent_runtime.__file__).resolve().is_relative_to(Path(package_root).resolve())
+    root = tmp_path / "host"
+    setup = subprocess.run([str(Path(sys.executable).parent / "agent-runtime-setup.exe"), "--root", str(root),
+        "--provider", "claude", "--claude-path", str(cfg.program)], capture_output=True, text=True, encoding="utf-8", timeout=40)
+    status = json.loads(setup.stdout)
+    assert setup.returncode == 0 and status["missing"] == []
+    assert status["providers"]["claude_cli"]["login"] == "logged_in", "do not switch account or invoke model on failed login"
+    project = tmp_path / "project"; project.mkdir()
+    nonce = fresh_nonce("host_binding")
+    script = ("import json,os\nfrom pathlib import Path\n"
+              f"value={{'nonce':{nonce!r},'bindings':{{name:os.environ.get(name) for name in {names!r}}}}}\n"
+              "Path('proof.json').write_text(json.dumps(value),encoding='utf-8')\nprint(json.dumps(value))\n")
+    (project / "probe.py").write_text(script, encoding="utf-8")
+    schema = {"type": "object", "properties": {"nonce": {"type": "string"}}, "required": ["nonce"], "additionalProperties": False}
+    task = TaskDefinition("real_host_bindings", "v1",
+        "Use Bash to run exactly `python probe.py` from the project directory. Do not edit the script or proof.json. Return the nonce printed by the script.",
+        schema, schema, preset="code_change")
+    observations = []
+    def observe(snapshot):
+        if snapshot.update_trigger == "process_started":
+            actual = psutil.Process(snapshot.process_id).environ()
+            observations.append({name: actual.get(name) == value for name, value in bindings.items()})
+    record = run_task(root, task, {"nonce": nonce}, transport="claude_cli", model=cfg.model, effort=cfg.effort,
+        timeout=120, cli_path=str(cfg.program), project_directory=project, command_permits=("python *",), progress_observer=observe)
+    evidence_recorder("r23_claude_host_bindings", record)
+    assert_completed_record(record, transport="claude_cli", requested_model=cfg.model)
+    assert observations and all(all(row.values()) for row in observations)
+    assert record["output"] == {"nonce": nonce}
+    assert (project / "probe.py").read_text(encoding="utf-8") == script
+    assert json.loads((project / "proof.json").read_bytes()) == {"nonce": nonce, "bindings": bindings}
+    stdout = base64.b64decode(record["execution_log"]["attempts"][0]["provider_log"]["raw_streams"]["stdout"]["data"]).decode("utf-8")
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    assert any(event.get("type") == "system" and event.get("subtype") == "init" and "Bash" in event.get("tools", []) for event in events)
+    assert any(block.get("type") == "tool_use" and block.get("name") == "Bash" and "python probe.py" in block.get("input", {}).get("command", "")
+        for event in events for block in event.get("message", {}).get("content", []) if isinstance(block, dict))
+    evidence = Path(os.environ.get("AGENT_RUNTIME_REAL_EVIDENCE_DIR", str(tmp_path)))
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / "claude-host-binding-proof.json").write_text(json.dumps({"installed_module": agent_runtime.__file__,
+        "setup_login": status["providers"]["claude_cli"]["login"], "observations": observations,
+        "script_binding_matches": True, "native_init_has_bash": True, "actual_bash_call": True,
+        "record_path": record["record_path"], "authentication_identity_attested": False}, indent=2), encoding="utf-8")

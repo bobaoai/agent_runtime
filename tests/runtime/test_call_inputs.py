@@ -299,3 +299,66 @@ def test_static_mcp_check_never_starts_a_process(tmp_path, task, monkeypatch, tr
         **{**options(), "transport": transport}, project_directory=tmp_path / "project")
     assert report["valid"] is True
     assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before
+
+
+def test_claude_setup_and_run_keep_the_same_host_directory_and_bash_binding(tmp_path, task, monkeypatch, capsys):
+    import subprocess
+    from agent_runtime import setup
+    config_dir = str(tmp_path / "selected account")
+    bash = str(tmp_path / "Git/bin/bash.exe")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", config_dir)
+    monkeypatch.setenv("CLAUDE_CODE_GIT_BASH_PATH", bash)
+    probes = []
+    def probe(**kwargs):
+        probes.append(kwargs)
+        return subprocess.CompletedProcess(kwargs["argv"], 0, '{"loggedIn": true}', "")
+    monkeypatch.setattr(setup, "run_cli_process", probe)
+    root = tmp_path / "host"
+    assert setup.main(["--root", str(root), "--provider", "claude", "--claude-path", sys.executable]) == 0
+    assert json.loads(capsys.readouterr().out)["providers"]["claude_cli"]["login"] == "logged_in"
+    runner = FakeCLI()
+    record = run_task(root, task, {}, **options(), process_runner=runner)
+    assert record["status"] == "completed"
+    for call in [*probes, *runner.calls]:
+        assert call["environment"]["CLAUDE_CONFIG_DIR"] == config_dir
+        assert call["environment"]["CLAUDE_CODE_GIT_BASH_PATH"] == bash
+    assert record["environment_selection"] == []  # System binding, not business selection.
+
+
+@pytest.mark.parametrize("value", ["", "  ", "relative-account", "C:relative-account"])
+def test_ambiguous_claude_account_binding_fails_before_setup_check_or_run(tmp_path, task, monkeypatch, capsys, value):
+    from agent_runtime import setup
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", value)
+    def forbidden(**kwargs):
+        pytest.fail("invalid account binding started a process")
+    monkeypatch.setattr(setup, "run_cli_process", forbidden)
+    root = tmp_path / "host"
+    assert setup.main(["--root", str(root), "--provider", "claude", "--claude-path", sys.executable]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "failed" and report["changed_paths"] == []
+    checked = check_task(root, task, {}, **options())
+    assert checked["valid"] is False and checked["errors"][0]["field"] == "/config/CLAUDE_CONFIG_DIR"
+    assert not root.exists()
+    with pytest.raises(CallValidationError) as error:
+        run_task(root, task, {}, **options(), process_runner=forbidden)
+    assert error.value.field == "/config/CLAUDE_CONFIG_DIR"
+    assert not (root / ".runtime/runs").exists()  # run may acquire its existing request lock.
+
+
+@pytest.mark.parametrize("transport", ["claude_cli", "codex_cli", "antigravity_cli"])
+def test_claude_config_directory_is_provider_scoped_and_cannot_be_business_override(tmp_path, task, monkeypatch, transport):
+    from agent_runtime.call_inputs import prepare_inputs, resolve_startup
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    args = {**options(), "transport": transport}
+    environment = resolve_startup(prepare_inputs(tmp_path, task, {}, **args))["environment"]
+    assert ("CLAUDE_CONFIG_DIR" in environment) is (transport == "claude_cli")
+    report = check_task(tmp_path, task, {}, **args, agent_environment={"CLAUDE_CONFIG_DIR": str(tmp_path / "other")})
+    assert report["valid"] is False and report["errors"][0]["code"] == "reserved_environment"
+
+
+def test_mcp_cannot_select_the_claude_account_binding(tmp_path, task, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    mcp_root(tmp_path, "CLAUDE_CONFIG_DIR")
+    report = check_task(tmp_path, replace(task, preset="mcp_data", mcp_connections=("selected",)), {},
+        **options(), project_directory=tmp_path / "project")
+    assert report["valid"] is False and report["errors"][0]["code"] == "reserved_environment"

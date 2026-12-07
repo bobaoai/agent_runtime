@@ -114,7 +114,12 @@ Runtime 在项目根目录 `<root>/.runtime/` 下仅读取两类用户／运维�
 | --- | --- | --- |
 | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `CLAUDE_CODE_GIT_BASH_PATH` | Runtime 转发给原生 CLI 的最小基础环境白名单（外加 Windows 必需启动变量） | 是（按平台白名单过滤） |
 | `CODEX_HOME`, `CODEX_CA_CERTIFICATE` | 仅 `codex_cli` 额外允许的环境键（未设 `CODEX_HOME` 时自动固定为 `~/.codex`） | 仅 `codex_cli` |
+| `CLAUDE_CONFIG_DIR` | dev7 起保留宿主明确选择的 Claude 账号/配置目录；设置时必须是非空绝对路径，setup 与 check/run 共用校验，不改为默认目录 | 仅 `claude_cli` |
 | `mcp_servers.<transport>.<name>.environment_keys` 中的变量 | 仅当任务声明了对应 MCP 连接时转发 | 仅限选中连接 |
 | `release_stores.<name>.database_url_env` 指定的变量 | 共享 PG 任务定义库 DSN（仅由 `open_task_store` 读取） | **严禁转发**（冲突时直接报错拒绝） |
 | `AGENT_RUNTIME_TEST_DATABASE_URL` | 仅用于隔离测试 PostgreSQL 套件，**严禁指向生产或业务数据库** | 否 |
 | `AGENT_RUNTIME_REAL_PROVIDERS` / `AGENT_RUNTIME_REAL_EVIDENCE_DIR` | 仅用于 `tests/real/` 真实 CLI 验收套件筛选与留证目录 | 否 |
+
+`CLAUDE_CONFIG_DIR` 与 `CLAUDE_CODE_GIT_BASH_PATH` 是系统宿主绑定，不能通过 `--agent-env` / `agent_environment` 或 MCP 的 `environment_keys` 选择来覆盖。部署方应让 setup、Worker 和实际 Runtime 调用继承相同绑定；Runtime 不复制凭据、不自动切账号。未设置 `CLAUDE_CONFIG_DIR` 时继续使用原生 CLI 的默认目录规则。
+
+Windows 的 Git Bash 可用性受宿主安装和 PATH 顺序影响。部署方可将 `CLAUDE_CODE_GIT_BASH_PATH` 明确设为已安装 Git for Windows 的 `bash.exe` 绝对路径，Runtime 原样传给 Claude。`launch.check=matched` 只证明最终启动内容符合请求，不证明 CLI 启动后实际提供 Bash 或某个工具已经调用成功；这些事实仍读原始事件与任务结果。

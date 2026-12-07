@@ -9,6 +9,7 @@ import re
 from .definitions import digest, json_bytes
 from .foundation.foundation_json_encoding import decode_cli_event
 from .invocation.invocation_schema_projection import claude_native_output_schema, codex_native_output_schema, task_plane_output_schema
+from .invocation.invocation_host_platform_selection import environment_value
 
 TRANSPORTS = {"claude_cli": "claude", "codex_cli": "codex", "antigravity_cli": "agy"}
 ENVIRONMENT_KEYS = frozenset({"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
@@ -35,6 +36,13 @@ class ProviderRequestError(ValueError):
     def __init__(self, field, message):
         super().__init__(message)
         self.field = field
+
+
+def validate_claude_config_directory(environment):
+    """Keep an explicit account binding independent of setup/run working directories."""
+    directory = environment_value(environment, "CLAUDE_CONFIG_DIR")
+    if directory is not None and (not directory.strip() or not Path(directory).is_absolute()):
+        raise ProviderRequestError("/config/CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR must be an absolute nonempty directory path")
 
 
 def validate_provider_request(task, *, transport, native_project=False, codex_execution_mode="host",

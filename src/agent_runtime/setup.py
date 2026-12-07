@@ -25,7 +25,7 @@ from .foundation.foundation_environment_setup import (
     load_runtime_config, setup_runtime, validate_mcp_connection_entries,
 )
 from .providers import installed_agy_program
-from .providers import validate_codex_mcp_connections
+from .providers import validate_codex_mcp_connections, validate_claude_config_directory
 from .invocation.invocation_host_platform_selection import HOST_PLATFORM
 from .invocation.invocation_process_execution import run_cli_process
 
@@ -485,6 +485,8 @@ def main(argv=None):
     if args.smoke:
         report["smoke"] = {**_smoke_report(transports[0], "not_run"), "reason": "preparation_not_completed"}
     try:
+        if "claude_cli" in transports:
+            validate_claude_config_directory(os.environ)
         report["changed_paths"] = [str(path) for path in setup_runtime(root)]
         config_path = _target(root, ".runtime", "config.json")
         before = _read(config_path)

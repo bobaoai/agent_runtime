@@ -10,7 +10,7 @@ python -B -m pytest -v -rs tests/real -m real_smoke
 python -B -m pytest -v -rs tests/real
 ```
 
-There are 25 test functions / 52 parameterized cases: 22 smoke and 30 full.
+There are 26 test functions / 53 parameterized cases: 23 smoke and 30 full.
 For a subset, set AGENT_RUNTIME_REAL_PROVIDERS to comma-separated transport names.
 AGENT_RUNTIME_REAL_EVIDENCE_DIR saves run records and real_summary.json.
 Optional native executable overrides are AGENT_RUNTIME_CLAUDE_BIN,
@@ -42,6 +42,10 @@ nonce run. Set AGENT_RUNTIME_EXPECT_PACKAGE_ROOT to the candidate venv's
 `Lib/site-packages` and run pytest with that venv's Python; without that binding,
 the console-entrypoint cases are explicitly unverified. Use the same package root
 for the auth probe and execution. Values are never copied into the observation proof.
+R-23 requires explicit `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_GIT_BASH_PATH` host
+bindings and an installed package root. It checks setup login, actual CLI process
+environment, the native init tool list and one permitted Bash script's output.
+It does not switch accounts or attest an authenticated account identity.
 
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not
