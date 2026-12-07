@@ -1,8 +1,65 @@
 # Real CLI acceptance results
 
-Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their original evidence.
+Latest validation date: 2026-12-08, Asia/Shanghai. Earlier sections retain their original evidence.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
+
+## dev7 tool-trace v2 candidate (2026-12-08)
+
+New executions persist `record.tool_trace` with schema `runtime_tool_trace_v2`
+before final sealing. It covers scoped call identities/requests/MCP names, native
+initialization/model/usage events, stdout errors and stderr diagnostics. Reading
+through API/inspect/archive returns the saved facts; historical records keep v1.
+Projection failure does not replace execution or stop results. The public field
+contract is [tool-trace.md](../../docs/reference/tool-trace.md).
+
+Validation retained under `.scratch/`:
+
+- **488 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`trace-v2-delivery-full.xml`). Both new v2
+  snapshots and old dev24 records/archive fixtures were covered. The server stopped.
+- **45 focused cases passed** (`trace-v2-final-focused.xml`) before the final full
+  run: conflicting/missing identities, explicit sessions and Attempt boundaries,
+  reported empty versus missing requests/init fields, credential/URL/argument
+  redaction, non-UTF-8 data, malformed/unknown events, finite budgets, failure usage,
+  cancellation, snapshot faults, immutable replay and old-record reads. A named
+  native fixture also exercised an actual nonzero subprocess exit with stderr and
+  reported modelUsage; it is not counted as a real model call.
+- **Four real installed calls passed** (`trace-v2-real.xml`, 58.31s): Claude/Codex
+  each ran non-native code_change and selected-MCP tasks after actual native login
+  gates. Business file changes and independent MCP server audit checks remained.
+  The saved v2 MCP request `{}`, server/tool, identity/status and source locations
+  were checked; Claude initialization fields and modelUsage were compared directly
+  to raw native events. The real runner was not replaced (MCP tests retain the
+  existing pass-through launch observer).
+- The final byte-budget review found one bug: a discarded, incomplete stdout line
+  did not consume the shared budget, leaving bytes available for stderr. Its red
+  regression is `trace-v2-budget-red.xml`. The correction is in the final full run.
+  The four live calls preceded this bounded-input correction; all fields of their
+  saved projections compare equal when recomputed by the final implementation
+  (`trace-v2-candidate/final-projection-equivalence.json`). No additional model
+  calls were made for that correction.
+- The **final wheel's installed inspect.exe** read all four records identically.
+  Its installed Python archive API saved them to real isolated PG and read the
+  same v2 objects by both receipt and archive_id; legacy inspect stayed v1.
+  Evidence: `trace-v2-final-candidate/installed-readback/proof.json`. Owned schemas
+  were dropped and the server stopped; no central database or archive.exe/wscred
+  acceptance is implied.
+- First run `trace-v2-first.xml` retains 29 passes / 3 fixture failures: the new
+  lifecycle tests omitted an explicit native program path. The fixtures now pass
+  the test interpreter, retaining normal validation. Earlier full runs (485/487)
+  remain separately recorded rather than replacing the final 488-case result.
+
+Final local wheel:
+`.scratch/trace-v2-final-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+SHA-256: `5312ff70c9526ed80e772963c3048132e7b87ce7fcb695ddc1f7c388a3657b74`.
+Version remains dev7 at the user's request; all prior same-version wheels are
+unchanged. Use the exact delivery commit/SHA and v2 schema to identify capability.
+
+Not covered: a new AGY model invocation, a full three-provider/preset/tool matrix,
+authenticated account identity, central deployment, or Eval Kit's independent
+Worker/Relay acceptance. Model billing/usage and scheduler pause/retry decisions
+remain consumer responsibilities. No push, merge, shared upgrade or release.
 
 ## dev7 revised candidate: version retained at user request (2026-12-07)
 

@@ -31,6 +31,7 @@ def test_wheel_contains_only_the_new_runtime_and_operator_skills(wheel):
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         assert "agent_runtime/launch.py" in names
+        assert "agent_runtime/trace_observation.py" in names
         assert not any(any('/' + part + '/' in name for part in ("contracts", "ledger", "execution", "testing", "durability", "design_contract")) for name in names)
         assert sum(name.endswith("SKILL.md") for name in names) == 3
         entry = archive.read(next(name for name in names if name.endswith("entry_points.txt"))).decode()

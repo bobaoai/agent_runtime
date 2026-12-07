@@ -80,6 +80,8 @@ run_task(
 
 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 从 Runtime 进程的系统环境绑定，不是 `agent_environment` 的业务键；不同账号并发时由宿主隔离进程环境。原始记录还保存 `runtime_version` 与原生 CLI 版本；各项准备/执行事实的准确字段路径见 [运行事实字段表](call-inputs.md#运行事实的公开字段)。
 
+本次候选新运行还返回并持久化 `tool_trace`（v2），包括失败和取消时的已捕获事实。投影失败只在该字段中标为解释不完整，不替换原运行 status/failure_detail；完整字段见 [执行事实合同](tool-trace.md)。
+
 ### `check_task`
 
 `check_task(root, task, input_payload, ...)` 接收上述执行输入参数，但不接收执行器、取消回调或进度回调。它与 run_task 共用校验，返回 `runtime_call_check_v1` 的 `valid/errors/environment_selection`，不创建运行现场或调用 Provider；登录仍由调用方先确认。selection 通过现有 `load_selection` 加载。完整字段和限制见 [调用输入与静态检查](call-inputs.md)。
@@ -100,7 +102,7 @@ provider_capabilities() -> dict[str, dict]
 | --- | --- | --- |
 | `inspect_test_run_record` | `inspect_test_run_record(record, *, view="summary", max_entries=10000, max_bytes=256*1024*1024, max_depth=64) -> dict` | `record` 可为字典或文件路径；`view` 取 `summary`/`output`/`log`/`files`/`tools`/`launch`；返回 `runtime_test_run_inspection_v1` |
 | `list_local_runs` | `list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50, max_records=10000, max_bytes=256*1024*1024) -> dict` | 只读扫描 `.runtime/runs/*/record.json`，返回 `runtime_local_runs_v1`（Windows 非抢占探测连续租约） |
-| `extract_tool_trace` | `extract_tool_trace(record, *, max_bytes=64*1024*1024, max_events=100000) -> dict` | 离线解析三家原始 stdout 流，返回 `runtime_tool_trace_v1`（`calls`、`denied_actions`、`diagnostics`、`interpretation_incomplete`、`summary`） |
+| `extract_tool_trace` | `extract_tool_trace(record, *, max_bytes=64*1024*1024, max_events=100000) -> dict` | 新记录只读已保存 `tool_trace`（v2）；历史缺字段记录沿原 v1 只读提取。损坏/未知保存字段明确失败，不回退。字段见 [执行事实合同](tool-trace.md) |
 | `discard_local_attempts` | `discard_local_attempts(root, *, retention_seconds, query=True, retention_hold=False, task_id=None, max_records=10000, max_bytes=256*1024*1024) -> dict` | 显式本地到期丢弃（`archive_check="not_performed"`）；默认 `query=True` 只读预览，`query=False` 在排他租约内复核完整归属后清理过期自有 Attempt |
 
 ---

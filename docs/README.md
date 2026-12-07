@@ -2,7 +2,7 @@
 
 本目录为 **Agent Runtime for Windows** 产品文档，对应当前源码 `agent-runtime-core 0.3.0.dev7` 未发布候选；最新已发布 Windows 预发包为 `0.3.0.dev2`。文档按使用阶段与架构层级组织，源码 docstring 保持英文，产品、设计与运维文档统一使用中文。
 
-当前为按用户要求沿用 dev7 的修订候选，包含已验收的原 dev8 环境修复；旧 dev7 包仍保留。接入时同时核对交付提交与 wheel SHA，不能仅凭版本字符串区分两份候选。
+当前为按用户要求沿用 dev7 的修订候选，包含已验收的环境修复及新增的 v2 执行事实；旧 dev7 包仍保留。接入时同时核对交付提交、wheel SHA 和投影 schema，不能仅凭版本字符串区分候选。
 
 ---
 
@@ -42,7 +42,7 @@
 | **02** | [单次执行引擎与幂等控制](modules/02-execution-engine.md) | `runtime.py`, `call_inputs.py` |
 | **03** | [三家 Provider 原生适配层](modules/03-provider-adapters.md) | `providers.py`, `launch.py`, `invocation/invocation_schema_projection.py` |
 | **04** | [Windows 原生运行时底座](modules/04-windows-runtime-core.md) | `invocation/`（进程与 Job、租约与零抢占观察、POSIX 替换与句柄目录操作、流采集与进度通道） |
-| **05** | [交付物快照、本地观测与轨迹分析](modules/05-deliverables-observability.md) | `deliverables.py`, `run_records.py`, `trace.py` |
+| **05** | [交付物快照、本地观测与轨迹分析](modules/05-deliverables-observability.md) | `deliverables.py`, `run_records.py`, `trace.py`, `trace_observation.py` |
 | **06** | [PostgreSQL 只插入归档与恢复](modules/06-postgres-archive.md) | `archive.py` |
 | **07** | [环境准备、CLI 网关与基础组件](modules/07-setup-and-cli.md) | `setup.py`, `cli.py`, `__init__.py`, `foundation/*`, `skills/*` |
 
@@ -56,6 +56,7 @@
 | [Python API 参考](reference/python-api.md) | `agent_runtime` 顶层 26 个惰性导出符号的分类签名、核心参数、返回值与异常契约 |
 | [配置文件契约](reference/configuration.md) | `.runtime/config.json` 与 `.runtime/execution_parameters/*.json` 的完整字段规范、正则校验与安全边界 |
 | [最终启动内容与内部核对](reference/launch.md) | 最终 argv、控制文件、解析结果、差异、脱敏与三家 Provider 对应样例；供消费方独立检查 |
+| [持久化执行事实 v2](reference/tool-trace.md) | 同次运行保存的工具请求与身份、初始化、原生用量和诊断；读取位置、可读性状态、完整性与历史边界 |
 | [外部接入、调用输入与静态检查](reference/call-inputs.md) | 本次 dev7 修订的完整接入顺序、系统账号与业务环境、准备/执行事实字段、无模型检查及责任边界 |
 
 ---

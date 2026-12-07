@@ -1,6 +1,6 @@
 # 模块 05：交付物快照、本地观测与轨迹分析
 
-- **对应源码**：`src/agent_runtime/deliverables.py`、`src/agent_runtime/run_records.py`、`src/agent_runtime/trace.py`
+- **对应源码**：`src/agent_runtime/deliverables.py`、`src/agent_runtime/run_records.py`、`src/agent_runtime/trace.py`、`src/agent_runtime/trace_observation.py`
 - **对外导出**：`inspect_test_run_record`、`list_local_runs`、`discard_local_attempts`、`extract_tool_trace`
 
 ---
@@ -78,9 +78,11 @@
 
 ---
 
-## 4. 离线原生工具轨迹提取（`trace.py`）
+## 4. 持久化 v2 与历史 v1 轨迹（`trace.py` / `trace_observation.py`）
 
-`extract_tool_trace` 从 `execution_log.attempts[].provider_log` 解码原始 stdout 字节（优先 base64 `raw_streams.stdout`，兼容历史纯文本 `stdout`），在 `max_bytes=64 MiB` 与 `max_events=100,000` 预算内逐行归并：
+新执行在成功/失败/取消收尾、最终封存前由 trace_observation 一次性读取双流，保存 `record.tool_trace`。`extract_tool_trace`、inspect 和 archive 的 tools 视图只读该快照，不另建索引。请求、初始化、模型用量和错误位置见 [v2 合同](../reference/tool-trace.md)；投影错误明确记录，执行状态不被替换。
+
+仅对没有 tool_trace 的历史记录，`extract_tool_trace` 沿 v1 从 `execution_log.attempts[].provider_log` 解码原始 stdout 字节（优先 base64 `raw_streams.stdout`，兼容历史纯文本 `stdout`），在 `max_bytes=64 MiB` 与 `max_events=100,000` 预算内逐行归并：
 
 - **三家事件映射**：
   - **Claude**：合并 `message.content` 中的 `tool_use`（`id`）与 `tool_result`（`tool_use_id`），从 `result.permission_denials` 提取结构化拒绝；

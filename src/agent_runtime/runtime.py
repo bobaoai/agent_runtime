@@ -292,6 +292,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             record["process"] = {key: log.get(key) for key in ("stop_confirmed", "exit_code", "cleanup_error", "output_streams_closed")}
             record["execution_log"] = {"attempts": [{"attempt_id": attempt_id, "provider_log": log,
                                                        "failure_detail": record["failure_detail"]}]}
+            from .trace_observation import build_tool_trace
+            record["tool_trace"] = build_tool_trace(record)
             if declared:
                 reason = ({"error_type": "RunCancelled", "message": "run cancelled"} if record["status"] == "cancelled"
                           else {"error_type": "StopUnconfirmed", "message": "process stop is unconfirmed"} if not log["stop_confirmed"] else None)

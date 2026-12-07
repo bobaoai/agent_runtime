@@ -47,6 +47,12 @@ bindings and an installed package root. It checks setup login, actual CLI proces
 environment, the native init tool list and one permitted Bash script's output.
 It does not switch accounts or attest an authenticated account identity.
 
+Completed-run assertions now require saved `runtime_tool_trace_v2` and identical
+public inspection. Claude initialization/modelUsage are compared to raw native
+events inside the test harness; R-06 also checks the projected MCP server/tool,
+request and status against the known task and the independently audited service.
+The consumer product does not need to decode raw streams to use these facts.
+
 The PostgreSQL cases require AGENT_RUNTIME_TEST_DATABASE_URL pointing to a dedicated
 isolated test instance. They create and drop uniquely named schemas. They must not
 be pointed at a business database. Missing prerequisites are UNVERIFIED, not passed.

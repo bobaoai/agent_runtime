@@ -43,6 +43,8 @@
 | 业务/MCP 环境选择 | `check.environment_selection` | `environment_selection`，只记录名字、来源、选择者 |
 | 工具实际可用/调用与产物 | setup/check 不证明 | 原生日志、`inspect --view tools` 摘要、任务输出与 `deliverables`；`launch.check=matched` 仅证明组装核对 |
 
+本次候选的新执行将工具请求、初始化、用量事件和原生诊断保存到 `record.tool_trace`（schema=`runtime_tool_trace_v2`）。消费方通过原有 tools 入口读取同一保存结果，字段与未知/脱敏语义见 [执行事实合同](tool-trace.md)。要求 v2 时缺失/v1 不能回退自行解码；原来的版本、总用量、停止字段继续复用。
+
 CLI 版本不是 Runtime 统一规范化的 SemVer 字段，可能含 `Claude Code`、`codex-cli`、预发布后缀等文本。多行输出时，setup 的首行与运行日志的整段文本可能不等；调用方应保留原文，按相同首行截取口径或明确提取的版本号比较，不能直接把整段文本不等当作版本漂移。未执行到版本探测或最终组装时，相应字段可能缺失。
 
 `inspect` 会将原始记录整理为 inspection 对象，例如版本身份在 `identity.runtime_version`，日志视图在 `execution_log`；归档读取将 inspection 放在 `record_inspection`。不要把原始 record 路径直接套到所有返回对象上。

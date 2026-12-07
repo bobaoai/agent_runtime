@@ -1,6 +1,6 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：**按用户要求沿用 0.3.0.dev7 的修订候选，保留原 dev8 已验收修复，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，此前各候选实测证据保留；环境修复逻辑在原 dev8 上完成 464 项回归及安装态正反例，版本收回后补分发验证，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。当前包不含本文第 6 节拟议的新投影。
+状态：**按用户要求沿用 0.3.0.dev7 的修订候选，保留已验收环境修复，新增第 6 节 v2 执行事实投影；未发布或升级共享安装**。此前候选和原始验证证据保留，当前验收见 [验证记录](../tests/real/RESULTS.md)。核对日期：2026-12-08。公开接口以 [调用输入](reference/call-inputs.md) 和 [v2 执行事实](reference/tool-trace.md) 为准；消费方字段映射仍由其项目维护。同号历史候选没有 v2，交付须核对确切提交/SHA。
 
 同日补充核对形成 **dev6 本地修订**：仅修 setup 在 Claude 登录状态命令非零退出却返回 true 时的误报，保持 R1/R2 接口与 dev5 包原样。完整回归 444 项（含 15 项隔离 PG）及安装态实际 Claude/Codex setup、规范化 MCP 环境名回读通过。单文件与总量限额保持独立正整数预算，不新增消费方专属的大小关系限制。详见同一验证记录的 dev6 节；仍不发布或升级共享环境。
 
@@ -241,11 +241,11 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 
 当前只提供本地候选供隔离联调，验证状态与包 SHA 随交接记录提供；发布和共享升级仍需另行授权。
 
-## 6. 执行事实交接：结构设计，尚未实现
+## 6. 执行事实交接：已实现的本地候选
 
-对应消费方 `20261207_evalkit_execution_handoff_closeout.md` §4.2。此节是拟定合同，**原 dev7、原 dev8 及本次 dev7 修订均未实现下面的 v2 投影**。计划只扩展现有 trace/record/inspect/archive，不新增服务、调度策略或 Eval Kit adapter。版本字符串不作为能力判断；交付时提供确切提交/SHA，消费者检查投影 schema。
+对应消费方 `20261207_evalkit_execution_handoff_closeout.md` §4.2，按 2026-12-08 实施授权落地。**原 dev7、原 dev8、230b927 的 dev7 修订均没有 v2；本次候选新增 v2**。仅扩展现有 trace/record/inspect/archive，不新增服务、调度策略或 Eval Kit adapter。版本字符串不作为能力判断；以交付提交/SHA及投影 schema 为准。下表保留设计时基线，实际完整字段见 [公共合同](reference/tool-trace.md)。
 
-### 6.1 已有字段与真实缺口
+### 6.1 实施前的已有字段与缺口
 
 | 事实 | 当前准确公开入口 | 结论 |
 | --- | --- | --- |
@@ -259,11 +259,11 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 
 ### 6.2 最小公共入口与历史规则
 
-拟将现有工具投影升级为 `runtime_tool_trace_v2`，保留其 calls/denied_actions/diagnostics/attempts/summary 组织。新执行在进程收尾后、记录最终封存前计算一次，保存到 **`record.tool_trace`**。成功、失败、取消都尝试提取已捕获事实；投影失败不改写执行结果，投影标明无法解释。
+新执行保存 `runtime_tool_trace_v2`，保留 calls/denied_actions/diagnostics/attempts/summary 组织。进程收尾后、记录最终封存前计算一次，保存到 **`record.tool_trace`**。成功、失败、取消都提取已捕获事实；投影失败不改写执行结果，投影标明无法解释。
 
 现有 `inspect --view tools`、`extract_tool_trace(record)`、`archive read --view tools` 对带该字段的记录只读同一保存结果，不另加公共命令或导出符号。没有此字段的历史记录保持现有 v1 只读行为，不写回、不按新解析器补成 v2。新消费方若要求 v2，缺字段、v1、未知 schema 都明确报未满足，不能退回自行解码。旧记录也不能据当前 runtime_version 猜已经具备该能力。
 
-### 6.3 拟定字段与语义
+### 6.3 字段设计概要（完整读取合同见公共参考）
 
 以下路径相对 `runtime_tool_trace_v2`。原有调用状态、结果未知语义与总计继续保留；新增字段不替代已有 record 的版本、总用量或 process 状态。
 
@@ -293,7 +293,7 @@ Codex thread.started 的原生 thread_id 在其后有明确归属的事件中作
 1. 扩展现有 trace 的 Provider 事件读取与关联，先以保存的真实 Claude/Codex 流和最小合成边界样例校验请求、init、用量与诊断。AGY 现有 v1 支持不破坏，未实现的新事实标未知，不宣称本轮全 Provider 覆盖。
 2. 接入运行终态保存，再让 inspect/API/archive 只读同份 v2；保留旧记录 v1。解析出错不得遮蔽实际失败/停止结果。
 3. 覆盖跨 attempt/session 重复 ID、开始/结果缺项、明确空与未上报、凭据遮盖/不透明参数、非 UTF-8 stderr、截断、失败终态用量、额度/限流文本、正常结果含 quota 字样，以及 archive 读回一致性。
-4. 交付准确提交/版本/wheel SHA、字段样例与能力边界后，消费方才删除新执行路径的原始流解码；联合 Claude/Codex MCP 与 code_change 验收另行执行。本节不授权本轮直接实现或发布。
+4. 交付准确提交/版本/wheel SHA、字段样例与能力边界后，消费方才删除新执行路径的原始流解码；消费方联合 Worker 验收与 Runtime 自有真机测试分别报告。实现已获授权；发布与共享升级仍需另行指令。
 
 ### 6.5 MCP 独立比较继续复用 launch
 

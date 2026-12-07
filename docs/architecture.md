@@ -117,6 +117,7 @@ sequenceDiagram
 | `runtime_local_runs_v1` | `list_local_runs` | `root`、`observed_at_utc`、`scanned`、`matched`、`has_more`、`runs`（含 `live_state` 与 `observation_reason`）、`unreadable`、`without_record` |
 | `runtime_local_discard_v1` | `discard_local_attempts` | `policy="discard_after_retention"`、`intent`（`query`/`discard`）、`retention_seconds`、`observed_at_utc`、`archive_check="not_performed"`、`attempts`、`unreadable`、`without_record`、`status` |
 | `runtime_tool_trace_v1` | `extract_tool_trace` | `calls`（按 `(attempt_index, session_id, call_id)` 去重合并）、`denied_actions`、`diagnostics`、`parse_warnings`、`truncated`、`attempts`、`interpretation_incomplete`、`summary` |
+| `runtime_tool_trace_v2` | 新执行封存前生成 `record.tool_trace`；现有 tools 入口只读 | 完整请求可读性、关联冲突、MCP 名称、初始化、模型/用量事件与双流诊断；[字段合同](reference/tool-trace.md)。历史记录不补填 |
 | `runtime_run_archive_receipt_v1` | `save_test_run_archive` | `archive_id`、`archive_status`（`verified`/`write_failed`/`readback_failed`）、`error`、`run_status`、`run_id`、`attempt_ids`、`scene_complete`、`manifest_sha256`、`content_count`、`content_bytes`、`saved_at_utc` |
 | `runtime_archive_list_v1` | `list_test_run_archives` | `latest_per_run`、`has_more`、`archives`（仅元数据列，不含正文与文件体） |
 | `runtime_run_archive_reading_v1` | `read_test_run_archive` | `archive_id`、`reference_kind`（`receipt`/`archive_id`）、`verified=true`、`archived_at_utc`、`run_status`、`archive`、`record_inspection`、`extracted_to` |
@@ -160,7 +161,7 @@ sequenceDiagram
 | CLI 单次流采集 `DEFAULT_PROCESS_OUTPUT_BYTES` | `16 MiB`（`probe` 为 `1 MiB`） | 终止进程树并记录 `CliProcessError` |
 | 本地运行列表 `list_local_runs` | `10,000` 条目录 / `256 MiB` 总读取 | 显式抛 `ValueError`，不静默截断 |
 | 工作区文件视图 `inspect --view files` | `10,000` 项 / `256 MiB` / 深度 `64` | 显式抛 `ValueError`；链接仅标注不跟随 |
-| 工具轨迹视图 `extract_tool_trace` | `64 MiB` 解码 stdout / `100,000` 行 | 置 `truncated=true`、`interpretation_incomplete=true` |
+| 工具轨迹投影 / 读取 | v2 生成默认 `64 MiB` 解码双流 / `100,000` 行；最终投影最多 64 MiB。历史 v1 仍只解码 stdout | 生成截断显式标志；已保存 v2 超出读取限额直接失败，不重新解释 |
 | 交付物快照 `deliverables` | 最多 `64` 文件 / `30` 层 / 单文件 `64 MiB` / 总尝试 `256 MiB` | 声明违规在调用前拒绝；采集超限记 `too_large`（`DeliverableSizeLimitError`），不覆盖模型输出，阻止自动清理 |
 | 调用方上下文 `context_refs` | 最多 `32` 键 / 键长 `64` / 字符串 `1024 B` / 总 JSON `16 KiB` | 拒绝嵌套对象、非有限浮点与常见明文凭据键名 |
 | PG 归档列表 `archive list` | `limit` 范围 `1..1000`（默认 `50`） | 越界返回 exit `2` |

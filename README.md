@@ -6,6 +6,8 @@
 
 > **本次 dev7 修订**包含 setup/run 共用过滤环境、两家账号目录统一校验与 PG 防转发修复。按本次交付的提交和 wheel SHA 识别修订；此前同版本候选包保留，不自动替换。
 
+> 新执行还保存 `record.tool_trace`（`runtime_tool_trace_v2`），通过现有 `inspect --view tools` / 归档入口读取工具请求、初始化、用量与原生诊断。旧记录保持 v1；同版本历史包不据版本字符串补认 v2 能力。
+
 dev5 新增显式业务环境 `--agent-env NAME` / `agent_environment`，以及零 Provider 调用的 `--check` / `check_task`。完整说明见 [调用输入与静态检查](docs/reference/call-inputs.md)。调用方的登录门禁与业务完整性检查继续独立执行。
 
 > **English Summary** — `agent-runtime-core 0.3.0.dev7` (unreleased candidate) runs versioned single-task invocations through native Windows CLIs (`claude.exe`, `codex.exe`, `agy.exe`), assembles provider-native tool/resource settings by execution preset, validates JSON Schema structured outputs, manages Windows Job process trees and non-acquiring leases, captures declared post-stop deliverables, and supports read-only inspection plus optional PostgreSQL run archiving and task definition storage. Full documentation lives in [`docs/`](docs/README.md); Python API docstrings remain in English; upgrade notes from `0.2.0.dev24` are in [`MIGRATION.md`](MIGRATION.md).

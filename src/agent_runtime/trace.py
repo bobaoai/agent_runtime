@@ -37,6 +37,43 @@ def _target(arguments):
 
 
 def extract_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000) -> dict:
+    """Read the saved v2 projection, or derive the unchanged v1 view for historical records.
+
+    A present but invalid/unknown snapshot is rejected, never replaced by decoded
+    raw streams. Bounds reject an oversized saved view rather than reinterpreting
+    it. Returned data is a copy; reading never modifies the record.
+    """
+    from .definitions import json_bytes
+    from .run_records import _load
+    record, _ = _load(record)
+    if any(type(value) is not int or value < 1 for value in (max_bytes, max_events)):
+        raise ValueError("trace limits must be positive integers")
+    if "tool_trace" not in record:
+        return _extract_legacy_tool_trace(record, max_bytes=max_bytes, max_events=max_events)
+    value = record["tool_trace"]
+    if (not isinstance(value, dict) or value.get("schema_version") != "runtime_tool_trace_v2"
+            or any(not isinstance(value.get(name), list) or any(not isinstance(row, dict) for row in value[name])
+                   for name in ("calls", "attempts", "diagnostics", "denied_actions"))
+            or any(type(value.get(name)) is not bool for name in ("truncated", "interpretation_incomplete"))
+            or type(value.get("parse_warnings")) is not int or value["parse_warnings"] < 0 or not isinstance(value.get("summary"), dict)
+            or type(value.get("events_read")) is not int or value["events_read"] < 0):
+        raise ValueError("saved tool_trace is invalid or has an unsupported schema")
+    if any(not isinstance(row.get("request"), dict) or row["request"].get("state") not in {
+            "available", "redacted", "unreported", "unreadable", "withheld"}
+            or not {"state", "value", "redactions", "reason"} <= row["request"].keys()
+            or row.get("association") not in {"identified", "unidentified", "conflict"}
+            or not isinstance(row.get("sources"), list) for row in value["calls"]):
+        raise ValueError("saved tool_trace contains an invalid call")
+    if any(not isinstance(row.get("capture"), dict) or any(not isinstance(row.get(name), list)
+            for name in ("initializations", "model_observations", "usage_events")) for row in value["attempts"]):
+        raise ValueError("saved tool_trace contains an invalid attempt")
+    body = json_bytes(value)
+    if len(body) > max_bytes or value["events_read"] > max_events:
+        raise ValueError("saved tool_trace exceeds the requested read limits")
+    return json.loads(body)
+
+
+def _extract_legacy_tool_trace(record, *, max_bytes=64 * 1024 * 1024, max_events=100000) -> dict:
     """Derive a read-only ``runtime_tool_trace_v1`` summary from captured native CLI streams.
 
     Produces one deduplicated row per observed native call ID scoped to its
