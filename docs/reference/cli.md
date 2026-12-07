@@ -50,7 +50,7 @@ agent-runtime-setup --root DIR --provider {antigravity,both,claude,codex} [OPTIO
 
 AGY 的 `login=not_verified` 表示没有受支持的登录状态探测，不等于已登录；Runtime 支持 AGY 不代表某个消费方已经接入它。setup 成功也不证明 MCP 授权。导入后的实际连接配置从公开 `load_runtime_config(root)["mcp_servers"][transport][name]` 或 `root/.runtime/config.json` 读取，其中 `environment_keys` 包含导入时补齐的原生环境引用。setup 的 `mcp_servers` 输出是动作报告，不是最终配置副本。setup 失败时 `changed_paths` 仍列出失败前已写入的文件。
 
-dev8 的 setup 与 check/run 对所选 Provider 的 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 共用非空绝对路径校验，并使用同一过滤宿主基础环境。所有版本、登录和 Codex MCP 配置探针都不再继承完整父环境。账号键不能经业务环境或 MCP 选择覆盖。Git Bash 的宿主绑定与验证边界见 [安装部署](../installation.md) 和 [环境变量参考](configuration.md)。
+本次 dev7 修订的 setup 与 check/run 对所选 Provider 的 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 共用非空绝对路径校验，并使用同一过滤宿主基础环境。所有版本、登录和 Codex MCP 配置探针都不再继承完整父环境。账号键不能经业务环境或 MCP 选择覆盖。Git Bash 的宿主绑定与验证边界见 [安装部署](../installation.md) 和 [环境变量参考](configuration.md)。
 
 ---
 

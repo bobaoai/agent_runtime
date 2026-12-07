@@ -1,6 +1,6 @@
 # 启动调用接口维护计划：R1 / R2
 
-状态：**dev8 本地候选已实现并完成本轮定向验收，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，此前各候选实测证据保留；dev8 完整回归 464 项，安装态实际登录正反例及 Claude/Codex 两次真实调用通过，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。本文只维护 Runtime 的改动范围，不变更 Eval Kit、共享安装或发布状态。
+状态：**按用户要求沿用 0.3.0.dev7 的修订候选，保留原 dev8 已验收修复，未发布或升级共享安装**。R1/R2 初始实现为 dev5 `cc572fb`，此前各候选实测证据保留；环境修复逻辑在原 dev8 上完成 464 项回归及安装态正反例，版本收回后补分发验证，见 [验证记录](../tests/real/RESULTS.md)。本稿保留已审字段合同；使用说明见 [调用输入与静态检查](reference/call-inputs.md)。核对日期：2026-12-07；设计基线 `06920f6`。需求对应 Eval Kit `doc/parameter-handoff/03-runtime-inputs.md` 当前第 4–5 节（注册来源另见第 2 节），字段实例由其 `parameters.yaml` 维护。当前包不含本文第 6 节拟议的新投影。
 
 同日补充核对形成 **dev6 本地修订**：仅修 setup 在 Claude 登录状态命令非零退出却返回 true 时的误报，保持 R1/R2 接口与 dev5 包原样。完整回归 444 项（含 15 项隔离 PG）及安装态实际 Claude/Codex setup、规范化 MCP 环境名回读通过。单文件与总量限额保持独立正整数预算，不新增消费方专属的大小关系限制。详见同一验证记录的 dev6 节；仍不发布或升级共享环境。
 
@@ -240,3 +240,61 @@ Python 的 selection 读取仍是 `load_selection(root, selection)`，其失败�
 当前缺口已通过公共 run_task + 明确标注的执行器替身复核：普通父环境业务键未转发；声明但缺失的 MCP 变量没有被 Runtime 拒绝。证据在本机 `.scratch/r1-r2-audit/facts.json`，不是模型验收结果。
 
 当前只提供本地候选供隔离联调，验证状态与包 SHA 随交接记录提供；发布和共享升级仍需另行授权。
+
+## 6. 执行事实交接：结构设计，尚未实现
+
+对应消费方 `20261207_evalkit_execution_handoff_closeout.md` §4.2。此节是拟定合同，**原 dev7、原 dev8 及本次 dev7 修订均未实现下面的 v2 投影**。计划只扩展现有 trace/record/inspect/archive，不新增服务、调度策略或 Eval Kit adapter。版本字符串不作为能力判断；交付时提供确切提交/SHA，消费者检查投影 schema。
+
+### 6.1 已有字段与真实缺口
+
+| 事实 | 当前准确公开入口 | 结论 |
+| --- | --- | --- |
+| CLI 版本 | `record.execution_log.attempts[].provider_log.cli_version`；`inspect --view log` 下同路径 | 已有原生文本，不需再次解码流。 |
+| 原生上报模型 | `record.observed_model`，来源在对应 `provider_log.model_observation_source` | 部分已有：成功解析后填充；Codex 现有事件未报告时是 null，失败路径可能缺失。不能用请求 model 代填。 |
+| 总用量与原生总量 | `record.usage` / `usage_format`；`provider_log.raw_usage` / `usage_diagnostics` | 已有成功路径总量；Claude `modelUsage` 未投影，失败前已报告的用量也未完整提取。 |
+| 工具调用 | `extract_tool_trace(record)`、`inspect --view tools` 的 `tools`、`archive read --view tools` 的 `record_inspection.tools`，schema=`runtime_tool_trace_v1` | 已有 attempt_index/attempt_id/session_id/call_id、工具名、状态、首末行与完整性。请求只有 target_summary；Codex MCP 名称被压成摘要，session 也未从 thread 事件关联。需补。 |
+| 初始化 MCP/Skills/plugins | 原始流中可能有 | 尚无公开投影；不得从 configuration 或宿主目录推算。 |
+| 原生错误、额度、限流 | `failure_detail` 及 v1 少量 Codex diagnostics | 不足：Claude 失败/result/rate-limit 事件、stderr 和完整诊断尚需消费方解码。必须补，不能只交工具参数。 |
+| 捕获与停止 | `provider_log.byte_capture_exact/raw_streams/output_streams_closed`；`record.process.stop_confirmed`；v1 `attempts/parse_warnings/truncated/interpretation_incomplete` | 已有不同层事实；v1 只解释 stdout，不等于双流完整或全部事件已解释。 |
+
+### 6.2 最小公共入口与历史规则
+
+拟将现有工具投影升级为 `runtime_tool_trace_v2`，保留其 calls/denied_actions/diagnostics/attempts/summary 组织。新执行在进程收尾后、记录最终封存前计算一次，保存到 **`record.tool_trace`**。成功、失败、取消都尝试提取已捕获事实；投影失败不改写执行结果，投影标明无法解释。
+
+现有 `inspect --view tools`、`extract_tool_trace(record)`、`archive read --view tools` 对带该字段的记录只读同一保存结果，不另加公共命令或导出符号。没有此字段的历史记录保持现有 v1 只读行为，不写回、不按新解析器补成 v2。新消费方若要求 v2，缺字段、v1、未知 schema 都明确报未满足，不能退回自行解码。旧记录也不能据当前 runtime_version 猜已经具备该能力。
+
+### 6.3 拟定字段与语义
+
+以下路径相对 `runtime_tool_trace_v2`。原有调用状态、结果未知语义与总计继续保留；新增字段不替代已有 record 的版本、总用量或 process 状态。
+
+| 路径 | 类型与语义 |
+| --- | --- |
+| `schema_version` | 固定 `runtime_tool_trace_v2`。 |
+| `calls[].attempt_index/attempt_id/session_id/call_id` | index 为非负整数，其余为原生/记录字符串或 null；关联只在同一 attempt 与明确 session 中进行。缺 ID 不生成假原生 ID。 |
+| `calls[].association` | `identified` / `unidentified` / `conflict`；相同身份出现不相容请求时不覆盖成最后一条，保留来源并报告 conflict。 |
+| `calls[].tool_name` | 原生工具名/事件类型；不按 preset 改写。Codex 的 `mcp_tool_call` 与实际 MCP 工具名分开。 |
+| `calls[].mcp_server/mcp_tool` | 字符串或 null。Codex 从原生 server/tool 取值；Claude 原生 MCP 名称可明确拆分时提取，不从当前配置猜。解析有歧义则 null 并给诊断。 |
+| `calls[].request` | `{state, value, redactions, reason}`。state 为 `available/redacted/unreported/unreadable/withheld`；value 为原生 JSON 或 null；redactions 为被遮盖 JSON Pointer 与原值摘要的列表，reason 为不可读原因或 null。available 的 `{}`/null 是确实报告的值，unreported 的 null 不等于空请求。 |
+| `calls[].sources[]` | `{stream, line, pointer}`：stdout/stderr、1 起始原始行号、行内 JSON Pointer（纯文本为 null）。保留调用开始与结果来源；既有 first_line/last_line 继续可用。 |
+| `attempts[].attempt_index/attempt_id/transport` | 记录归属；不跨 Attempt 合并同名工具或相同原生 call_id。 |
+| `attempts[].initializations[]` | 每条带 session_id、source 及 model/tools/mcp_servers/skills/plugins。仅保留实际 init；未上报的字段 null，已报告空数组为 []。保留 MCP 原生 name/status 及插件条目，不把存在、已加载、发起 Skill 调用、读取 SKILL.md 合并成“成功使用”。 |
+| `attempts[].model_observations[]` | `{session_id, model, source}`；只收原生事件实际报告，不以请求模型补缺。也覆盖执行失败前已出现的报告。 |
+| `attempts[].usage_events[]` | `{session_id, usage, model_usage, source}`；usage 为原生总量对象或 null，model_usage 为原生按模型对象或 null（Claude modelUsage），保留单位和字段名，不重复累加 init/终态或跨归档计费。未上报不是 0。 |
+| `attempts[].capture` | stdout/stderr 分别给 `origin=raw_bytes/legacy_text/missing/invalid` 与已保存字节数，另外保留 byte_capture_exact/output_streams_closed 原值。它们不产生“完整语义”结论。 |
+| `diagnostics[]` | attempt_index/attempt_id/session_id、source、原生 kind/code、message 及 message_state/redactions；原生明确给出时保留 http_status、retry_after、reset_at 的原值，否则 null。不靠关键词生成“应暂停/应重试”。 |
+| `parse_warnings/truncated/interpretation_incomplete` | 保留现有字段；truncated 只指投影预算截断。缺失流、坏编码、未知影响事实的事件、关联冲突、参数无法读取和未闭合调用分别留诊断，不能被一个“捕获完成”覆盖。 |
+
+请求与诊断仍属于私有运行证据，不进实时 progress。结构化凭据位置及已识别的凭据 URL/参数按明确规则遮盖；不安全的未知/不透明值标 withheld，不按父环境值全局替换。不能宣称任意业务字符串均可自动识别秘密；已脱敏/不可读字段不得让消费方当作空值或已核对通过。读取预算沿现有 max_bytes/max_events；过大单项保留定位与不可读原因，不无限扩张记录。
+
+Codex thread.started 的原生 thread_id 在其后有明确归属的事件中作为 session_id；缺 marker 或归属冲突保持未知。stdout 的 Claude error/失败 result/rate-limit、Codex error/turn.failed/item error 与 stderr 原生文本分别提取并定位；不把成功业务输出中的“quota/429”字样当 Provider 错误。Eval Kit 使用这些文本/原生码作自己的额度、限流、暂停和重试判断。
+
+### 6.4 实施与验收顺序
+
+1. 扩展现有 trace 的 Provider 事件读取与关联，先以保存的真实 Claude/Codex 流和最小合成边界样例校验请求、init、用量与诊断。AGY 现有 v1 支持不破坏，未实现的新事实标未知，不宣称本轮全 Provider 覆盖。
+2. 接入运行终态保存，再让 inspect/API/archive 只读同份 v2；保留旧记录 v1。解析出错不得遮蔽实际失败/停止结果。
+3. 覆盖跨 attempt/session 重复 ID、开始/结果缺项、明确空与未上报、凭据遮盖/不透明参数、非 UTF-8 stderr、截断、失败终态用量、额度/限流文本、正常结果含 quota 字样，以及 archive 读回一致性。
+4. 交付准确提交/版本/wheel SHA、字段样例与能力边界后，消费方才删除新执行路径的原始流解码；联合 Claude/Codex MCP 与 code_change 验收另行执行。本节不授权本轮直接实现或发布。
+
+### 6.5 MCP 独立比较继续复用 launch
+
+`configuration.mcp_connection_sha256` 是请求映射侧摘要，不能单独充当最终命令证据。消费方已确认：独立预期与同次 `launch.parsed` 可见结构比较，并逐项核对 **`launch.redactions` 中 `/parsed/...` 位置的原值规范 JSON 摘要**；缺标记、错位、额外/缺失字段或摘要不同均失败。该办法可覆盖实际脱敏内容，本项无需新造连接摘要接口。`argv_sha256`/文件整份 SHA 也不能冒充每个连接对象摘要。此处保持启动字段映射在消费方，不复制 preset 工具表。

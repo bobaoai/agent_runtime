@@ -1,6 +1,6 @@
 # 外部接入、调用输入与静态检查
 
-本文描述 dev8 本地候选的公开接入合同；显式业务环境与静态检查从 dev5 起提供。不要求接入方读取 Runtime 内部模块或历史维护计划。CLI 完整参数见 [CLI 参考](cli.md)，Python 签名见 [API 参考](python-api.md)。
+本文描述本次 dev7 修订候选的公开接入合同；显式业务环境与静态检查从 dev5 起提供。不要求接入方读取 Runtime 内部模块或历史维护计划。CLI 完整参数见 [CLI 参考](cli.md)，Python 签名见 [API 参考](python-api.md)。
 
 ## 宿主与 Worker 的接入顺序
 
@@ -27,7 +27,7 @@
 
 这些是系统宿主绑定，不通过 `--agent-env` / `agent_environment` 或 MCP 环境选择来覆盖。它们不出现在业务 `environment_selection` 中；该字段不能用作实际账号身份的证明。Python API 的宿主绑定来自 Runtime 进程环境；多个账号的并发调用应由调用方使用各自固定环境的独立 Runtime 进程，不靠并发修改全局 `os.environ`。
 
-dev8 的 setup 版本/登录/MCP 配置探针与执行准备共用按 Provider 过滤的宿主基础环境。父进程的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、Worker 自身密钥等不会隐式传入探针，也不会借这些变量让未登录的账号目录通过门禁。实际执行在相同基础上另外加入显式选择的业务/MCP 变量和 Runtime 私有临时目录；这不表示 setup 会模拟这些附加配置的授权结果。
+本次 dev7 修订的 setup 版本/登录/MCP 配置探针与执行准备共用按 Provider 过滤的宿主基础环境。父进程的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、Worker 自身密钥等不会隐式传入探针，也不会借这些变量让未登录的账号目录通过门禁。实际执行在相同基础上另外加入显式选择的业务/MCP 变量和 Runtime 私有临时目录；这不表示 setup 会模拟这些附加配置的授权结果。
 
 账号目录是否已存在、是否与 Worker 的 work_root/project_root/清理目标重叠，由拥有这些目录及清理操作的 Worker 校验。Runtime 不拥有账号目录、不复制认证模板，也不递归快照或哈希宿主账号目录。原生 CLI 仍会读取其配置；Codex 现有 `mcp list` 探测用于隔离未选择连接，不等于账号目录内容审计。
 

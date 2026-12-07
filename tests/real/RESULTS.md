@@ -4,6 +4,27 @@ Latest validation date: 2026-12-07, Asia/Shanghai. Earlier sections retain their
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
 
+## dev7 revised candidate: version retained at user request (2026-12-07)
+
+The user requested dev7 directly. This candidate retains all fixes from `bba76db`
+and changes only the package version constant in production source, from dev8 to
+**0.3.0.dev7**. It does not revert execution behavior. The earlier dev7/dev8 wheels
+remain unchanged; identify this revision by its delivery commit and SHA, not the
+version string alone.
+
+- **3 distribution checks passed** (`dev7-revised-distribution.xml`). Installed
+  static check, filtered host environment and invalid Codex-home rejection were
+  checked again (`dev7-revised-candidate/installed-proof.json`). No model was called.
+- Production module comparison with `bba76db` confirms only `__version__` changed.
+  The previous 464-case/full-PG and two-model-call validation below remains evidence
+  for that identical execution logic; it was not rerun under the new version label.
+- Wheel: `.scratch/dev7-revised-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+  SHA-256: `82373faf9851b58b88b7119eec964aaa40c8dfd40947628bb1d4b27beb5a6538`.
+
+The proposed `runtime_tool_trace_v2` in the maintenance design is **not implemented
+or included**. Current tools inspection remains v1. No shared installation or
+publication occurred.
+
 ## dev8 local revision: shared setup/execution host environment (2026-12-07)
 
 Review of `7dc04eb` found that dev7's account-variable fix did not close the whole
