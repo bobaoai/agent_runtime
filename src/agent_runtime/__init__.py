@@ -18,11 +18,11 @@ only until an API is accessed:
 """
 from importlib import import_module
 
-__version__ = "0.3.0.dev4"
+__version__ = "0.3.0.dev7"
 _EXPORTS = {
     "TaskDefinition": "definitions", "register_task": "definitions", "load_task": "definitions",
     "task_from_source": "definitions", "load_selection": "definitions", "task_selection": "definitions",
-    "run_task": "runtime", "inspect_test_run_record": "run_records",
+    "run_task": "runtime", "check_task": "call_inputs", "inspect_test_run_record": "run_records",
     "list_local_runs": "run_records", "extract_tool_trace": "trace",
     "discard_local_attempts": "run_records",
     "PostgresTaskDefinitionStore": "task_store", "task_definition_ddl": "task_store",

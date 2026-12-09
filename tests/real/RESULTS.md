@@ -1,8 +1,313 @@
 # Real CLI acceptance results
 
-Latest validation date: 2026-12-04, Asia/Shanghai. Earlier sections retain their original evidence.
+Latest validation date: 2026-12-08, Asia/Shanghai. Earlier sections retain their original evidence.
 Original full-run baseline: `0b89a6c` (no OS sandbox by default), following review fixes
 in `6d99bfe` and the minimal rewrite in `d986937`.
+
+## dev7 tool-trace v2 candidate (2026-12-08)
+
+New executions persist `record.tool_trace` with schema `runtime_tool_trace_v2`
+before final sealing. It covers scoped call identities/requests/MCP names, native
+initialization/model/usage events, stdout errors and stderr diagnostics. Reading
+through API/inspect/archive returns the saved facts; historical records keep v1.
+Projection failure does not replace execution or stop results. The public field
+contract is [tool-trace.md](../../docs/reference/tool-trace.md).
+
+Validation retained under `.scratch/`:
+
+- **488 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`trace-v2-delivery-full.xml`). Both new v2
+  snapshots and old dev24 records/archive fixtures were covered. The server stopped.
+- **45 focused cases passed** (`trace-v2-final-focused.xml`) before the final full
+  run: conflicting/missing identities, explicit sessions and Attempt boundaries,
+  reported empty versus missing requests/init fields, credential/URL/argument
+  redaction, non-UTF-8 data, malformed/unknown events, finite budgets, failure usage,
+  cancellation, snapshot faults, immutable replay and old-record reads. A named
+  native fixture also exercised an actual nonzero subprocess exit with stderr and
+  reported modelUsage; it is not counted as a real model call.
+- **Four real installed calls passed** (`trace-v2-real.xml`, 58.31s): Claude/Codex
+  each ran non-native code_change and selected-MCP tasks after actual native login
+  gates. Business file changes and independent MCP server audit checks remained.
+  The saved v2 MCP request `{}`, server/tool, identity/status and source locations
+  were checked; Claude initialization fields and modelUsage were compared directly
+  to raw native events. The real runner was not replaced (MCP tests retain the
+  existing pass-through launch observer).
+- The final byte-budget review found one bug: a discarded, incomplete stdout line
+  did not consume the shared budget, leaving bytes available for stderr. Its red
+  regression is `trace-v2-budget-red.xml`. The correction is in the final full run.
+  The four live calls preceded this bounded-input correction; all fields of their
+  saved projections compare equal when recomputed by the final implementation
+  (`trace-v2-candidate/final-projection-equivalence.json`). No additional model
+  calls were made for that correction.
+- The **final wheel's installed inspect.exe** read all four records identically.
+  Its installed Python archive API saved them to real isolated PG and read the
+  same v2 objects by both receipt and archive_id; legacy inspect stayed v1.
+  Evidence: `trace-v2-final-candidate/installed-readback/proof.json`. Owned schemas
+  were dropped and the server stopped; no central database or archive.exe/wscred
+  acceptance is implied.
+- First run `trace-v2-first.xml` retains 29 passes / 3 fixture failures: the new
+  lifecycle tests omitted an explicit native program path. The fixtures now pass
+  the test interpreter, retaining normal validation. Earlier full runs (485/487)
+  remain separately recorded rather than replacing the final 488-case result.
+
+Final local wheel:
+`.scratch/trace-v2-final-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+SHA-256: `5312ff70c9526ed80e772963c3048132e7b87ce7fcb695ddc1f7c388a3657b74`.
+Version remains dev7 at the user's request; all prior same-version wheels are
+unchanged. Use the exact delivery commit/SHA and v2 schema to identify capability.
+
+Not covered: a new AGY model invocation, a full three-provider/preset/tool matrix,
+authenticated account identity, central deployment, or Eval Kit's independent
+Worker/Relay acceptance. Model billing/usage and scheduler pause/retry decisions
+remain consumer responsibilities. No push, merge, shared upgrade or release.
+
+## dev7 revised candidate: version retained at user request (2026-12-07)
+
+The user requested dev7 directly. This candidate retains all fixes from `bba76db`
+and changes only the package version constant in production source, from dev8 to
+**0.3.0.dev7**. It does not revert execution behavior. The earlier dev7/dev8 wheels
+remain unchanged; identify this revision by its delivery commit and SHA, not the
+version string alone.
+
+- **3 distribution checks passed** (`dev7-revised-distribution.xml`). Installed
+  static check, filtered host environment and invalid Codex-home rejection were
+  checked again (`dev7-revised-candidate/installed-proof.json`). No model was called.
+- Production module comparison with `bba76db` confirms only `__version__` changed.
+  The previous 464-case/full-PG and two-model-call validation below remains evidence
+  for that identical execution logic; it was not rerun under the new version label.
+- Wheel: `.scratch/dev7-revised-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+  SHA-256: `82373faf9851b58b88b7119eec964aaa40c8dfd40947628bb1d4b27beb5a6538`.
+
+The proposed `runtime_tool_trace_v2` in the maintenance design is **not implemented
+or included**. Current tools inspection remains v1. No shared installation or
+publication occurred.
+
+## dev8 local revision: shared setup/execution host environment (2026-12-07)
+
+Review of `7dc04eb` found that dev7's account-variable fix did not close the whole
+boundary: setup probes still inherited every parent environment variable while
+execution used a whitelist. Codex account validation also differed between setup
+and execution, and both PG task readers omitted the newly forwarded Claude name.
+The earlier assessment that only documentation needed changing was incomplete.
+
+Setup version/login/Codex-MCP probes and fresh execution now share the same
+Provider-scoped host-environment function. Explicit business/MCP selections and
+private execution temporary directories remain separate additions. Both explicit
+CLAUDE_CONFIG_DIR and CODEX_HOME must be absolute and nonempty for their selected
+provider; absent CODEX_HOME uses the same existing default in both paths. PG task
+readers use the union of the same Provider key table before DSN construction or
+connection. No new public API, credential forwarding permission or account store
+was added.
+
+Validation:
+
+- **10 failures before the fix** (`dev8-review-red.xml`), using named substitute
+  probes for API-key-dependent login, cross-provider filtering, Codex default and
+  invalid directory cases, and both PG collision paths. **151 focused cases
+  passed** after the fix (`dev8-focused.xml`).
+- **464 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`dev8-full.xml`). The test server was stopped.
+- **Actual native Claude login false positive reproduced in installed dev7:**
+  setup pointed at an empty owned account directory while its parent contained
+  a synthetic, unusable ANTHROPIC_API_KEY and Worker canary. It returned prepared,
+  logged_in, auth_method=api_key and exit 0. With the same directory and synthetic
+  parent, installed dev8 returned incomplete, not_logged_in, auth_method=none,
+  nonempty missing and exit 1. Native auth using dev8's final execution environment
+  also returned loggedIn=false/exit 1. This involved **zero model calls and no real
+  API key**. Both installed PG reader paths rejected a CLAUDE_CONFIG_DIR/DSN name
+  collision before connecting. Evidence: `dev8-candidate/installed-audit/proof.json`.
+- Installed dev8 setup confirmed actual Codex login using the explicitly bound
+  existing directory even with synthetic, unselected parent API keys present.
+  Four invalid CODEX_HOME values (empty, whitespace, relative, drive-relative)
+  failed setup before writes; public check named `/config/CODEX_HOME` and created
+  no root. Evidence: `dev8-candidate/installed-audit/codex-proof.json`.
+- **Two actual installed model calls passed** (`dev8-real.xml`): Codex R-22 API
+  environment/nonce and Claude R-23 account/Git Bash/script. Native login was
+  confirmed first, the real runner was used, OS process environment observations
+  and business output assertions remained intact. Records under `dev8-real/`.
+
+Wheel: `.scratch/dev8-candidate/agent_runtime_core-0.3.0.dev8-py3-none-any.whl`.
+SHA-256: `c2a276ba61a8e7b17735b2075f0cd5ad4a85622fc94663d65f2a867ae18df8df`.
+It was built from a clean copy and installed in a new private venv. Earlier
+candidate wheels remain unchanged; shared Runtime remains dev2. No push, merge,
+release, central deployment or consumer source change was performed.
+
+Not covered: a new AGY model call, full provider/tool matrix, authenticated account
+identity attestation, or consumer Worker acceptance. CLI version text was not
+changed: setup retains its first-line limit, execution retains full trimmed text;
+the public documentation now specifies consistent comparison by consumers.
+
+## dev7 local revision: Claude account-directory binding (2026-12-07)
+
+Fable's external report tested dev5, not dev6. Runtime independently reproduced
+the missing `CLAUDE_CONFIG_DIR` in the **installed dev6** startup environment
+without model calls (`dev7-candidate/dev6-binding-reproduction.json`). Setup used
+the parent environment while execution filtered this system binding out.
+
+The fix adds that name only to Claude's host environment and to Runtime's reserved
+names, rejecting business/MCP selection overrides. Shared setup/check/run validation
+requires an explicitly set directory to be nonempty and absolute; relative paths
+would otherwise depend on setup versus execution cwd. An omitted binding still
+follows the native default; no fallback account, credential copy or login attempt
+is introduced. Existing `CLAUDE_CODE_GIT_BASH_PATH` forwarding and permissions are
+unchanged; deployment owns the actual Git installation binding.
+
+Validation:
+
+- Nine new regressions failed before implementation (`dev7-binding-red.xml`).
+  The first focused run retained four failures from an overbroad test assertion
+  that rejected even run's existing request lock directory. The assertion now
+  distinguishes zero-write setup/check from run's no-Provider/no-run-record
+  failure. **93 focused cases passed** (`dev7-focused-final.xml`).
+- **454 passed, 0 failed, 0 skipped**, including **15 real isolated PG cases**
+  and distribution checks (`dev7-full.xml`). The test server was stopped.
+- **Installed dev7, empty account directory, zero model calls:** actual setup
+  reported not_logged_in/exit 1; the native auth status command using the final
+  run environment also returned loggedIn=false/exit 1. The directory binding
+  remained present. Public static check correctly stayed valid: it does not
+  attest login. Evidence: `dev7-candidate/account-rejection/proof.json`.
+- **One actual installed Claude call passed** (R-23, `dev7-real.xml`, 17.25s).
+  The test explicitly bound the already-used default Claude directory and the
+  installed Git for Windows `bin/bash.exe`, confirmed actual setup login, then
+  ran a non-native code_change task with `python *` permission. It observed both
+  bindings in the native PID's OS environment, found Bash in the raw Claude init
+  tool list, verified an actual Bash tool-use event, and checked the unchanged
+  script's nonce and environment output. No runner replacement or account retry
+  was used. Evidence: `dev7-real/claude-host-binding-proof.json` and its record.
+
+Wheel: `.scratch/dev7-candidate/agent_runtime_core-0.3.0.dev7-py3-none-any.whl`.
+SHA-256: `e212a02c9dedf85f79f391586451f221b9712b8e1baf7ba4bdbff3a327772154`.
+Built from a clean source copy and installed in a separate venv; previously
+delivered dev5/dev6 wheels remain unchanged. No shared installation, consumer
+source, publishing or central database change occurred.
+
+Limits: this proves directory propagation and observed native behavior, **not the
+identity of the account that authenticated the model request**. It does not newly
+repeat Fable's Git Bash-versus-PowerShell Worker comparison or establish Claude's
+internal Git discovery algorithm. Launch matched remains an assembly statement;
+actual tool availability/use requires native events and task evidence. Full
+cross-provider/tool acceptance and consumer review remain separate.
+
+## dev6 local revision: setup status and consumer-boundary audit (2026-12-07)
+
+The consumer's protocol/linter review requested a Runtime-only audit of setup,
+shared input checks, limits, static-call side effects and provider scope. Exactly
+one product defect was reproduced: Claude `auth status --json` could exit nonzero
+while printing `loggedIn: true`, and setup incorrectly reported a ready login.
+Two production lines now return `login=unknown` for that contradictory result;
+the existing caller reports `status=incomplete`, nonempty `missing` and exit 1.
+No new API, consumer adapter, permission range or fallback was added.
+
+Validation:
+
+- Before the fix, **2 failed / 4 passed** in `dev6-auth-red.xml`, using named
+  synthetic native CLI responses (exit 1 and 7 with true). After the fix,
+  **102 focused cases passed** in `dev6-boundaries.xml`.
+- **444 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and distribution checks (`dev6-full.xml`). The server was stopped.
+- Built a new **0.3.0.dev6** wheel from a clean copy and installed it in a fresh
+  private venv. Installed setup.exe probed the actual bound Claude/Codex programs
+  and login status (explicit Codex home); both returned prepared, logged_in and
+  empty missing. Synthetic direct-MCP references were imported without data
+  calls. Their normalized environment_keys matched both the saved public config
+  and installed `load_runtime_config` readback. A missing selected connection
+  still returned incomplete/exit 1 despite valid login. A separate synthetic
+  native launcher returning exit 7 plus true returned unknown/exit 1 through the
+  installed console. Evidence: `dev6-candidate/installed-audit/proof.json`.
+  These are setup/login checks, **zero model and zero MCP data calls**.
+
+Audit disposition:
+
+| Item | Result and existing public contract |
+| --- | --- |
+| Setup failure/login/MCP readback | Login exit-code defect fixed above. Check exit/status/missing/providers; read selected `environment_keys` from `root/.runtime/config.json` or `load_runtime_config(root)`. The setup MCP report describes actions, not the final config. |
+| Common check/run validation | Already shared through `prepare_inputs` and fresh-start `resolve_startup`. CLI check identifies unreadable/malformed input at `/input`; parsed content/schema errors at `/input_payload/...`, with JSON Pointer escaping. New regressions check these paths. |
+| Counts and byte limits | Already enforced: 64 deliverables, 32 context entries, 1024 UTF-8 bytes per context string, 16 KiB canonical context JSON, reserved credential keys and positive non-bool capture budgets. Added boundary acceptance/rejection and check/run parity tests. Total capture budget may be smaller than per-file budget; they are independent upper bounds. |
+| Static side effects and execution evidence | Static checks of selected Claude/Codex MCP configurations run with process creation forbidden and unchanged filesystem. Final argv/files/environment selection code is unchanged from dev5, whose actual API/CLI calls, inspect and PG readback remain documented below. |
+| AGY versus consumer scope | Existing Runtime capability endpoint remains `inspect --providers` / `provider_capabilities()`. AGY MCP remains rejected; its login status is not_verified. Eval Kit's narrower Claude/Codex scope does not remove Runtime capability or require a new adapter here. |
+
+Wheel: `.scratch/dev6-candidate/agent_runtime_core-0.3.0.dev6-py3-none-any.whl`.
+SHA-256: `e8d073625d3ef913b67b081926b303cec399b86f36c5c634bc5570b322df02ee`.
+The previously delivered dev5 wheel remains byte-for-byte unchanged. Both are
+local candidates; no push, merge, release, shared upgrade or consumer edit occurred.
+
+Not reverified on dev6: model invocations (unchanged execution code), full real
+provider/tool matrix, AGY login/model behavior, MCP endpoint authorization, or
+central deployment. Consumer protocol/schema/linter and lease-state defects stay
+with Eval Kit. Its independent acceptance is not implied by this Runtime audit.
+
+## dev5 candidate: explicit business environment and shared static checks (2026-12-07)
+
+Code candidate: `cc572fb70fb1469c6900c2089f1c146ded2f7252`, version
+`0.3.0.dev5`. This is local delivery only: no push, merge, release or shared
+installation upgrade. Shared Python was independently checked with `-I` and
+remains `0.3.0.dev2`. No consumer or governance source was changed.
+
+The candidate fixes launch snapshot redaction/fidelity and registration argument
+consumption, validates native definition envelopes, and adds `--agent-env` /
+`agent_environment` and `--check` / `check_task`. The static check and execution
+share validation; `valid=true` does not attest login, future availability, model
+execution or tool use. See [call inputs](../../docs/reference/call-inputs.md).
+
+Validation retained under `.scratch/`:
+
+- **424 passed, 0 failed, 0 skipped**, including **15 real isolated PostgreSQL
+  cases** and all distribution tests (`dev5-full-final.xml`, 72.84s). The isolated
+  server was stopped; no central database was touched.
+- **96 focused checks passed** (`dev5-candidate-focused.xml`): input checks,
+  envelope/explicit argument rejection, scoped secret handling, snapshot fidelity,
+  Windows environment identity, setup preflight and provider capabilities.
+  The earlier `dev5-red.xml` retains **26 failures / 7 passes** before the fixes;
+  `dev5-input-edge-red.xml` retains four additional boundary failures. The final
+  suite includes their regressions. Initial compatibility fixture failures are
+  retained in `dev5-shared-initial.xml`; the fixtures now supply required MCP
+  variables and omit Codex-only mode for other providers, without relaxing checks.
+- Fresh installed console entrypoints registered a validated envelope and returned
+  `runtime_call_check_v1`, rejected reserved `PATH` with exit 1, and created no
+  run/Attempt. This made zero model calls. Evidence:
+  `dev5-candidate/installed-check/proof.json`.
+- **Four real installed calls passed**, Claude and Codex through both the Python
+  API and native `agent-runtime-test-run.exe`: `dev5-real-env.xml` (2 API cases)
+  and `dev5-real-cli.xml` (2 CLI cases). The real tests are retained as R-22 in
+  `test_real_call_inputs.py`. Native login status was checked in the same bound
+  account/home environment before each model call. The runner was not replaced.
+  `psutil` read the native CLI PID's actual OS environment: a short value `1`, an
+  empty value, a synthetic canary and Unicode/newline/literal `${...}` values all
+  arrived unchanged; an unselected parent variable was absent. Evidence retains
+  only match booleans. Nonce output, completion/seal, usage, selection metadata,
+  intact stdin digest and absence of the canary in the record were checked.
+  Raw records and OS observations: `dev5-real/` and `dev5-real-cli/`.
+- Installed `agent-runtime-inspect.exe --view launch` read all four real records
+  and returned identical launch and environment-selection fields, without model
+  calls (`dev5-candidate/installed-inspect.json`).
+- Installed registry/test-run console entrypoints loaded a task from real
+  isolated PG and passed `--definition-store ... --check` without creating a run.
+  The installed **Python archive API** then saved the two actual API-run records
+  and read their unchanged `launch` and `environment_selection` by both receipt
+  and archive_id. Evidence: `dev5-candidate/pg-installed/proof.json`.
+  This is not a claim of archive.exe/wscred/central-PG acceptance. Temporary test
+  schemas were dropped and the isolated server stopped.
+
+Immutable candidate wheel:
+`.scratch/dev5-candidate/agent_runtime_core-0.3.0.dev5-py3-none-any.whl`, SHA-256
+`744dc14ca99804afd3cfa1b08c9974b3d3e376275ea8f746160bc8cb949f0b53`.
+It was built from a clean source copy; the first in-repo preview build was rejected
+because stale `build/lib` included removed legacy modules. That preview was never
+handed off or installed. The delivered wheel excludes those directories and its
+Python modules match the code candidate after newline normalization. Later test
+and documentation commits do not replace this wheel.
+
+Eval Kit independently reports 1,653 inputs passing its preparation path and a
+real Claude startup workflow passing with its nonempty skill, business Python,
+explicit environment and final-launch checks. Its evidence is owned by that
+project; these reports are not added to Runtime's test counts.
+
+Not covered by this delivery: a new AGY model invocation or a full rerun of the
+three-provider real matrix, physical OneDrive hydration, desktop Codex alpha,
+central deployment, and Eval Kit's own full Codex/tool checks. R-22 covers actual
+process environment delivery, not every business tool's behavior. Existing AGY
+unit/PG coverage and its explicit MCP rejection remain; static validation is not
+used to substitute for a confirmed login.
 
 ## dev4 candidate: parse and check the final launch input (2026-12-04)
 

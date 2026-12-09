@@ -495,6 +495,10 @@ def test_r06_mcp_data_exposes_only_declared_server(
         f"declared probe MCP server did not record a real call: {calls!r}"
     )
     assert not unselected_audit.exists(), "undeclared MCP server was unexpectedly invoked"
+    projected = [call for call in record["tool_trace"]["calls"] if call["mcp_server"] == "probe" and call["mcp_tool"] == "read_marker"]
+    assert len(projected) == 1 and projected[0]["association"] == "identified"
+    assert projected[0]["request"] == {"state": "available", "value": {}, "redactions": [], "reason": None}
+    assert projected[0]["status"] in {"completed", "returned"} and projected[0]["sources"]
     # These facts must come from Runtime's completed invocation, after control files close.
     import hashlib
     import json

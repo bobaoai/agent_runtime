@@ -82,9 +82,9 @@ def load_postgres_task(root, selection, *, database_url_env=None, schema=None):
         raise ValueError("invalid PostgreSQL release schema")
     if not database_url_env or database_url_env not in os.environ:
         raise ValueError("release database environment variable is not configured")
-    from .providers import ENVIRONMENT_KEYS
+    from .providers import PROVIDER_ENVIRONMENT_KEYS
     from .invocation.invocation_host_platform_selection import HOST_PLATFORM
-    forwarded = HOST_PLATFORM.provider_environment(os.environ, ENVIRONMENT_KEYS | {"CODEX_HOME", "CODEX_CA_CERTIFICATE"})
+    forwarded = HOST_PLATFORM.provider_environment(os.environ, set().union(*PROVIDER_ENVIRONMENT_KEYS.values()))
     forwarded_names = {key.upper() for key in forwarded}
     forwarded_names.update(key.upper() for entries in config.get("mcp_servers", {}).values()
                            for entry in entries.values() for key in entry["environment_keys"])

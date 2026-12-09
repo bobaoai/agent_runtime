@@ -1,10 +1,10 @@
 """Real native CLI end-to-end test configuration (zero FakeCLI, zero provider mocks).
 
 How to run:
-    # Fast smoke (~6 core real CLI scenarios, auto-discovers installed native .exe):
+    # Smoke subset (auto-discovers installed native .exe):
     python -B -m pytest -q -rs tests/real -m real_smoke
 
-    # Full real acceptance (all 16 scenarios):
+    # Full real acceptance (see README.md for current collection counts):
     python -B -m pytest -q -rs tests/real
 
     # Restrict to specific providers:

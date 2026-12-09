@@ -33,7 +33,11 @@ _FLAGS = {
     "codex_cli": {"--skip-git-repo-check", "--strict-config", "--ephemeral", "--json"},
     "antigravity_cli": {"--disable-slash-commands"},
 }
-_SECRET_KEYS = {"password", "passwd", "token", "bearer_token", "api_key", "secret", "authorization", "cookie"}
+_SECRET_KEYS = {"password", "passwd", "token", "bearer_token", "api_key", "secret", "authorization", "cookie",
+                "access_token", "auth_token", "x_api_key"}
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+_ENV_REFERENCE = re.compile(r"(?:(?:Bearer|Basic) )?\$\{[A-Za-z_][A-Za-z0-9_]{0,127}\}\Z", re.I)
+_REDACTED = "<redacted>"
 
 
 def launch_expectation(task, configuration, *, control, cwd, prompt, connections, timeout_seconds):
@@ -137,7 +141,7 @@ def _arguments(argv, transport):
             if key in options:
                 raise ValueError("duplicate native option")
             values = []
-            while i < len(argv) and not argv[i].startswith("--"):
+            while i < len(argv) and not argv[i].startswith("-"):
                 values.append(argv[i])
                 i += 1
             if not values:
@@ -182,11 +186,90 @@ def _differences(expected, actual, path=""):
 
 def _at_path(document, path):
     for key in path.split("/")[1:]:
+        if document == _REDACTED:
+            return _REDACTED
         document = document[key.replace("~1", "/").replace("~0", "~")]
     return document
 
 
-def capture_launch(call, expected, *, transport, control, cwd, timeout_seconds, secret_values=()):
+def _key(value):
+    return value.lower().replace("-", "_")
+
+
+def _credential_argument(value):
+    candidate = value
+    if candidate.startswith("-"):
+        name, separator, suffix = re.split(r"([=:])", candidate, maxsplit=1) if re.search(r"[=:]", candidate) else (candidate, "", "")
+        if separator and _key(name.lstrip("-")) in _SECRET_KEYS:
+            return _REDACTED
+        if separator:
+            candidate = suffix
+    if "://" in candidate:
+        try:
+            url = urlsplit(candidate)
+            if url.username is not None or url.password is not None or any(
+                    _key(key) in _SECRET_KEYS for key, _ in (*parse_qsl(url.query), *parse_qsl(url.fragment))):
+                return _REDACTED
+        except ValueError:
+            return _REDACTED
+    return value
+
+
+def _safe_mcp(value):
+    """Only native MCP credential locations; never scan environment values or public metadata."""
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for key, item in value.items():
+        if key == "mcpServers" and isinstance(item, dict):
+            result[key] = {name: _safe_mcp(entry) for name, entry in item.items()}
+        elif key == "env_http_headers":
+            result[key] = {name: text if isinstance(text, str) and _ENV_NAME.fullmatch(text) else _REDACTED
+                           for name, text in item.items()} if isinstance(item, dict) else _REDACTED
+        elif key == "bearer_token_env_var":
+            result[key] = item if isinstance(item, str) and _ENV_NAME.fullmatch(item) else _REDACTED
+        elif key == "env_vars":
+            result[key] = [text if isinstance(text, str) and _ENV_NAME.fullmatch(text) else _REDACTED
+                           for text in item] if isinstance(item, list) else _REDACTED
+        elif key in {"env", "headers", "http_headers"}:
+            result[key] = {name: text if isinstance(text, str) and _ENV_REFERENCE.fullmatch(text) else _REDACTED
+                           for name, text in item.items()} if isinstance(item, dict) else _REDACTED
+        elif _key(key) in _SECRET_KEYS:
+            result[key] = _REDACTED
+        elif key == "args" and isinstance(item, list):
+            result[key] = [_REDACTED if i and isinstance(item[i - 1], str) and item[i - 1].startswith("-")
+                           and _key(item[i - 1].lstrip("-")) in _SECRET_KEYS else
+                           _credential_argument(text) if isinstance(text, str) else text for i, text in enumerate(item)]
+        elif isinstance(item, str):
+            result[key] = _credential_argument(item)
+        else:
+            result[key] = item
+    return result
+
+
+def _safe_parsed(parsed, transport):
+    saved = json.loads(json_bytes(parsed))
+    if transport == "claude_cli" and "mcp" in saved["files"]:
+        saved["files"]["mcp"] = _safe_mcp(saved["files"]["mcp"])
+    if transport == "codex_cli":
+        for key, value in saved["options"].get("-c", {}).items():
+            if key.startswith("mcp_servers."):
+                saved["options"]["-c"][key] = _safe_mcp(value)
+    return saved
+
+
+def _marks(original, saved, path):
+    if json_bytes(original) == json_bytes(saved):
+        return []
+    if isinstance(original, dict) and isinstance(saved, dict):
+        return [row for key in original for row in _marks(original[key], saved[key],
+            path + "/" + key.replace("~", "~0").replace("/", "~1"))]
+    if isinstance(original, list) and isinstance(saved, list) and len(original) == len(saved):
+        return [row for i, (a, b) in enumerate(zip(original, saved)) for row in _marks(a, b, path + f"/{i}")]
+    return [{"path": path, "sha256": digest(json_bytes(original))}]
+
+
+def capture_launch(call, expected, *, transport, control, cwd, timeout_seconds):
     """Read the final argv/files and compare with the separately frozen request.
 
     Returns a JSON-safe record even on a parse failure. The caller must persist it
@@ -194,52 +277,12 @@ def capture_launch(call, expected, *, transport, control, cwd, timeout_seconds, 
     Raw argv never enters an error message. Inherited/discovered host configuration
     is outside this snapshot, as are environment values and provider-internal state.
     """
-    argv = list(call.argv)
+    argv = call.argv
     evidence = {"schema_version": "runtime_launch_v1", "transport": transport, "dispatch": "not_called",
-                "argv": None, "argv_sha256": digest(json_bytes(argv)), "files": [], "parsed": None,
+                "argv": None, "argv_sha256": digest(json_bytes(argv)) if isinstance(argv, list) and all(type(v) is str for v in argv) else None,
+                "files": [], "parsed": None,
                 "check": {"status": "invalid", "differences": []}, "redactions": []}
     location = "/argv"
-    secrets = sorted({value for value in secret_values if isinstance(value, str) and value}, key=len, reverse=True)
-
-    def hidden(value, path):
-        evidence["redactions"].append({"path": path, "sha256": digest(json_bytes(value))})
-        return "<redacted>"
-
-    def safe(value, path="", *, mcp=False):
-        if isinstance(value, dict):
-            result = {}
-            for key, item in value.items():
-                child = path + "/" + key
-                if mcp and (key.lower() in _SECRET_KEYS or key in {"env", "headers", "http_headers"}):
-                    # Native environment references remain useful, without resolving them.
-                    if isinstance(item, dict):
-                        result[key] = {name: safe(v, child + "/" + name) if isinstance(v, str) and "${" in v
-                                       else hidden(v, child + "/" + name) for name, v in item.items()}
-                    else:
-                        result[key] = hidden(item, child)
-                else:
-                    result[key] = safe(item, child, mcp=mcp or key == "mcpServers" or key.startswith("mcp_servers."))
-            return result
-        if isinstance(value, list):
-            result = []
-            for i, item in enumerate(value):
-                prior = (value[i - 1].lstrip("-").lower().replace("-", "_")
-                         if i and isinstance(value[i - 1], str) and value[i - 1].startswith("-") else "")
-                result.append(hidden(item, path + f"/{i}") if mcp and path.endswith("/args") and prior in _SECRET_KEYS
-                              else safe(item, path + f"/{i}", mcp=mcp))
-            return result
-        if isinstance(value, str):
-            if any(secret in value for secret in secrets):
-                return hidden(value, path)
-            if mcp:
-                if re.match(r"(?i)^--?(password|passwd|token|api[-_]key|secret|authorization|cookie)[=:]", value):
-                    return hidden(value, path)
-                if "://" in value:
-                    url = urlsplit(value)
-                    if url.username or any(key.lower() in _SECRET_KEYS for key, _ in parse_qsl(url.query)):
-                        return hidden(value, path)
-            return value
-        return value
 
     try:
         parsed, encoded = _arguments(argv, transport)
@@ -264,26 +307,31 @@ def capture_launch(call, expected, *, transport, control, cwd, timeout_seconds, 
                 raise ValueError("control file exceeds snapshot budget")
             content = _json(body) if format_ == "json" else body.decode("utf-8")
             parsed["files"][role] = _agent_document(content) if role == "agent" else content
-            sanitized = safe(content, "/files/" + role, mcp=role == "mcp")
+            sanitized = _safe_mcp(content) if role == "mcp" else content
+            evidence["redactions"].extend(_marks(content, sanitized, f'/files/{len(evidence["files"])}/content'))
             evidence["files"].append({"role": role, "path": path, "format": format_, "sha256": digest(body),
                 "redacted": sanitized != content,
                 "content": body.decode("utf-8") if sanitized == content else
                            json_bytes(sanitized).decode() if format_ == "json" else sanitized})
         differences = _differences(expected, parsed)
-        evidence["parsed"] = safe(parsed, "/parsed")
-        safe_expected = safe(expected, "/expected") if differences else None
+        evidence["parsed"] = _safe_parsed(parsed, transport)
+        evidence["redactions"].extend(_marks(parsed, evidence["parsed"], "/parsed"))
+        safe_expected = _safe_parsed(expected, transport) if differences else None
         # Redact structured arguments before serializing them back to their native syntax.
-        saved_argv = safe(argv, "/argv")
+        saved_argv = list(argv)
         for index, (name, value) in encoded.items():
-            sanitized = safe(value, f"/argv/{index}", mcp=name is not None and name.startswith("mcp_servers."))
+            sanitized = _safe_mcp(value) if name is not None and name.startswith("mcp_servers.") else value
             if sanitized != value:
                 saved_argv[index] = (name + "=" + _toml(sanitized)) if name is not None else json_bytes(sanitized).decode()
+                evidence["redactions"].extend(_marks(value, sanitized, f"/argv/{index}"))
         evidence["argv"] = saved_argv
         evidence["check"] = {"status": "mismatch" if differences else "matched", "differences": [
             {**row, **{key: _at_path(document, row["path"]) for key, document in
                       (("expected", safe_expected), ("actual", evidence["parsed"])) if key in row}} for row in differences]}
+        evidence["redactions"].extend(_marks(differences, evidence["check"]["differences"], "/check/differences"))
     except (ValueError, TypeError, KeyError, IndexError, OSError) as exc:
         # A malformed value cannot be safely decoded/redacted: retain its digest only.
+        evidence.update(argv=None, parsed=None, files=[], redactions=[])
         evidence["check"] = {"status": "invalid", "differences": [{"path": location, "kind": "unreadable_or_invalid",
             "error_type": type(exc).__name__}]}
     return evidence

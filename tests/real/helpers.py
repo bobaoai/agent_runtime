@@ -17,7 +17,7 @@ import uuid
 
 import pytest
 
-from agent_runtime import setup_runtime
+from agent_runtime import setup_runtime, inspect_test_run_record
 from agent_runtime.definitions import json_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -99,6 +99,19 @@ def assert_completed_record(
     attempt_log = record["execution_log"]["attempts"][0]["provider_log"]
     raw_stdout = base64.b64decode(attempt_log["raw_streams"]["stdout"]["data"])
     assert len(raw_stdout) > 0, "real CLI captured empty stdout"
+    trace = record["tool_trace"]
+    assert trace["schema_version"] == "runtime_tool_trace_v2"
+    assert inspect_test_run_record(record, view="tools")["tools"] == trace
+    assert trace["attempts"][0]["capture"]["stdout"]["byte_count"] == len(raw_stdout)
+    if transport == "claude_cli":
+        import json
+        events = [json.loads(line) for line in raw_stdout.splitlines() if line.strip()]
+        initial = next(event for event in events if event.get("type") == "system" and event.get("subtype") == "init")
+        actual = trace["attempts"][0]["initializations"][0]
+        for key in ("model", "tools", "mcp_servers", "skills", "plugins"):
+            assert actual[key] == initial.get(key), key
+        terminal = next(event for event in events if event.get("type") == "result")
+        assert trace["attempts"][0]["usage_events"][-1]["model_usage"] == terminal.get("modelUsage")
 
     # Reported usage must be non-empty and carry at least one positive token count
     usage = record.get("usage")

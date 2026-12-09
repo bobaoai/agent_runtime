@@ -1,6 +1,6 @@
 # Python API 权威参考手册
 
-`agent_runtime` 顶层包通过惰性 `__getattr__` 导出 **25 个**公共符号（`__all__`）。直接 `import agent_runtime` 仅依赖 Python 标准库，不会提前加载 `jsonschema` 或可选依赖 `psycopg`。源码内全部公共函数与类的 docstring 保持英文原样。
+`agent_runtime` 顶层包通过惰性 `__getattr__` 导出 **26 个**公共符号（`__all__`）。直接 `import agent_runtime` 仅依赖 Python 标准库，不会提前加载 `jsonschema` 或可选依赖 `psycopg`。源码内全部公共函数与类的 docstring 保持英文原样。
 
 ---
 
@@ -13,7 +13,7 @@
 | `TaskDefinition` | `@dataclass(frozen=True) TaskDefinition(task_id, version, prompt, input_schema, output_schema, preset="structured_output", mcp_connections=(), output_mode="native_structured_output", metadata={})` | 提供 `.validate()`、`.as_dict()`、`.sha256`、`TaskDefinition.from_dict(doc)`；Schema 违规或 Preset/MCP 不匹配抛 `ValueError` |
 | `register_task` | `register_task(root: Path, task: TaskDefinition) -> dict` | 返回 `{"task", "path", "selection"}`；同版本同内容幂等，同版本不同内容抛 `ValueError` |
 | `load_task` | `load_task(root: Path, task_id: str, version: str \| None = None) -> TaskDefinition` | 优先读 `.runtime/tasks/`，回退只读兼容 `dev24` 定义；缺失抛 `FileNotFoundError`，哈希失配抛 `ValueError` |
-| `task_from_source` | `task_from_source(source: Path, *, version: str, preset="file_review", task_id=None, mcp_connections=()) -> TaskDefinition` | 从 `module_registration.json`（v2/v3/v4）或 `runtime_task_definition_v1` 构造并校验 `TaskDefinition` |
+| `task_from_source` | `task_from_source(source: Path, *, version: str, preset=None, task_id=None, mcp_connections=None) -> TaskDefinition` | 目录/registration 来源省略 preset 时仍用 file_review；原生定义先验封套/声明摘要，再应用版本。其他显式参数必须与文件一致，否则拒绝；None 与显式空连接分开。 |
 | `task_selection` | `task_selection(root, task) -> dict` | 生成绑定本机 `root` 的 `runtime_task_selection_v1` 字典 |
 | `load_selection` | `load_selection(root, selection) -> TaskDefinition` | 接收路径或字典，支持本地 Selection、PG Selection 与历史 dev24 Selection，强制核验内容摘要 |
 
@@ -35,6 +35,8 @@
 | `setup_runtime` | `setup_runtime(root: Path) -> tuple[Path, ...]` | 幂等安装／升级 3 个内置操作 Skills 并写入 `.runtime/setup.json`；发现未受管的同名本地改写抛 `ValueError` 且不写入；返回实际变更路径元组 |
 | `load_runtime_config` | `load_runtime_config(root: Path) -> dict[str, object]` | 只读解析 `root/.runtime/config.json`（缺失时返回默认结构），返回 `provider_cli_paths`、`read_only_dependencies`、`attempt_workspace_root`、`mcp_servers`、`release_stores`、`run_archive` |
 
+`setup_runtime()` 只负责 Runtime 根的操作 Skills 与托管文件，**不发现原生程序、不探测登录，也不返回 setup CLI 的 providers 报告**。需要准备/登录事实时，调用同一安装环境的 `agent-runtime-setup`；不要把 Python 函数返回的路径元组当作登录门禁。版本、账号环境、准备与执行的衔接见 [外部接入合同](call-inputs.md)。
+
 ---
 
 ## 3. 单次任务执行与 Provider 能力（`agent_runtime.runtime` / `agent_runtime.providers`）
@@ -54,7 +56,7 @@ run_task(
     cli_path=None,
     project_directory=None,
     native_project=False,
-    codex_execution_mode="host",
+    codex_execution_mode=None,
     command_permits=(),
     material_root=None,
     materials=(),
@@ -66,12 +68,23 @@ run_task(
     context_refs=None,
     max_deliverable_bytes=64 * 1024 * 1024,
     max_deliverable_total_bytes=256 * 1024 * 1024,
+    agent_environment=None,
     process_runner=run_cli_process,
 ) -> dict
 ```
 
 - **返回值**：权威 `runtime_run_record_v1` 字典（同时落盘在 `record["record_path"]` 与 Attempt 副本中），包含 `status`、`output`、`failure_detail`、`usage`、`usage_format`、`run_timeout_seconds`、`execution_parameter_sources`、`configuration`（含 `mcp_connection_sha256`）、完成最终组装时的 `launch`（[启动内容契约](launch.md)）、`execution_host`、`context_refs`、`process`、`execution_log`、`attempt_workspaces` 及声明时的 `deliverables` / `deliverable_limits`。
 - **关键异常**：前置参数／Schema／路径／`request_id` 冲突抛 `ValueError`；`request_id` 对应前次运行仍在执行或停止未确认抛 `RuntimeError`；进程运行期失败、超时与取消被记录在返回字典中而非直接上抛。
+
+`agent_environment` 是显式字符串映射；新记录的 `environment_selection` 只保存名字、来源和选择者。Codex 执行模式省略时仍为 host，其他 Provider 不接受显式 Codex 专属选项。
+
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` 从 Runtime 进程的系统环境绑定，不是 `agent_environment` 的业务键；不同账号并发时由宿主隔离进程环境。原始记录还保存 `runtime_version` 与原生 CLI 版本；各项准备/执行事实的准确字段路径见 [运行事实字段表](call-inputs.md#运行事实的公开字段)。
+
+本次候选新运行还返回并持久化 `tool_trace`（v2），包括失败和取消时的已捕获事实。投影失败只在该字段中标为解释不完整，不替换原运行 status/failure_detail；完整字段见 [执行事实合同](tool-trace.md)。
+
+### `check_task`
+
+`check_task(root, task, input_payload, ...)` 接收上述执行输入参数，但不接收执行器、取消回调或进度回调。它与 run_task 共用校验，返回 `runtime_call_check_v1` 的 `valid/errors/environment_selection`，不创建运行现场或调用 Provider；登录仍由调用方先确认。selection 通过现有 `load_selection` 加载。完整字段和限制见 [调用输入与静态检查](call-inputs.md)。
 
 ### `provider_capabilities`
 
@@ -89,7 +102,7 @@ provider_capabilities() -> dict[str, dict]
 | --- | --- | --- |
 | `inspect_test_run_record` | `inspect_test_run_record(record, *, view="summary", max_entries=10000, max_bytes=256*1024*1024, max_depth=64) -> dict` | `record` 可为字典或文件路径；`view` 取 `summary`/`output`/`log`/`files`/`tools`/`launch`；返回 `runtime_test_run_inspection_v1` |
 | `list_local_runs` | `list_local_runs(root, *, task_id=None, status=None, transport=None, limit=50, max_records=10000, max_bytes=256*1024*1024) -> dict` | 只读扫描 `.runtime/runs/*/record.json`，返回 `runtime_local_runs_v1`（Windows 非抢占探测连续租约） |
-| `extract_tool_trace` | `extract_tool_trace(record, *, max_bytes=64*1024*1024, max_events=100000) -> dict` | 离线解析三家原始 stdout 流，返回 `runtime_tool_trace_v1`（`calls`、`denied_actions`、`diagnostics`、`interpretation_incomplete`、`summary`） |
+| `extract_tool_trace` | `extract_tool_trace(record, *, max_bytes=64*1024*1024, max_events=100000) -> dict` | 新记录只读已保存 `tool_trace`（v2）；历史缺字段记录沿原 v1 只读提取。损坏/未知保存字段明确失败，不回退。字段见 [执行事实合同](tool-trace.md) |
 | `discard_local_attempts` | `discard_local_attempts(root, *, retention_seconds, query=True, retention_hold=False, task_id=None, max_records=10000, max_bytes=256*1024*1024) -> dict` | 显式本地到期丢弃（`archive_check="not_performed"`）；默认 `query=True` 只读预览，`query=False` 在排他租约内复核完整归属后清理过期自有 Attempt |
 
 ---

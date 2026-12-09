@@ -152,6 +152,26 @@ def test_missing_login_is_reported_and_setup_never_starts_a_login(tmp_path, monk
 
 
 @pytest.mark.fake_run
+@pytest.mark.parametrize("exit_code,body,login", [
+    (0, {"loggedIn": True}, "logged_in"),
+    (1, {"loggedIn": True}, "unknown"),
+    (7, {"loggedIn": True}, "unknown"),
+    (0, {"loggedIn": False}, "not_logged_in"),
+    (1, {"loggedIn": False}, "not_logged_in"),
+    (0, {"loggedIn": "true"}, "unknown"),
+])
+def test_claude_login_requires_a_successful_status_command(tmp_path, capsys, exit_code, body, login):
+    program = _fake_cli(tmp_path / "bin", "claude", {**_CLAUDE_READY,
+        "auth status --json": {"code": exit_code, "stdout": json.dumps(body)}})
+    code, report = _setup(capsys, "--root", tmp_path / "project", "--provider", "claude", "--claude-path", program)
+    assert report["providers"]["claude_cli"]["login"] == login
+    assert code == (0 if login == "logged_in" else 1)
+    assert report["status"] == ("prepared" if login == "logged_in" else "incomplete")
+    assert bool(report["missing"]) is (login != "logged_in")
+    assert _calls(program) == [["--version"], ["auth", "status", "--json"]]
+
+
+@pytest.mark.fake_run
 def test_codex_native_selection_keeps_project_choices_and_refuses_literal_settings(tmp_path, monkeypatch, capsys):
     listing = {"name": "data", "enabled": True, "disabled_reason": None, "enabled_tools": None,
                "disabled_tools": None, "startup_timeout_sec": None, "tool_timeout_sec": None,

@@ -96,7 +96,7 @@ def postgres_task_selection(store_name, task):
 def open_task_store(root, name):
     """Resolve the existing named release-store binding; never send its DSN to a provider."""
     from .foundation.foundation_environment_setup import load_runtime_config
-    from .providers import ENVIRONMENT_KEYS
+    from .providers import PROVIDER_ENVIRONMENT_KEYS
     from .invocation.invocation_host_platform_selection import HOST_PLATFORM
     _store_name(name)
     config = load_runtime_config(root)
@@ -104,7 +104,7 @@ def open_task_store(root, name):
     if binding is None:
         raise ValueError("task store is not configured in release_stores")
     variable = binding["database_url_env"]
-    forwarded = HOST_PLATFORM.provider_environment(os.environ, ENVIRONMENT_KEYS | {"CODEX_HOME", "CODEX_CA_CERTIFICATE"})
+    forwarded = HOST_PLATFORM.provider_environment(os.environ, set().union(*PROVIDER_ENVIRONMENT_KEYS.values()))
     names = {key.upper() for key in forwarded}
     names.update(key.upper() for entries in config["mcp_servers"].values()
                  for entry in entries.values() for key in entry["environment_keys"])

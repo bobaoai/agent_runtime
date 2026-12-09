@@ -46,6 +46,8 @@ def test_new_run_archives_and_reads_back_from_postgres(tmp_path, task, database,
     if transport == "codex_cli":
         assert restored["record_inspection"]["configuration"]["shell_tool"] is False
     tools = read_test_run_archive(tmp_path, receipt, view="tools", store=reopened)
+    assert tools["record_inspection"]["tools"] == record["tool_trace"]
+    assert tools["record_inspection"]["tools"]["schema_version"] == "runtime_tool_trace_v2"
     assert tools["verified"] and tools["record_inspection"]["tools"]["summary"]["total_calls"] == 0
     launch = read_test_run_archive(tmp_path, receipt, view="launch", store=reopened)
     assert launch["verified"] and launch["record_inspection"]["launch"] == record["launch"]

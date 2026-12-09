@@ -4,7 +4,7 @@ from contextlib import ExitStack
 import json
 import os
 import platform
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -12,110 +12,28 @@ import uuid
 
 from . import __version__
 from .definitions import TaskDefinition, atomic_write, digest, exclusive_file, json_bytes, ordinary_path, read_json, safe_name
-from .foundation.foundation_environment_setup import load_runtime_config, setup_runtime
+from .foundation.foundation_environment_setup import setup_runtime
 from .invocation.invocation_cli_logging import captured_cli_streams
-from .invocation.invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory, merge_environment, environment_value
+from .invocation.invocation_host_platform_selection import HOST_PLATFORM, private_temporary_directory, merge_environment
 from .invocation.invocation_process_execution import (
     run_cli_process, CliProcessInterrupted, CliProgressChannel, CliProcessStartupError, CliProcessError,
 )
 from .invocation.invocation_workspace_preparation import (
-    prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant, validate_project_directory,
+    prepare_attempt_workspace, lease_attempt_workspace, _seal_attempt_workspace_locked, utc_now_instant,
     AttemptWorkspaceConflictError,
 )
-from .providers import ENVIRONMENT_KEYS, TRANSPORTS, parse_response, prepare_call, validate_provider_request, configuration_for_call
+from .providers import parse_response, prepare_call, configuration_for_call
 from .launch import launch_expectation, capture_launch, LaunchConfigurationMismatch
-
-
-def execution_options(root, task_id, *, transport=None, model=None, effort=None, timeout=None, _sources=None):
-    """Resolve effective transport, model, effort, and timeout for one task invocation.
-
-    Precedence (highest to lowest): explicit arguments,
-    ``root/.runtime/execution_parameters/workflows/<task_id>.json``,
-    ``root/.runtime/execution_parameters/workspace.json``, and compatibility
-    defaults (``claude_cli`` defaults to ``claude-opus-5[1m]`` / ``xhigh``;
-    ``codex_cli`` and ``antigravity_cli`` require explicit model and effort;
-    timeout defaults to 1200 seconds and must lie in ``1..86400``).
-    """
-    layers = []
-    origins = []
-    base = Path(root) / ".runtime" / "execution_parameters"
-    for path in (base / "workspace.json", base / "workflows" / (safe_name(task_id) + ".json")):
-        if path.exists():
-            doc = read_json(ordinary_path(path))
-            if doc.get("schema_version") not in {"runtime_execution_parameters_v1", "runtime_execution_parameters_v2"}:
-                raise ValueError("unsupported execution parameter format")
-            if set(doc) - {"schema_version", "transport_kind", "model_id", "reasoning_profile", "run_timeout_seconds"}:
-                raise ValueError("unknown execution parameter")
-            layers.append({key: value for key, value in doc.items() if key != "schema_version"})
-            origins.append({"layer": "workspace" if path.parent == base else "workflow", "file": str(path)})
-    layers.append({key: value for key, value in {"transport_kind": transport, "model_id": model,
-                  "reasoning_profile": effort, "run_timeout_seconds": timeout}.items() if value is not None})
-    origins.append({"layer": "call", "file": None})
-    selected = next((layer["transport_kind"] for layer in reversed(layers) if "transport_kind" in layer), "claude_cli")
-    values = {}
-    for key in ("model_id", "reasoning_profile", "run_timeout_seconds"):
-        for layer in reversed(layers):
-            if key in layer:
-                if key != "run_timeout_seconds" and layer.get("transport_kind", selected) != selected:
-                    raise ValueError(f"{key} belongs to a different configured transport")
-                values[key] = layer[key]
-                break
-    if selected not in TRANSPORTS:
-        raise ValueError("unsupported transport")
-    values["transport_kind"] = selected
-    if selected == "claude_cli":
-        values.setdefault("model_id", "claude-opus-5[1m]")
-        values.setdefault("reasoning_profile", "xhigh")
-    if not values.get("model_id") or not values.get("reasoning_profile"):
-        raise ValueError("selected CLI requires explicit model and effort")
-    if any(type(values[key]) is not str or not values[key].strip() for key in ("model_id", "reasoning_profile")):
-        raise ValueError("model and effort must be non-empty strings")
-    values.setdefault("run_timeout_seconds", 1200)
-    if type(values["run_timeout_seconds"]) is not int or not 1 <= values["run_timeout_seconds"] <= 86400:
-        raise ValueError("timeout must be an integer between 1 and 86400 seconds")
-    if _sources is not None:
-        for key in values:
-            _sources[key] = next((dict(origin) for layer, origin in reversed(list(zip(layers, origins))) if key in layer),
-                                 {"layer": "default", "file": None})
-    return values
-
-
-def _materials(root, selected):
-    if root is None:
-        if selected:
-            raise ValueError("selected material files require material_root")
-        return []
-    root = ordinary_path(Path(root))
-    paths = list(root.rglob("*")) if selected is None else [root / name for name in selected]
-    rows = []
-    seen = set()
-    for path in paths:
-        path = ordinary_path(path, root=root)
-        if path.is_dir():
-            continue
-        if not path.is_file():
-            raise ValueError("material must be an ordinary file")
-        relative = path.relative_to(root).as_posix()
-        for part in PurePosixPath(relative).parts:
-            if (not part or part in {".", ".."} or part.endswith((".", " "))
-                    or any(ord(c) < 32 or c in '<>:"\\|?*' for c in part)
-                    or part.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}):
-                raise ValueError("material path is not a portable ordinary filename")
-        if relative.casefold() in seen:
-            raise ValueError("duplicate or case-colliding material paths")
-        seen.add(relative.casefold())
-        body = path.read_bytes()
-        rows.append((tuple(relative.split("/")), body, False))
-    return rows
+from .call_inputs import execution_options, prepare_inputs, resolve_startup
 
 
 def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport=None, model=None, effort=None,
              timeout=None, cli_path=None, project_directory=None, native_project=False,
-             codex_execution_mode="host", command_permits=(), material_root=None, materials=(),
+             codex_execution_mode=None, command_permits=(), material_root=None, materials=(),
              read_only_dependencies=(), request_id=None, cancel_requested=None, progress_observer=None,
              deliverables=(), context_refs=None, max_deliverable_bytes=64 * 1024 * 1024,
              max_deliverable_total_bytes=256 * 1024 * 1024,
-             process_runner=run_cli_process) -> dict:
+             agent_environment=None, process_runner=run_cli_process) -> dict:
     """Execute one versioned task once and return a durable ``runtime_run_record_v1`` dict.
 
     Holds one continuous Attempt workspace lease from before the initial
@@ -166,42 +84,21 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
         and (when declared) ``deliverables`` / ``deliverable_limits``.
     """
     from jsonschema import Draft202012Validator
-    from .deliverables import normalize_context, normalize_deliverables, capture_deliverables
-    declared = normalize_deliverables(deliverables)
-    context = normalize_context(context_refs)
-    if any(type(value) is not int or value < 1 for value in (max_deliverable_bytes, max_deliverable_total_bytes)):
-        raise ValueError("deliverable byte limits must be positive integers")
-    if declared and project_directory is None:
-        raise ValueError("declared deliverables require project_directory")
-    task = TaskDefinition.from_dict(task.as_dict())
-    Draft202012Validator(task.input_schema).validate(input_payload)
-    input_bytes = json_bytes(input_payload)
-    root = Path(root).resolve()
-    parameter_sources = {}
-    options = execution_options(root, task.task_id, transport=transport, model=model, effort=effort, timeout=timeout,
-                                _sources=parameter_sources)
-    transport = options["transport_kind"]
-    validate_provider_request(task, transport=transport, native_project=native_project,
-        codex_execution_mode=codex_execution_mode, command_permits=command_permits, dependencies=read_only_dependencies)
+    from .deliverables import capture_deliverables
     budget_start = time.monotonic()
+    prepared = prepare_inputs(root, task, input_payload, transport=transport, model=model, effort=effort, timeout=timeout,
+        cli_path=cli_path, project_directory=project_directory, native_project=native_project,
+        codex_execution_mode=codex_execution_mode, command_permits=command_permits, material_root=material_root,
+        materials=materials, read_only_dependencies=read_only_dependencies, request_id=request_id, deliverables=deliverables,
+        context_refs=context_refs, max_deliverable_bytes=max_deliverable_bytes,
+        max_deliverable_total_bytes=max_deliverable_total_bytes, agent_environment=agent_environment)
+    root, task, input_bytes = prepared["root"], prepared["task"], prepared["input_bytes"]
+    options, parameter_sources = prepared["options"], prepared["sources"]
+    transport, codex_execution_mode = options["transport_kind"], prepared["mode"]
+    workspace_root, project = prepared["workspace_root"], prepared["project"]
+    material_rows, dependencies = prepared["material_rows"], prepared["dependencies"]
+    declared, context, command_permits = prepared["declared"], prepared["context"], prepared["permits"]
     deadline = budget_start + options["run_timeout_seconds"]
-    if task.preset in {"code_change", "mcp_data"} and project_directory is None:
-        raise ValueError("project preset requires project_directory")
-    if project_directory is not None and task.preset not in {"code_change", "mcp_data"}:
-        raise ValueError("this preset does not accept project_directory")
-    if native_project and (material_root is not None or read_only_dependencies):
-        raise ValueError("native project uses project resources, not a material package")
-    material_rows = _materials(material_root, materials)
-    if task.preset == "structured_output" and (material_rows or read_only_dependencies or command_permits):
-        raise ValueError("tool-free task does not accept file or command resources")
-    setup_runtime(root)
-    config = load_runtime_config(root)
-    workspace_root = Path(config["attempt_workspace_root"])
-    project = validate_project_directory(Path(project_directory), workspace_root=workspace_root) if project_directory else None
-    dependencies = tuple(ordinary_path(Path(path)) for path in read_only_dependencies)
-    for dependency in dependencies:
-        if dependency == Path(dependency.anchor) or workspace_root.is_relative_to(dependency) or dependency.is_relative_to(workspace_root):
-            raise ValueError("read dependency overlaps Runtime-owned storage")
     requested = safe_name(request_id, "request_id") if request_id is not None else "request_" + uuid.uuid4().hex
     request_path = root / ".runtime" / "requests" / (requested + ".json")
     identity = {"definition_sha256": task.sha256, "input_sha256": digest(input_bytes), "options": options,
@@ -209,6 +106,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                 "codex_execution_mode": codex_execution_mode, "command_permits": list(command_permits),
                 "material_files": [("/".join(parts), digest(body)) for parts, body, _ in material_rows],
                 "read_only_dependencies": list(map(str, dependencies)), "cli_path": str(cli_path) if cli_path else None}
+    if prepared["agent_environment"]:
+        identity["agent_environment_sha256"] = digest(json_bytes(prepared["agent_environment"]))
     if context:
         identity["context_refs"] = context
     if declared:
@@ -229,6 +128,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             return record
         run_id = "run_" + uuid.uuid4().hex
         attempt_id = "attempt_" + uuid.uuid4().hex
+        startup = resolve_startup(prepared, cwd=project or workspace_root / attempt_id / "scratch")
+        setup_runtime(root)
         run_path = root / ".runtime" / "runs" / run_id / "record.json"
         attempt = prepare_attempt_workspace(workspace_root=workspace_root,
                     attempt_identity={"attempt_id": attempt_id, "run_id": run_id, "task_id": task.task_id})
@@ -241,7 +142,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                   "runtime_version": __version__, "attempt_id": attempt_id, "record_path": str(run_path),
                   "execution_host": {"python_executable": sys.executable, "python_version": platform.python_version(),
                                      "os_platform": platform.platform(), "machine": platform.machine()},
-                  "context_refs": context,
+                  "context_refs": context, "environment_selection": startup["environment_selection"],
                   "process": {"stop_confirmed": False}, "output": None, "failure_detail": None,
                   "attempt_workspaces": [{"attempt_id": attempt_id, "workspace_path": str(attempt), "archive_path": str(archive_path), "sealed": False,
                                            "project_directory": str(project) if project else None}]}
@@ -278,33 +179,10 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                     HOST_PLATFORM.write_material_tree(material_dir, material_rows)
                     before_materials = HOST_PLATFORM.material_tree_state(material_dir)
                     cwd = project or scratch
-                    connections = config.get("mcp_servers", {}).get(transport, {})
-                    missing = sorted(set(task.mcp_connections) - set(connections))
-                    if missing:
-                        raise ValueError(f"MCP connections {missing} are not configured for {transport} in root/.runtime/config.json")
-                    connections = {name: connections[name] for name in task.mcp_connections}
-                    if transport == "codex_cli":
-                        from .providers import validate_codex_mcp_connections
-                        connections = validate_codex_mcp_connections(connections)
-                    allowed_environment = ENVIRONMENT_KEYS | ({"CODEX_HOME", "CODEX_CA_CERTIFICATE"} if transport == "codex_cli" else set())
-                    environment = merge_environment(HOST_PLATFORM.provider_environment(os.environ, allowed_environment), {})
-                    if transport == "codex_cli":
-                        # Pin the host's existing home explicitly. Packaged Windows
-                        # clients can otherwise resolve a different default home.
-                        environment = merge_environment(environment, {"CODEX_HOME": environment_value(environment, "CODEX_HOME") or str(Path.home() / ".codex")})
-                    forwarded = {key: os.environ[key] for entry in connections.values() for key in entry["environment_keys"] if key in os.environ}
-                    environment = merge_environment(environment, forwarded)
-                    path_parts = [part for part in (environment_value(environment, "PATH") or "").split(os.pathsep) if part.strip().strip('"')]
-                    environment = merge_environment(environment, {"TEMP": str(temporary), "TMP": str(temporary),
-                        "TMPDIR": str(temporary), "CLAUDE_CODE_TMPDIR": str(temporary), "PYTHONDONTWRITEBYTECODE": "1",
-                        "PATH": os.pathsep.join([str(Path(sys.executable).parent), *path_parts])})
-                    program = cli_path or config.get("provider_cli_paths", {}).get(transport)
-                    program = program or HOST_PLATFORM.resolve_cli_program(TRANSPORTS[transport], environment)
-                    if not program and transport == "antigravity_cli":
-                        candidate = Path(os.environ.get("LOCALAPPDATA", "")) / "agy/bin/agy.exe"
-                        program = str(candidate) if candidate.is_file() else None
-                    if not program:
-                        raise FileNotFoundError(f"{TRANSPORTS[transport]} native CLI was not found")
+                    connections = startup["connections"]
+                    environment = merge_environment(startup["environment"], {"TEMP": str(temporary), "TMP": str(temporary),
+                        "TMPDIR": str(temporary), "CLAUDE_CODE_TMPDIR": str(temporary)})
+                    program = startup["program"]
                     def probe(argv, *, private=False):
                         try:
                             result = owned_process(argv=argv, prompt="", cwd=cwd, timeout_seconds=min(30, options["run_timeout_seconds"]),
@@ -367,7 +245,7 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
                             inventory_error = exc
                     record["configuration"] = planned
                     record["launch"] = capture_launch(call, expected, transport=transport, control=control, cwd=cwd,
-                        timeout_seconds=options["run_timeout_seconds"], secret_values=forwarded.values())
+                        timeout_seconds=options["run_timeout_seconds"])
                     atomic_write(attempt / "input.json", input_bytes)
                     atomic_write(attempt / "prompt.txt", prompt.encode("utf-8"))
                     atomic_write(run_path, json_bytes(record))
@@ -414,6 +292,8 @@ def run_task(root: Path, task: TaskDefinition, input_payload: dict, *, transport
             record["process"] = {key: log.get(key) for key in ("stop_confirmed", "exit_code", "cleanup_error", "output_streams_closed")}
             record["execution_log"] = {"attempts": [{"attempt_id": attempt_id, "provider_log": log,
                                                        "failure_detail": record["failure_detail"]}]}
+            from .trace_observation import build_tool_trace
+            record["tool_trace"] = build_tool_trace(record)
             if declared:
                 reason = ({"error_type": "RunCancelled", "message": "run cancelled"} if record["status"] == "cancelled"
                           else {"error_type": "StopUnconfirmed", "message": "process stop is unconfirmed"} if not log["stop_confirmed"] else None)

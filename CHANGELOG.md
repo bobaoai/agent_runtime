@@ -4,7 +4,45 @@
 
 ---
 
-## 0.3.0.dev4（未发布候选）
+## 0.3.0.dev7 执行事实修订（2026-12-08，本地候选，未发布）
+
+- 新执行在最终封存前保存 `record.tool_trace`（runtime_tool_trace_v2），含可读/脱敏/未知请求、attempt/session/call 关联、MCP 名称、初始化、原生模型/用量事件与双流诊断。事实与调度策略分开，投影失败不替换执行状态。
+- 现有 inspect/API/archive tools 入口只读保存的 v2；旧记录仍为 v1，不追填；存在但损坏/未知的投影拒绝读取，不回退原始流。
+- 沿用 dev7 版本号，按新提交/wheel SHA识别；此前所有候选包保留。字段和限制见 [执行事实合同](docs/reference/tool-trace.md)。
+
+## 0.3.0.dev7 修订（2026-12-07，本地候选，未发布）
+
+- 按用户要求继续使用 `0.3.0.dev7`，保留原 dev8 已验收的全部修复；本次只调整包版本及说明，执行逻辑不回退。
+- 原 dev7 与 dev8 wheel 均保留原字节；本次修订包放在独立目录，以交付提交和 SHA 明确区分。新增运行事实投影仍为设计，不包含在此包中。
+
+## 0.3.0.dev8（历史本地候选；修复纳入 dev7 修订，未发布）
+
+- setup 的版本、登录与 Codex MCP 配置探针改为复用执行准备的 Provider 宿主基础环境，不再透传完整父环境；未选择的宿主 API Key 和 Worker 密钥不再进入探针。
+- `CODEX_HOME` 与 `CLAUDE_CONFIG_DIR` 对称校验：所选 Provider 的显式值须非空绝对路径，setup 写文件前及 check/run 共用；未设置 CODEX_HOME 时两条路径统一使用既有默认目录。
+- PG 原生任务库与旧版读取入口复用三家 Provider 白名单并集进行防转发检查，补齐 CLAUDE_CONFIG_DIR。
+- 同步版本文本比较口径、旧 selection 的 release_store 语义及配置程序路径优先级说明；保持已交付 dev5–dev7 包原样。
+
+## 0.3.0.dev7（2026-12-07，本地候选，未发布）
+
+- 修复 Claude setup 与执行环境的账号目录不一致：Claude 子进程保留宿主 `CLAUDE_CONFIG_DIR`，该名加入系统保留集合，不允许业务或 MCP 选择覆盖；空值、相对路径在 setup 与 check/run 明确拒绝。
+- 明确既有 `CLAUDE_CODE_GIT_BASH_PATH` 的部署绑定职责，以及 launch 组装一致性与启动后实际工具可用性的区别；不增加工具许可或日志后检机制。
+- 保留 dev5/dev6 已交付包，使用独立本地候选验证，不升级共享安装。
+
+## 0.3.0.dev6（2026-12-07，本地候选，未发布）
+
+- 修复 setup 的 Claude 登录探测：原生状态命令非零退出时，即使 JSON 声称 `loggedIn=true`，也返回 `unknown`、`missing` 非空和 exit 1。成功登录与明确未登录的既有行为保持。
+- 补齐 setup 返回、规范化 MCP 配置回读、输入错误定位、数量与字节限额及静态检查无进程的定向回归；继续使用现有公开入口，不增加消费方 adapter 或兼容层。
+- dev5 已交付 wheel 保持原字节与 SHA，不被本地修订覆盖。
+
+## 0.3.0.dev5（2026-12-07，本地候选，未发布）
+
+- 修复启动快照保真与脱敏：停止按转发环境值做全局子串替换；保留模型、摘要和环境引用名；在 MCP 凭据字段、URL 和参数的明确位置遮盖秘密。修复单短横线参数吞并、嵌套秘密差异和解析失败的半份快照。
+- 注册原生定义时验证封套版本、声明摘要和源注册顺序类型；显式 preset/task_id/MCP 参数须与文件一致，省略与空序列分别处理，不再静默忽略。
+- 新增每次调用的 `--agent-env NAME` / `agent_environment`；缺值、保留名或 MCP 来源冲突在启动前失败。记录仅保存所选名字、来源和选择者。
+- 新增 `--check` / `check_task`，与执行共用静态输入及资源校验，返回 `runtime_call_check_v1`；不调用 Provider/MCP、不创建运行现场，也不替代调用方的实际登录检查。
+- 完整回归 424 项通过（含 15 项隔离 PG），安装态 Claude/Codex 的 API/CLI 共 4 次真实调用通过；同次启动与环境选择证据通过隔离 PG 归档读回。详细范围及未覆盖项见 [验证记录](tests/real/RESULTS.md)。
+
+## 0.3.0.dev4（历史候选，未单独发布）
 
 - 在生产路径解析最终 argv、内联 JSON/TOML、引用控制文件和 Runtime 生成的 AGY frontmatter，与渲染前冻结的请求侧原生配置逐项核对；错配返回 `LaunchConfigurationMismatch`，不调用模型。
 - 同次记录新增 `launch`，保存经脱敏的启动内容、原始摘要、解析结果及差异；新增 `inspect --view launch` / `archive read --view launch`，旧记录保持未知。

@@ -1,7 +1,7 @@
 # 模块 02：单次执行引擎与幂等控制
 
-- **对应源码**：`src/agent_runtime/runtime.py`
-- **对外导出**：`run_task`（另提供内部／辅助入口 `execution_options`）
+- **对应源码**：`src/agent_runtime/runtime.py`、`src/agent_runtime/call_inputs.py`
+- **对外导出**：`run_task`、`check_task`（参数解析仍可经 runtime.execution_options 读取）
 
 ---
 
@@ -36,13 +36,15 @@ flowchart LR
 
 ## 3. 前置校验与 `request_id` 幂等状态机
 
-在触碰任何 Attempt 目录或拉起子进程前，`run_task` 按严格顺序完成：
+dev5 的 `prepare_inputs` 供 run/check 共用，在触碰 Attempt 或拉起 Provider 前完成以下输入校验；`check_task` 还会执行只读的 `resolve_startup`，不占用请求锁：
 1. 校验 `deliverables`（含父目录大小写冲突）、`context_refs`、交付物字节上限与 `project_directory` 存在性；
 2. 深拷贝并校验 `TaskDefinition` 与 `Draft202012Validator(task.input_schema).validate(input_payload)`；
 3. 执行 `execution_options` 与 `validate_provider_request`（确保 Preset、输出模式、原生项目与命令许可合法）；
 4. 校验资源合法性：项目类 Preset 必有 `project_directory`、非项目类拒绝 `project_directory`、原生项目拒绝材料包与额外依赖、`structured_output` 拒绝一切文件／命令资源；
-5. 调用 `setup_runtime(root)` 与 `load_runtime_config(root)`，校验 `project_directory` 与 `read_only_dependencies` 均不是磁盘根目录且与 `attempt_workspace_root` 双向无重叠；
+5. 只读加载 config，校验项目与依赖目录边界，以及显式业务环境的类型、保留名与定义库 DSN 约束；
 6. 构造请求指纹 `identity`（含 `definition_sha256`、`input_sha256`、`options`、`project_directory`、`native_project`、`codex_execution_mode`、`command_permits`、`material_files` 哈希列表、`read_only_dependencies`、`cli_path`，以及存在时的 `context_refs`、`deliverables`、`deliverable_limits`），经 `json_bytes` 往返确保跨进程可精确比对。
+
+显式业务环境非空时，值的规范化摘要加入请求指纹，原值不写入索引。已有终态请求仍直接重放；新调用在建 Attempt 前解析 MCP/必需环境/原生程序并做 setup 写前检查，通过后才应用 setup。静态检查只执行读前检查，不能替代登录门禁或预占执行条件。
 
 ### `request_id` 幂等判定规则（在 `.runtime/requests/<request_id>.lock` 排他锁内执行）
 
@@ -65,8 +67,8 @@ flowchart LR
    - 创建两个受 ACL 保护的私有临时目录：`runtime_cli_`（绑定为子进程 `TEMP`/`TMP`/`TMPDIR`/`CLAUDE_CODE_TMPDIR`）与 `runtime_control_`（存放私有 `mcp.json` / `schema.json` / `settings.json`）；若子进程未确认停止（`retain=lambda: not log["stop_confirmed"]`），退出时自动保留而非删除。
    - 创建 `attempt/scratch/`，将只读材料写入 `attempt/materials/` 并记录 `before_materials`（哈希＋属性快照）。
 3. **最小化子进程环境构建**：
-   - 从宿主环境仅过滤白名单键 `ENVIRONMENT_KEYS`（Codex 额外允许 `CODEX_HOME` 与 `CODEX_CA_CERTIFICATE`，并显式固定 `CODEX_HOME` 默认值避免打包客户端漂移）；
-   - 追加当前任务声明 MCP 连接的 `environment_keys`；
+   - 与 setup 探针共用 `provider_environment`：按 `PROVIDER_ENVIRONMENT_KEYS` 过滤基础环境，Claude 保留 CLAUDE_CONFIG_DIR，Codex 保留 CODEX_HOME/CODEX_CA_CERTIFICATE；所选 Provider 的显式账号目录须非空绝对路径，Codex 未设时统一固定默认值；
+   - 使用启动前已经校验的业务显式变量与所选 MCP environment_keys；缺值/冲突已被拒绝，environment_selection 记录名字和来源；
    - 强制将当前 Runtime Python 所在目录置于 `PATH` 首位，并设 `PYTHONDONTWRITEBYTECODE=1`；
    - **绝不透传**未声明的宿主密钥、`release_stores` DSN 变量或业务凭据。
 4. **可执行文件解析与探活**：

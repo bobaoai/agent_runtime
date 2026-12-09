@@ -5,14 +5,21 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from .definitions import digest, json_bytes
 from .foundation.foundation_json_encoding import decode_cli_event
 from .invocation.invocation_schema_projection import claude_native_output_schema, codex_native_output_schema, task_plane_output_schema
+from .invocation.invocation_host_platform_selection import HOST_PLATFORM, environment_value, merge_environment
 
 TRANSPORTS = {"claude_cli": "claude", "codex_cli": "codex", "antigravity_cli": "agy"}
 ENVIRONMENT_KEYS = frozenset({"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLAUDE_CODE_GIT_BASH_PATH"})
+PROVIDER_ENVIRONMENT_KEYS = {
+    "claude_cli": ENVIRONMENT_KEYS | {"CLAUDE_CONFIG_DIR"},
+    "codex_cli": ENVIRONMENT_KEYS | {"CODEX_HOME", "CODEX_CA_CERTIFICATE"},
+    "antigravity_cli": ENVIRONMENT_KEYS,
+}
 
 
 def provider_capabilities():
@@ -30,29 +37,53 @@ def provider_capabilities():
             "limitations": ["code_change requires native_project", "MCP selection is not supported"]}}
 
 
+class ProviderRequestError(ValueError):
+    """A native compatibility rejection with the responsible public input field."""
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def provider_environment(transport, source):
+    """One filtered host environment for setup probes and fresh execution preparation.
+
+    Runtime adds only explicitly selected business/MCP values and its private
+    temporary-directory bindings for execution after this shared base is built.
+    """
+    account = {"claude_cli": "CLAUDE_CONFIG_DIR", "codex_cli": "CODEX_HOME"}.get(transport)
+    directory = environment_value(source, account) if account else None
+    if directory is not None and (not directory.strip() or not Path(directory).is_absolute()):
+        raise ProviderRequestError("/config/" + account, account + " must be an absolute nonempty directory path")
+    environment = HOST_PLATFORM.provider_environment(source, PROVIDER_ENVIRONMENT_KEYS[transport])
+    if transport == "codex_cli" and directory is None:
+        environment = merge_environment(environment, {"CODEX_HOME": str(Path.home() / ".codex")})
+    parts = [part for part in (environment_value(environment, "PATH") or "").split(os.pathsep) if part.strip().strip('"')]
+    return merge_environment(environment, {"PATH": os.pathsep.join([str(Path(sys.executable).parent), *parts]), "PYTHONDONTWRITEBYTECODE": "1"})
+
+
 def validate_provider_request(task, *, transport, native_project=False, codex_execution_mode="host",
                               command_permits=(), dependencies=()):
     capabilities = provider_capabilities().get(transport)
     if capabilities is None:
-        raise ValueError("unsupported transport")
+        raise ProviderRequestError("/transport", "unsupported transport")
     if task.preset not in capabilities["presets"]:
-        raise ValueError(f"{transport} does not support preset {task.preset}; see agent-runtime-inspect --providers")
+        raise ProviderRequestError("/task/preset", f"{transport} does not support preset {task.preset}; see agent-runtime-inspect --providers")
     if task.output_mode not in capabilities["output_modes"]:
-        raise ValueError(f"{transport} requires native_structured_output")
+        raise ProviderRequestError("/task/output_mode", f"{transport} requires native_structured_output")
     if native_project and (task.preset not in capabilities["native_project_presets"] or dependencies
                            or (command_permits and transport != "antigravity_cli")):
-        raise ValueError("native project requires a supported project preset without extra dependencies; only Antigravity accepts native project command permits")
+        raise ProviderRequestError("/native_project", "native project requires a supported project preset without extra dependencies; only Antigravity accepts native project command permits")
     if transport == "antigravity_cli" and task.preset == "code_change" and not native_project:
-        raise ValueError("Antigravity code_change requires native_project")
+        raise ProviderRequestError("/native_project", "Antigravity code_change requires native_project")
     if command_permits and (task.preset == "structured_output" or capabilities["command_permit_syntax"] is None):
-        raise ValueError("this provider/preset does not support per-call command permits")
-    for permit in command_permits:
+        raise ProviderRequestError("/command_permits", "this provider/preset does not support per-call command permits")
+    for index, permit in enumerate(command_permits):
         if not isinstance(permit, str) or not permit.strip() or re.search(r"[\r\n\x00]", permit) or (transport == "claude_cli" and ")" in permit):
-            raise ValueError(f"invalid {transport} command permit")
+            raise ProviderRequestError(f"/command_permits/{index}", f"invalid {transport} command permit")
     if codex_execution_mode not in {"configured", "host"}:
-        raise ValueError("invalid Codex execution mode")
+        raise ProviderRequestError("/codex_execution_mode", "invalid Codex execution mode")
     if transport == "codex_cli" and native_project and codex_execution_mode != "host":
-        raise ValueError("Codex native project requires host execution mode")
+        raise ProviderRequestError("/codex_execution_mode", "Codex native project requires host execution mode")
 
 
 @dataclass
@@ -400,7 +431,8 @@ def validate_codex_mcp_connections(connections) -> dict[str, dict]:
             if type(headers) is not dict or any(type(value) is not str for value in headers.values()):
                 raise ValueError(f"Codex MCP connection {name}: env_http_headers must map headers to variable names")
             referenced.extend(headers.values())
-        missing = sorted(set(referenced) - set(entry["environment_keys"]))
+        normalize = str.upper if os.name == "nt" else str
+        missing = sorted(name for name in set(referenced) if normalize(name) not in {normalize(key) for key in entry["environment_keys"]})
         if missing:
             raise ValueError(f"Codex MCP connection {name}: referenced variables {missing} are not in environment_keys")
     return entries

@@ -31,6 +31,27 @@ agent-runtime-setup --root DIR --provider {antigravity,both,claude,codex} [OPTIO
 
 **输出要点**：返回 JSON 对象含 `root`、`status`（`prepared` / `incomplete` / `failed` / `cancelled`）、`changed_paths`、`providers`、`mcp_servers`、`missing`、`next_steps`、`note`，以及启用 `--smoke` 时的 `smoke`（`status` / `transport` / `run_status` / `run_id` / `record_path` / `failure_detail`）。
 
+`providers` 以实际 transport 名 `claude_cli` / `codex_cli` / `antigravity_cli` 为键，只包含本次选中的 Provider。接入方读取以下字段：
+
+| 字段 | 类型与含义 |
+| --- | --- |
+| `program` | 字符串或 null；本次选中的原生程序绝对路径。路径已选择但程序无法启动时也可能有值，必须结合 started 判断。 |
+| `source` | `explicit`、`configured`、`path`、`npm_package`、`installed_path` 或 null，说明发现来源。 |
+| `started` | 布尔值；`--version` 探测是否成功，不代表已调用模型。 |
+| `version` | started=true 时提供：原生 `--version` 输出的首行，至多 200 字符。不是已去产品名前缀的纯版本号。 |
+| `login` | 探测后的 `logged_in` / `not_logged_in` / `unknown`；AGY 为 `not_verified`。未启动程序时缺此字段，不能补成成功。 |
+| `auth_method` | Claude 状态输出提供时的简短认证方式或 null；可能缺失，不是账号身份/授权证明。 |
+
+省略 `--*-path` 会沿配置路径、PATH 和原生安装位置发现程序；显式选择或已有配置的程序启动失败时，不换另一个程序继续。准备后应把报告的 `program` 显式传给 `test-run --cli-path`，并在同一安装环境执行命令。严格接入的完整顺序见 [外部接入合同](call-inputs.md)。
+
+首次发现的程序会写入 root 的 `provider_cli_paths`，后续复用该 root 时 configured 优先于 PATH。机器迁移或 CLI 重装后，即使当前 PATH 已有新程序，旧配置失效仍会报错；调用方应显式传新 `--*-path` 更新绑定，或按自身目录管理规则建立新的 Runtime root。
+
+消费方同时检查退出码、`status`、`missing` 与所选 `providers.<transport>.login`。Claude 只有原生 `auth status --json` 返回 exit 0 且 `loggedIn` 为布尔 true 才标为 `logged_in`；非零却报告 true 为 `unknown`，明确 false 为 `not_logged_in`。Codex 使用原生 `login status` 的退出码；无法完成探测为 `unknown`。这两家的非就绪登录使 `missing` 非空、`status=incomplete`、exit 1。未找到/无法启动程序时 `started=false`，没有登录结论。
+
+AGY 的 `login=not_verified` 表示没有受支持的登录状态探测，不等于已登录；Runtime 支持 AGY 不代表某个消费方已经接入它。setup 成功也不证明 MCP 授权。导入后的实际连接配置从公开 `load_runtime_config(root)["mcp_servers"][transport][name]` 或 `root/.runtime/config.json` 读取，其中 `environment_keys` 包含导入时补齐的原生环境引用。setup 的 `mcp_servers` 输出是动作报告，不是最终配置副本。setup 失败时 `changed_paths` 仍列出失败前已写入的文件。
+
+本次 dev7 修订的 setup 与 check/run 对所选 Provider 的 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 共用非空绝对路径校验，并使用同一过滤宿主基础环境。所有版本、登录和 Codex MCP 配置探针都不再继承完整父环境。账号键不能经业务环境或 MCP 选择覆盖。Git Bash 的宿主绑定与验证边界见 [安装部署](../installation.md) 和 [环境变量参考](configuration.md)。
+
 ---
 
 ## 2. `agent-runtime-registry`
@@ -44,6 +65,7 @@ agent-runtime-registry register --root DIR --bundle FILE [--selection-out FILE] 
 ```
 
 - `--bundle FILE`：接受 `TaskDefinition` JSON、`runtime_task_definition_v1` 或 `dev24` 单目标编译包。
+- 原生封套验证其 schema_version、已声明的 definition_sha256 和外层字段；错误声明在写入前拒绝。无声明摘要的新定义由 Runtime 生成摘要。
 - `--store NAME`：写入 `release_stores.<NAME>` 指向的 PostgreSQL 单表库（`^[a-z0-9_-]{1,64}$`；省略时注册到本地 `.runtime/tasks/`；空串返回 exit `2`）。
 - `--selection-out FILE`：将生成的精确 Selection 独占写入新文件。
 
@@ -56,6 +78,7 @@ agent-runtime-registry register-module --root DIR --version VER [--source PATH |
 - `--preset`：`structured_output` / `file_review` / `code_change` / `mcp_data`（`register-module` 默认 `structured_output`，`register-reviewer` 默认 `file_review`）。
 - `--mcp-connection NAME`：可重复，仅 `mcp_data` 接受且必填。
 - `--max-attempts`：仅接受 `1`（其他值拒绝，自动重试已退役）。
+- 原生定义文件优先走 `register --bundle`；若经此入口读取，省略 preset/MCP/task_id 时保留文件声明，显式冲突则拒绝。目录来源的两种 CLI 默认 preset 保持。
 
 ### 2.3 子命令 `load` / `select`
 
@@ -90,11 +113,13 @@ agent-runtime-test-run --root DIR (--task ID | --selection FILE | --workflow-ref
 | | `--cli-path EXE` / `--cli EXE` | 显式覆盖原生 `.exe` 路径 |
 | **工作区与权限** | `--project-directory DIR` | 项目目录（`code_change`/`mcp_data` 及 `--deliverable` 必填） |
 | | `--native-project` | 放开目标项目原生指令与业务 Skills（AGY `code_change` 必填） |
-| | `--codex-execution-mode` | `host`（默认，无 OS Sandbox）或 `configured` |
+| | `--codex-execution-mode` | 仅 Codex 接受；省略仍为 `host`（无 OS Sandbox），显式值为 `host` 或 `configured` |
 | | `--material-root DIR` | 只读材料源目录 |
-| | `--material RELPATH` / `--all-materials` | 指定材料文件（可重复）或全部文件 |
+| | `--material RELPATH` / `--all-materials` | 互斥；须有材料根；指定项必须是文件，不能用目录项代替全选 |
 | | `--read-only-dependency DIR` | 附加只读依赖目录（可重复；不可配 `--native-project`） |
 | | `--command-permit RULE` | 可重复；原生命令规则（Claude `'python *'`；AGY `'regex:^...$'`；Codex 不支持） |
+| **显式环境** | `--agent-env NAME` | 可重复；只传名字，从本次 Runtime 进程环境取值。缺失、保留名、重复或 MCP 来源冲突失败，不转发未选业务变量。 |
+| **静态检查** | `--check` | 相同输入与资源校验，零 Provider 调用、零 Runtime 现场写入；有效 exit 0，无效 exit 1；不能替代调用方登录门禁。详见 [调用合同](call-inputs.md)。 |
 | **幂等与输出** | `--request-id ID` | 幂等键（已确认停止的终态同请求直接复用） |
 | | `--record-out FILE` | 将结果 JSON 额外独占写入新文件（不可与 `--archive-receipt-out` 同路径） |
 | | `--progress` | 在 `stderr` 节流显示 PID／耗时／流字节数，`stdout` 保持单行 JSON |

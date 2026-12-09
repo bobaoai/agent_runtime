@@ -7,9 +7,10 @@ import sys
 
 from . import __version__
 from .definitions import (PRESETS, TaskDefinition, json_bytes, load_selection, load_task, ordinary_path,
-                          read_json, register_task, task_from_source, task_selection)
+                          read_json, register_task, _task_from_source, task_from_document, task_selection)
 from .foundation.foundation_json_encoding import write_stdout_line
 from .task_store import _store_name
+from .call_inputs import CallValidationError, CALL_CHECK_SCHEMA, checked, check_result, select_cli_environment
 
 
 def _new_output(path, document):
@@ -22,6 +23,8 @@ def _perform(operation):
     try:
         value = operation()
         status = 1 if value.get("status") == "failed" else 130 if value.get("status") == "cancelled" else 0
+        if value.get("schema_version") == CALL_CHECK_SCHEMA:
+            status = 0 if value.get("valid") is True and value.get("errors") == [] else 1
         if value.get("schema_version") == "runtime_run_record_v1":
             if any(row["status"] == "cancelled" for row in (value.get("deliverables") or [])):
                 status = 130
@@ -134,8 +137,8 @@ def registry_main(argv=None):
         command.add_argument("--module-id")
         command.add_argument("--workflow-id")
         command.add_argument("--version", required=True)
-        command.add_argument("--preset", choices=PRESETS, default="file_review" if name == "register-reviewer" else "structured_output")
-        command.add_argument("--mcp-connection", action="append", default=[])
+        command.add_argument("--preset", choices=PRESETS)
+        command.add_argument("--mcp-connection", action="append")
         command.add_argument("--max-attempts", type=int, default=1)
         command.add_argument("--selection-out", type=Path)
         command.add_argument("--store", type=_store_name, help="Named PostgreSQL release_stores binding; default is local registration.")
@@ -175,8 +178,9 @@ def registry_main(argv=None):
                 if not args.skill_id or not args.module_id:
                     raise ValueError("provide --source or --skill-id and --module-id")
                 source = (args.source_root or args.root) / ".claude/skills" / args.skill_id / "runtime_modules" / args.module_id
-            task = task_from_source(source, version=args.version, preset=args.preset,
-                                    task_id=args.workflow_id, mcp_connections=args.mcp_connection)
+            task = _task_from_source(source, version=args.version, preset=args.preset,
+                                    task_id=args.workflow_id, mcp_connections=args.mcp_connection,
+                                    default_preset="file_review" if args.command == "register-reviewer" else "structured_output")
             result = save(task)
         elif args.command == "register":
             document = read_json(ordinary_path(args.bundle))
@@ -192,7 +196,7 @@ def registry_main(argv=None):
                 from .legacy import read_legacy_task
                 task = read_legacy_task(document)
             else:
-                task = TaskDefinition.from_dict(document.get("definition", document))
+                task = task_from_document(document)
             result = save(task)
         else:
             if args.raw:
@@ -237,7 +241,7 @@ def run_main(argv=None):
     parser.add_argument("--cli-path", "--cli", dest="cli_path")
     parser.add_argument("--project-directory", type=Path)
     parser.add_argument("--native-project", action="store_true")
-    parser.add_argument("--codex-execution-mode", choices=("configured", "host"), default="host",
+    parser.add_argument("--codex-execution-mode", choices=("configured", "host"),
                         help="host is the default for every preset; configured explicitly opts into Codex sandbox permissions")
     parser.add_argument("--material-root", type=Path)
     parser.add_argument("--material", action="append", default=[])
@@ -247,6 +251,8 @@ def run_main(argv=None):
                         help="repeatable native command rule: Claude 'python *'; Antigravity 'regex:^...$' "
                              "(escape regex metacharacters, not a shell glob); unsupported by Codex")
     parser.add_argument("--request-id")
+    parser.add_argument("--agent-env", action="append", default=[], metavar="NAME", help="Explicit business environment name; value comes from this process environment (repeatable).")
+    parser.add_argument("--check", action="store_true", help="Validate this invocation without Provider calls or Runtime writes; caller-owned login checks remain required.")
     parser.add_argument("--record-out", type=Path)
     parser.add_argument("--progress", action="store_true",
                         help="show PID, elapsed time and output byte counts on stderr; stdout remains result JSON")
@@ -260,6 +266,14 @@ def run_main(argv=None):
     args = parser.parse_args(argv)
     if args.definition_store is not None and not args.task_id:
         parser.error("--definition-store requires --task; selections already carry their store")
+    if args.version is not None and not args.task_id:
+        parser.error("--version requires --task; selections and references already identify their definition")
+    if not args.workflow_ref and any(value is not None for value in (args.workflow_sha256, args.release_database_url_env, args.release_schema)):
+        parser.error("release-reference options require --workflow-ref")
+    if args.material and args.all_materials:
+        parser.error("--material and --all-materials are mutually exclusive")
+    if (args.material or args.all_materials) and args.material_root is None:
+        parser.error("material selection requires --material-root")
     context = {}
     for item in args.context_tag:
         key, separator, value = item.partition("=")
@@ -279,34 +293,54 @@ def run_main(argv=None):
     if args.archive_receipt_out and args.record_out and args.archive_receipt_out.resolve() == args.record_out.resolve():
         parser.error("record output and archive receipt must be different files")
 
-    def operation():
-        from .runtime import run_task
-        if args.archive:
-            from .foundation.foundation_environment_setup import load_runtime_config
-            if load_runtime_config(args.root)["run_archive"] is None:
-                raise ValueError("--archive requires a run_archive binding in root/.runtime/config.json before execution")
+    def inputs():
+        from .foundation.foundation_environment_setup import load_runtime_config
+        config = checked("/config", "invalid_value", lambda: load_runtime_config(args.root), message="Invalid Runtime configuration")
+        reserved = [entry["database_url_env"] for entry in config["release_stores"].values()]
+        if args.release_database_url_env is not None:
+            reserved.append(args.release_database_url_env)
+        agent_environment = select_cli_environment(args.agent_env, extra_reserved=reserved)
+        if args.archive and config["run_archive"] is None:
+            raise CallValidationError("/archive", "missing_resource", "--archive requires a run_archive binding in root/.runtime/config.json before execution")
         if args.record_out:
             if os.path.lexists(args.record_out):
-                raise FileExistsError("record output already exists")
+                raise CallValidationError("/record_out", "invalid_value", "record output already exists")
             if not args.record_out.parent.is_dir():
-                raise ValueError("record output parent directory does not exist")
+                raise CallValidationError("/record_out", "missing_resource", "record output parent directory does not exist")
         if args.workflow_ref:
             from .legacy import load_postgres_task
-            task = load_postgres_task(args.root, {"workflow_release_ref": args.workflow_ref,
-                "workflow_release_sha256": args.workflow_sha256}, database_url_env=args.release_database_url_env, schema=args.release_schema)
+            task = checked("/workflow_ref", "invalid_selection", lambda: load_postgres_task(args.root,
+                {"workflow_release_ref": args.workflow_ref, "workflow_release_sha256": args.workflow_sha256},
+                database_url_env=args.release_database_url_env, schema=args.release_schema))
         elif args.definition_store is not None:
             from .task_store import open_task_store
-            task = open_task_store(args.root, args.definition_store).load(args.task_id, args.version)
+            task = checked("/definition_store", "invalid_selection", lambda: open_task_store(args.root, args.definition_store).load(args.task_id, args.version))
         else:
-            task = load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.task_id, args.version)
-        result = run_task(args.root, task, read_json(args.input), transport=args.transport, model=args.model, effort=args.effort,
+            task = checked("/selection" if args.selection else "/task", "invalid_selection",
+                lambda: load_selection(args.root, args.selection) if args.selection else load_task(args.root, args.task_id, args.version))
+        payload = checked("/input", "invalid_value", lambda: read_json(args.input), message="Cannot read input JSON")
+        options = dict(transport=args.transport, model=args.model, effort=args.effort,
             timeout=args.run_timeout_seconds, cli_path=args.cli_path, project_directory=args.project_directory,
             native_project=args.native_project, codex_execution_mode=args.codex_execution_mode,
             material_root=args.material_root, materials=None if args.all_materials else args.material,
             read_only_dependencies=args.read_only_dependency, command_permits=args.command_permit, request_id=args.request_id,
-            progress_observer=_progress_printer() if args.progress else None, deliverables=args.deliverable, context_refs=context,
+            deliverables=args.deliverable, context_refs=context, agent_environment=agent_environment,
             **{name: value for name, value in (("max_deliverable_bytes", args.max_deliverable_bytes),
                 ("max_deliverable_total_bytes", args.max_deliverable_total_bytes)) if value is not None})
+        return task, payload, options
+
+    def operation():
+        from .runtime import run_task
+        from .call_inputs import check_task
+        try:
+            task, payload, options = inputs()
+        except CallValidationError as exc:
+            if args.check:
+                return check_result(exc)
+            raise
+        if args.check:
+            return check_task(args.root, task, payload, **options)
+        result = run_task(args.root, task, payload, **options, progress_observer=_progress_printer() if args.progress else None)
         _new_output(args.record_out, result)
         return _archive_after_run(args, result) if args.archive else result
     return _perform(operation)

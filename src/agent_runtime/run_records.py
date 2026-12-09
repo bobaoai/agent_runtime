@@ -154,7 +154,7 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
             (adds ``output`` and ``failure_detail``), ``log`` (adds
             ``execution_log``), ``files`` (bounded SHA-256 listing of each
             existing owned Attempt folder; links listed, never followed), or
-            ``tools`` (derived ``runtime_tool_trace_v1`` native call summary), or
+            ``tools`` (saved v2 native facts, or derived v1 for historical records), or
             ``launch`` (saved final explicit CLI input and assembly check; None for old records).
         max_entries, max_bytes, max_depth: Positive limits for ``view="files"``.
             Exceeding any limit raises ``ValueError`` rather than returning a
@@ -197,6 +197,7 @@ def inspect_test_run_record(record, *, view: str = "summary", max_entries: int =
               "definition_selection": document.get("definition_selection"), "attempts": attempts,
               "usage": document.get("usage"), "usage_format": document.get("usage_format")}
     result.update(execution_host=document.get("execution_host"), context_refs=document.get("context_refs"),
+                  environment_selection=document.get("environment_selection"),
                   deliverables=document.get("deliverables") or [], deliverable_limits=document.get("deliverable_limits"),
                   execution_parameter_sources=document.get("execution_parameter_sources"),
                   run_timeout_seconds=document.get("run_timeout_seconds"), configuration=document.get("configuration"))

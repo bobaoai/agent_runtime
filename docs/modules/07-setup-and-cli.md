@@ -37,6 +37,7 @@
 2. **原生 `.exe` 发现优先级**（`_prepare_program`）：
    - 显式 `--*-path` → 已有 `config.json` 中的 `provider_cli_paths`（若已配置路径启动失败则保留并报错，不擅自覆盖；保留原有相对路径拼写）→ `PATH` 上的原生 `.exe` → Claude/Codex 检查 PATH 启动器旁的固定 npm 包路径（`_npm_package_program`，不解析脚本内容），Antigravity 检查 `%LOCALAPPDATA%\agy\bin\agy.exe`。
    - 仅运行短超时（15 秒）`--version` 与各 CLI 原生登录状态命令（Claude `auth status --json`、Codex `login status`、Antigravity 报告 `not_verified`）。
+   - 本次 dev7 修订的所有探针使用与执行准备共用的 Provider 基础环境过滤；不透传完整父环境。所选 Claude/Codex 的显式账号目录在任何 setup 写入前校验，空值/相对路径失败，不以另一账号继续。
 3. **无明文凭据 MCP 导入**（`_prepare_connection`）：
    - 支持显式 `--mcp-config FILE`（UTF-8 兼容 BOM，`utf-8-sig`），接受 Runtime `mcp_servers` 格式或 Claude `mcpServers` 格式；Codex 省略 `--mcp-config` 时调用 `codex mcp get <name> --json`。
    - 严格拒绝明文字面量环境变量／Header／Token；刷新 Codex 条目时保留项目已设置的 `enabled`、`enabled_tools`、`disabled_tools`、`default_tools_approval_mode`。

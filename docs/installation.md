@@ -1,6 +1,6 @@
 # 统一安装与部署手册
 
-本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev4` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
+本手册覆盖 **Agent Runtime for Windows** 从零环境准备、包安装、项目初始化与烟测、MCP 导入，到可选中央 PostgreSQL（运行归档库／任务定义库）部署与上线联调门禁的完整步骤。当前源码为 `0.3.0.dev7` 未发布候选，最新已发布 Windows 预发包为 `0.3.0.dev2`。所有命令均可直接在 Windows PowerShell 中执行。
 
 ---
 
@@ -22,6 +22,24 @@
 | **Antigravity** (`antigravity_cli`) | 原生 `agy.exe` | 终端运行 `agy` 并按提示完成登录 | 默认查找 `%LOCALAPPDATA%\agy\bin\agy.exe`；`setup` 不探测其登录态，需通过 `--smoke` 实测 |
 
 > **为什么拒绝 `.cmd` / `.bat` / `.ps1` 启动器？** 脚本启动器会经由 `cmd.exe` 或 PowerShell 二次解析参数，无法保证 JSON Schema、正则许可与路径原样送达原生 CLI。若 `PATH` 上仅有 npm 启动器，`agent-runtime-setup` 会自动在相邻 npm 包布局中查找真正的原生 `.exe`，或允许你通过 `--claude-path` / `--codex-path` / `--antigravity-path` 显式指定。
+
+### 1.3 Claude 账号目录与 Git Bash 的宿主绑定
+
+若部署已选择独立 Claude 账号目录，在启动 setup 与 Worker 的**同一宿主环境**设置 `CLAUDE_CONFIG_DIR` 为该目录的绝对路径。dev7 将该值保留到 Claude 子进程；空值或相对路径直接拒绝，避免 setup 根与执行项目目录不同造成账号目录偏移。不要为了通过登录检查删除变量或改用默认账号目录。
+
+dev8 同样在 setup 与 check/run 校验所选 Codex 的 `CODEX_HOME`，显式空值或相对路径直接拒绝；未设置时统一使用既有 `~/.codex` 缺省。setup 探针与执行准备共用 Provider 基础环境过滤，不通过父进程中未选择的 API Key 替代目录登录。要求账号显式必填的 Worker 仍应先检查目录存在与自身工作/清理目录不重叠。
+
+依赖 Bash 命令许可的 Windows 部署还应明确绑定已安装的 Git Bash，避免 Git Bash 与 PowerShell 启动 Worker 时的 PATH 顺序差异：
+
+```powershell
+# 按本部署实际选择填写；只设置当前进程及其子进程，不修改机器全局环境。
+$env:CLAUDE_CONFIG_DIR = 'C:\accounts\chosen-claude'
+$env:CLAUDE_CODE_GIT_BASH_PATH = 'C:\Program Files\Git\bin\bash.exe'
+agent-runtime-setup --root C:\work\my_project --provider claude
+# 在同一环境启动实际 Worker；仍须检查 setup exit/status/missing/login。
+```
+
+两个变量属于部署绑定，不是业务 `--agent-env`；Runtime 不代选账号或 Git 安装，也不复制认证文件。setup 的登录检查不证明 Bash 可用，`launch matched` 也不保证启动后的工具集合。部署验收应查看 Claude 原生 init 工具列表，并实际执行业务所需命令；不要只凭模型成功返回判断命令已执行。
 
 ---
 
@@ -49,7 +67,7 @@ python -m pip install ".\dist\agent_runtime_core-0.3.0.dev2-py3-none-any.whl[pos
 
 ```
 
-验证未发布的 dev4 候选时，在独立测试虚拟环境中从当前源码目录安装：
+验证本次 dev7 修订候选时，在独立测试虚拟环境中从当前源码目录安装：
 
 ```powershell
 # 候选源码安装，含本地 MCP 工具样例与 PostgreSQL 支持

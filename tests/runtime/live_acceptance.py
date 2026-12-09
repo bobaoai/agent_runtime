@@ -77,7 +77,8 @@ def main():
             "Complete the local proof task following the project instructions. Fill the native structured output "
             "value field with the plain combined marker, not a JSON-encoded string.", {"type": "object"}, schema,
             preset="mcp_data", mcp_connections=("probe",))
-        record = run_task(root, task, {}, **options, project_directory=project, native_project=True, codex_execution_mode="host")
+        record = run_task(root, task, {}, **options, project_directory=project, native_project=True,
+                          codex_execution_mode="host" if transport == "codex_cli" else None)
         expected, proof = marker + suffix, project / "proof.txt"
         calls = [json.loads(line) for line in audit.read_text().splitlines()] if audit.exists() else []
     passed = (record["status"] == "completed" and record["output"] == {"value": expected} and text(proof) == expected

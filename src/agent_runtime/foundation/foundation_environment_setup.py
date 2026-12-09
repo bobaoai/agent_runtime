@@ -281,7 +281,7 @@ def _remove(path: Path) -> None:
         pass
 
 
-def setup_runtime(root: Path) -> tuple[Path, ...]:
+def setup_runtime(root: Path, *, _check_only: bool = False) -> tuple[Path, ...]:
     """Check one host root and fill in missing Runtime setup resources.
 
     Called by the registration/load CLIs after argument parsing and by the
@@ -383,6 +383,8 @@ def setup_runtime(root: Path) -> tuple[Path, ...]:
     state = None
     if before_state != state_content:
         state = (state_path, before_state, state_content)
+    if _check_only:
+        return ()
     written = []
     for path, before, content in pending:
         _target(root, *path.relative_to(root).parts)
